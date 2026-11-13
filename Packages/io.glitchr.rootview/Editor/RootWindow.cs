@@ -210,6 +210,9 @@ namespace RootView.EditorTools
             }
             if (EventPlayer.Playing || FireRun.Running || PodioTools.Reading) Repaint();
             scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+            scroll.x = 0f; // up and down only: a line wider than a narrow window slid the whole window sideways
+            // Held to the window's width, less the scroll bar: what is wider is cut at the edge, not scrolled to.
+            EditorGUILayout.BeginVertical(GUILayout.MaxWidth(Mathf.Max(100f, position.width - 14f)));
             foreach (Section section in (Section[])Enum.GetValues(typeof(Section)))
             {
                 bool open = Header(section);
@@ -219,6 +222,7 @@ namespace RootView.EditorTools
                 finally { EditorGUILayout.EndVertical(); }
             }
             GUILayout.FlexibleSpace();
+            EditorGUILayout.EndVertical();
             EditorGUILayout.EndScrollView();
         }
 

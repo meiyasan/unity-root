@@ -76,6 +76,7 @@ namespace RootView.EditorTools
 
         // True while this is drawn inside the Inspector: narrow, and scrolled by the Inspector itself.
         private bool hosted;
+        [SerializeField] private float variablesHeight; // the list of variables, as tall as its grip was dragged to; 0: a third of the window
 
         /// <summary>The window's content; <paramref name="inInspector"/>: narrow, the variables above the canvas, the canvas a fixed height.</summary>
         public void DrawContent(bool inInspector)
@@ -138,12 +139,7 @@ namespace RootView.EditorTools
                     if (some)
                     {
                         menu.AddItem(new GUIContent("Empty every plot"), false, () => { foreach (LiveHistogram plot in PlotTools.Plots) plot.Reset(); });
-                        menu.AddItem(new GUIContent("Remove every plot"), false, () =>
-                        {
-                            foreach (LiveHistogram plot in new List<LiveHistogram>(PlotTools.Plots)) PlotTools.Remove(plot);
-                            foreach (SpiderPlot spider in new List<SpiderPlot>(PlotTools.Spiders)) PlotTools.Remove(spider);
-                            card.Clear();
-                        });
+                        menu.AddItem(new GUIContent("Remove every plot"), false, RemoveEvery);
                     }
                     else
                     {
@@ -154,6 +150,14 @@ namespace RootView.EditorTools
                     SetsMenu(menu).ShowAsContext();
                 }
             }
+        }
+
+        // Every plot and spider gone from the canvas.
+        private void RemoveEvery()
+        {
+            foreach (LiveHistogram plot in new List<LiveHistogram>(PlotTools.Plots)) PlotTools.Remove(plot);
+            foreach (SpiderPlot spider in new List<SpiderPlot>(PlotTools.Spiders)) PlotTools.Remove(spider);
+            card.Clear();
         }
 
         /// <summary>
@@ -444,8 +448,9 @@ namespace RootView.EditorTools
             List<string> chosenHere = Ticks(kind, stage);
             int items = current.Count(kind, stage);
 
-            // above the canvas, the list takes at most about a third of the window, so the plots stay in view
-            float listHeight = Mathf.Clamp(position.height * 0.3f - 60f, 60f, 170f);
+            // above the canvas, the list takes at most about a third of the window, so the plots stay in
+            // view, until its grip is dragged: then as tall as it was dragged to
+            float listHeight = variablesHeight > 0f ? variablesHeight : Mathf.Clamp(position.height * 0.3f - 60f, 60f, 170f);
             quantityScroll = hosted ? EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox);
             if (items == 0)
                 EditorGUILayout.LabelField($"The event shown has no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()}s. Choose another stage or kind above.", EditorStyles.wordWrappedMiniLabel);
@@ -482,6 +487,7 @@ namespace RootView.EditorTools
                 if (without > 0) EditorGUILayout.LabelField($"{without} quantities left out: no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} of this event has a value of them.", EditorStyles.wordWrappedMiniLabel);
             }
             EditorGUILayout.EndScrollView();
+            if (hosted) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, this);
 
             // What Draw will make, said on the button.
             var stagesTicked = new List<Stage>();
@@ -500,37 +506,46 @@ namespace RootView.EditorTools
                 foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) if (!all.Contains(q)) all.Add(q);
                 what = all.Count == 1 ? $"Draw {all[0]}: {string.Join(" against ", stagesTicked).ToLowerInvariant()}, overlaid" : $"Draw {all.Count} histograms, the stages that tick each overlaid";
             }
-            using (new EditorGUI.DisabledScope(stagesTicked.Count == 0))
+            // Draw, One plot each and Clear on one line, alike (Draw was a larger button on a line of its own).
+            using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent(what, "Ticks under one stage: one quantity is a histogram, two the second against the first, three or more a spider plot. Ticks under several stages: a histogram of each quantity, the stages that tick it overlaid in their colours."), GUILayout.ExpandWidth(false)))
+                using (new EditorGUI.DisabledScope(stagesTicked.Count == 0))
                 {
-                    if (stagesTicked.Count == 1) PlotTools.Draw(kind, new List<string>(Ticks(kind, stagesTicked[0])), stagesTicked[0].ToString());
-                    else
+                    if (GUILayout.Button(new GUIContent(what, "Ticks under one stage: one quantity is a histogram, two the second against the first, three or more a spider plot. Ticks under several stages: a histogram of each quantity, the stages that tick it overlaid in their colours."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                     {
-                        var order = new List<string>();
-                        foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) if (!order.Contains(q)) order.Add(q);
-                        foreach (string q in order)
+                        if (stagesTicked.Count == 1) PlotTools.Draw(kind, new List<string>(Ticks(kind, stagesTicked[0])), stagesTicked[0].ToString());
+                        else
                         {
-                            var with = new List<Stage>();
-                            foreach (Stage one in stagesTicked) if (Ticks(kind, one).Contains(q)) with.Add(one);
-                            PlotTools.Draw(kind, new[] { q }, HistogramDef.StageText(with));
+                            var order = new List<string>();
+                            foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) if (!order.Contains(q)) order.Add(q);
+                            foreach (string q in order)
+                            {
+                                var with = new List<Stage>();
+                                foreach (Stage one in stagesTicked) if (Ticks(kind, one).Contains(q)) with.Add(one);
+                                PlotTools.Draw(kind, new[] { q }, HistogramDef.StageText(with));
+                            }
                         }
                     }
-                }
-                List<string> here = Ticks(kind, stage);
-                if (stagesTicked.Count == 1 && here.Count == 3 && GUILayout.Button(new GUIContent($"Draw {here[0]}, {here[1]}, {here[2]} as boxes in the scene",
-                        "A three-dimensional histogram (ROOT's TH3) drawn as boxes, each bin's by its content, in the scene — in the detector's own frame when the three are x, y, z, so it lights up where the hits are."), GUILayout.ExpandWidth(false)))
-                {
-                    LiveHistogram cube = PlotTools.DrawCube(kind, new List<string>(here));
-                    if (cube != null) { cube.Definition.Stage = stage.ToString(); PlotTools.Redefine(cube); }
-                }
-                using (new EditorGUILayout.HorizontalScope())
-                {
                     if (GUILayout.Button(new GUIContent("One plot each", "A histogram of every quantity ticked, for each stage it is ticked under, each on its own."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                         foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) PlotTools.Draw(kind, new[] { q }, one.ToString());
-                    if (GUILayout.Button(new GUIContent("Clear", "Untick everything, in every stage."), EditorStyles.miniButton, GUILayout.Width(50)))
-                        foreach (Stage one in ListStages) Ticks(kind, one).Clear();
                 }
+                // Usable whenever there are plots: it was greyed out with nothing ticked, and only unticked,
+                // so a click on it left every plot there.
+                bool plotsShown = PlotTools.Plots.Count + PlotTools.Spiders.Count > 0;
+                using (new EditorGUI.DisabledScope(stagesTicked.Count == 0 && !plotsShown))
+                    if (GUILayout.Button(new GUIContent("Clear", "Remove every plot, and untick everything in every stage."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    {
+                        foreach (Stage one in ListStages) Ticks(kind, one).Clear();
+                        RemoveEvery();
+                    }
+                GUILayout.FlexibleSpace();
+            }
+            List<string> here = Ticks(kind, stage);
+            if (stagesTicked.Count == 1 && here.Count == 3 && GUILayout.Button(new GUIContent($"Draw {here[0]}, {here[1]}, {here[2]} as boxes in the scene",
+                    "A three-dimensional histogram (ROOT's TH3) drawn as boxes, each bin's by its content, in the scene — in the detector's own frame when the three are x, y, z, so it lights up where the hits are."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+            {
+                LiveHistogram cube = PlotTools.DrawCube(kind, new List<string>(here));
+                if (cube != null) { cube.Definition.Stage = stage.ToString(); PlotTools.Redefine(cube); }
             }
             EditorGUILayout.LabelField("Ranges are taken from the event shown. The same quantity ticked under two stages is drawn once, the stages overlaid.", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();

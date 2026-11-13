@@ -716,7 +716,7 @@ namespace RootView.EditorTools
                 else if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition)) { show = i; e.Use(); }
             }
             EditorGUILayout.EndScrollView();
-            ListGrip(height);
+            listHeight = ListGrip(listHeight, height, this);
             if (forget >= 0) { EventPlayer.Remove(forget); Shown(); }
             if (show >= 0 && show != EventPlayer.Index && EventPlayer.Show(show)) Shown();
             if (e.type == EventType.MouseMove) Repaint(); // the hover follows the pointer
@@ -731,8 +731,11 @@ namespace RootView.EditorTools
             return $"{source} #{one.Header.Entry}";
         }
 
-        // A grip under the list of events: drag it to give the list more or less room.
-        private void ListGrip(float heightNow)
+        /// <summary>
+        /// A grip under a list: dragged, it gives the list more or less room. Returns the list's height
+        /// (<paramref name="height"/> until it is first dragged, from <paramref name="heightNow"/> then).
+        /// </summary>
+        internal static float ListGrip(float height, float heightNow, EditorWindow window)
         {
             Rect grip = EditorGUILayout.GetControlRect(false, 7f);
             var handle = new Rect(grip.center.x - 18f, grip.y + 2f, 36f, 3f);
@@ -743,15 +746,16 @@ namespace RootView.EditorTools
             switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown:
-                    if (grip.Contains(e.mousePosition)) { GUIUtility.hotControl = id; listHeight = heightNow; e.Use(); }
+                    if (grip.Contains(e.mousePosition)) { GUIUtility.hotControl = id; height = heightNow; e.Use(); }
                     break;
                 case EventType.MouseDrag:
-                    if (GUIUtility.hotControl == id) { listHeight = Mathf.Clamp(listHeight + e.delta.y, 32f, 1200f); e.Use(); Repaint(); }
+                    if (GUIUtility.hotControl == id) { height = Mathf.Clamp(height + e.delta.y, 32f, 1200f); e.Use(); window.Repaint(); }
                     break;
                 case EventType.MouseUp:
                     if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); }
                     break;
             }
+            return height;
         }
 
         // One of the editor's own icons (its dark-skin form in the dark skin), with a tooltip.

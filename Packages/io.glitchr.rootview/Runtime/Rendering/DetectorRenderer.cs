@@ -330,7 +330,10 @@ namespace RootView.Rendering
 
                 // ROOT's default: a container is replaced by its daughters, except at the last
                 // level, where it stands for them. The world is only drawn if it is all there is.
-                bool draw = volume.Shape >= 0 && visible && !showDaughters && (depth > 0 || volume.NodeCount == 0);
+                // A volume the file makes wholly transparent (100 % in ROOT) is not drawn, so not picked
+                // either: drawn, the glass showed it while the solid look did not, and it could be
+                // clicked where nothing was seen (ePIC's vacuum, and its beam pipe walls).
+                bool draw = volume.Shape >= 0 && visible && !showDaughters && (depth > 0 || volume.NodeCount == 0) && (volume.Rgba >> 24) != 0;
                 if (draw && !report.BudgetReached)
                 {
                     BundleShape shape = bundle.Shapes[volume.Shape];

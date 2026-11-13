@@ -10,9 +10,8 @@ namespace RootView.EditorTools
     /// The Scene view's camera held to orbiting the detector while the detector is selected.
     ///
     /// The orbit belongs to the selection: with a part of the detector selected (or one of its
-    /// solids picked out) the view goes round that part; with the Detector itself selected — a
-    /// second click on the part picked out, or a double click on the detector, bubbles up to it —
-    /// it goes round the interaction point. With nothing of the detector selected the camera is
+    /// solids picked out) the view goes round that part — a double click on a part also flies the
+    /// view to it; with the Detector itself selected it goes round the interaction point. With nothing of the detector selected the camera is
     /// Unity's own. The lock (<see cref="Locked"/>, on unless switched off) says whether selecting
     /// orbits at all.
     ///
@@ -65,7 +64,39 @@ namespace RootView.EditorTools
         {
             if (UnityEngine.Event.current.type != EventType.Layout) return;
             SectionFollowsPicked(); // whether or not the orbit is on: what is picked is what is looked at
+            NoHandleOnTheWhole();
             onHandle = NearAHandle(sceneView, UnityEngine.Event.current.mousePosition);
+        }
+
+        // Unity's tool hidden while the whole detector is selected and orbited. Its move gizmo sits on
+        // the Detector's origin, which is the interaction point: in the middle of the view once it is
+        // centred, so a drag there took the handle and moved the detector (0.68 m, measured) instead
+        // of turning the view. A part keeps its gizmo: it is moved on purpose.
+        private const string HidToolsKey = "RootView.Orbit.HidTools";
+
+        private static void NoHandleOnTheWhole()
+        {
+            bool hide = Orbiting && IsWholeDetector(Selection.activeGameObject);
+            bool hid = SessionState.GetBool(HidToolsKey, false); // kept over a script reload, so the tool is given back
+            if (hide && !Tools.hidden)
+            {
+                Tools.hidden = true;
+                SessionState.SetBool(HidToolsKey, true);
+            }
+            else if (!hide && hid)
+            {
+                Tools.hidden = false;
+                SessionState.SetBool(HidToolsKey, false);
+            }
+        }
+
+        /// <summary>True for the Detector's own object and the "Detector (generated)" that holds its parts: the whole, not a part.</summary>
+        public static bool IsWholeDetector(GameObject candidate)
+        {
+            if (candidate == null) return false;
+            foreach (DetectorRenderer renderer in DetectorRenderer.All)
+                if (renderer != null && (candidate == renderer.gameObject || (renderer.IsGenerated(candidate) && PartOf(renderer, candidate) < 0))) return true;
+            return false;
         }
 
         private static bool NearAHandle(SceneView sceneView, Vector2 mouse)

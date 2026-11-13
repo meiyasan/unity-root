@@ -574,6 +574,7 @@ namespace RootView.EditorTools
             [JsonProperty("exploded")] public bool Exploded;
             [JsonProperty("separation")] public float Separation = 0.6f;
             [JsonProperty("explodeAxis")] public string ExplodeAxis = "Auto";
+            [JsonProperty("explosionSeconds")] public float ExplosionSeconds = RootView.Rendering.DetectorView.DefaultExplosionSeconds;
             /// <summary>Where the human figure stands (the detector object's frame, metres), for which bundle, and the cut it carries.</summary>
             [JsonProperty("figureFor")] public string FigureFor;
             [JsonProperty("figurePosition")] public float[] FigurePosition;

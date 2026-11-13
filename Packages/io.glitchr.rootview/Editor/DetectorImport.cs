@@ -177,7 +177,7 @@ namespace RootView.EditorTools
             {
                 Axis = view.Axis.ToString(), Sectional = view.Sectional, OpeningDegrees = view.OpeningDegrees,
                 RotationDegrees = view.ReferenceDegrees, FollowOffsetDegrees = view.FollowOffsetDegrees, OpeningSide = view.OpeningSide, FollowCamera = view.FollowCamera, CameraCut = view.CameraCut,
-                CameraCutDistance = view.CameraCutDistance, Exploded = view.Exploded, Separation = view.Separation, ExplodeAxis = view.ExplodeAxis.ToString(),
+                CameraCutDistance = view.CameraCutDistance, Exploded = view.Exploded, Separation = view.Separation, ExplodeAxis = view.ExplodeAxis.ToString(), ExplosionSeconds = view.ExplosionSeconds,
                 SectionAxes = view.SectionAxes.ToString(), PlaneOffset = view.PlaneOffset, PlaneFlip = view.PlaneFlip, OutlineRemoved = view.OutlineRemoved, OutlineInner = view.OutlineInner,
                 OutlineColour = ColorUtility.ToHtmlStringRGB(view.OutlineColour), OutlineDash = view.OutlineDash, OutlineOpacity = view.OutlineOpacity,
             };
@@ -233,6 +233,7 @@ namespace RootView.EditorTools
             view.OutlineOpacity = saved.OutlineOpacity;
             view.CameraCutDistance = saved.CameraCutDistance;
             view.Separation = saved.Separation;
+            view.ExplosionSeconds = saved.ExplosionSeconds;
             if (System.Enum.TryParse(saved.ExplodeAxis, out ViewAxis apart)) view.ExplodeAxis = apart;
             view.Sectional = saved.Sectional;
             view.CameraCut = saved.CameraCut;

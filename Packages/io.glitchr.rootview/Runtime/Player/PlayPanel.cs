@@ -316,6 +316,14 @@ namespace RootView.Player
                 if (view.ExplodeAxis == ViewAxis.Auto) GUILayout.Label("  the beam line (" + "xyz"[view.ExplodeAxisResolved] + ")", small);
                 GUI.enabled = true;
             }
+            // How long the parts take to come apart.
+            using (new GUILayout.HorizontalScope())
+            {
+                GUILayout.Space(24);
+                GUILayout.Label("seconds", small, GUILayout.Width(52));
+                view.ExplosionSeconds = GUILayout.HorizontalSlider(view.ExplosionSeconds, 0f, DetectorView.MaxExplosionSeconds, GUILayout.Width(120));
+                GUILayout.Label(view.ExplosionSeconds.ToString("F1") + " s", small);
+            }
 
             // The detector's grids, on fixed planes: the floor, across the beam, along it.
             DetectorGrid grid = view.GetComponent<DetectorGrid>();

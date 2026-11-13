@@ -83,19 +83,38 @@ namespace RootView.EditorTools
             showRow.Add(tail);
 
             // the magnetic field drawn
-            VisualElement fieldRow = rows.Row("Field", "The magnetic field drawn in the scene, and its haze. Its isolines, their values and step: the Detector panel's Magnet section. Which field it is: ROOT > Viewer, Detector, Fields.");
+            // What is drawn of it in one place, as the ROOT window's Field line has it: shown, isolines, their values, haze.
+            VisualElement fieldRow = rows.Row("Field", "The magnetic field drawn in the scene: its isolines, their values, its haze. Which field it is, and the magnets: the Detector panel's Magnet section.");
             OverlayRows.StartsSection(fieldRow);
+            // a word of its own, as the Event lines have: the pills start where theirs do
+            OverlayRows.SubWord(fieldRow, "drawn", "What of the magnetic field is drawn.");
             Button fieldShown = OverlayRows.Pill(fieldRow, "Shown", "Draw the magnetic field.", () => { FieldTools.Settings.Show = !FieldTools.Settings.Show; FieldTools.ApplyLook(); });
+            // One switch for every isoline of the field: the map's (the solenoid's) and the magnets' own, at one step.
+            Button isolines = OverlayRows.Pill(fieldRow, "Isolines", "Lines of equal |B|: the field map's on its slice, and each magnet's on its own planes (none in a dipole's even field, rings in a quadrupole's), all at one step.", () =>
+            {
+                FieldTools.Settings.Isolines = !FieldTools.Settings.Isolines;
+                FieldTools.ApplyLook();
+            });
+            Button isoValues = OverlayRows.Pill(fieldRow, "Values", "Each isoline's value (\"0.75 T\") written beside it.", () => { FieldTools.Settings.IsoLabels = !FieldTools.Settings.IsoLabels; FieldTools.ApplyLook(); });
             Button haze = OverlayRows.Pill(fieldRow, "Haze", "A faint volume, brighter where the field is stronger.", () =>
             {
                 ToolchainSettings.SavedField f = FieldTools.Settings;
                 f.Look = f.Look != (int)FieldLook.Isolines ? (int)FieldLook.Isolines : (int)FieldLook.Both;
                 FieldTools.ApplyLook();
             });
+            VisualElement isolineRow = rows.SubRow("isolines", "Tesla between one isoline and the next.");
+            var every = new Label("every") { tooltip = "Tesla between one isoline and the next.", style = { unityTextAlign = TextAnchor.MiddleLeft, marginLeft = 4 } };
+            isolineRow.Add(every);
+            var step = new FloatField { tooltip = "Tesla between one isoline and the next.", isDelayed = true, style = { width = 52 } };
+            step.RegisterValueChangedCallback(e => { if (e.newValue > 0) { FieldTools.Settings.IsoStep = e.newValue; FieldTools.ApplyLook(); } });
+            isolineRow.Add(step);
+            var tesla = new Label("T") { style = { unityTextAlign = TextAnchor.MiddleLeft } };
+            isolineRow.Add(tesla);
 
             // the public's picture
             VisualElement outreachRow = rows.Row("Outreach", "The events as experiments show them to the public: the detector as glass, tracks in one colour, towers, cones, a logo and a caption. Attract mode plays the events in it by themselves.");
             OverlayRows.StartsSection(outreachRow);
+            OverlayRows.SubWord(outreachRow, "look", "The outreach look, and what it adds: towers, cones, attract mode.");
             void LookChanged(System.Action<OutreachLook> change)
             {
                 OutreachDisplay shown = OutreachTools.Current;
@@ -144,7 +163,15 @@ namespace RootView.EditorTools
                 bool any = field.Source != FieldSource.None;
                 bool drawn = any && field.Show;
                 OverlayRows.Light(fieldShown, drawn, any);
+                OverlayRows.Light(isolines, drawn && field.Isolines, drawn);
+                OverlayRows.Light(isoValues, drawn && field.Isolines && field.IsoLabels, drawn && field.Isolines);
                 OverlayRows.Light(haze, drawn && field.Look != (int)FieldLook.Isolines, drawn);
+                // the step stays in its place, usable only with the isolines shown: the line does not jump
+                bool stepShown = drawn && field.Isolines;
+                every.SetEnabled(stepShown);
+                step.SetEnabled(stepShown);
+                tesla.SetEnabled(stepShown);
+                if (step.focusController?.focusedElement != step) step.SetValueWithoutNotify(field.IsoStep);
 
                 OutreachDisplay display = OutreachTools.Current;
                 bool showing = display != null && display.On;
@@ -311,29 +338,13 @@ namespace RootView.EditorTools
             string systemsMade = null;
 
             // Three sections, as the ROOT Viewer's Detector section has them: Geometry, Magnet, Scoring.
-            // Within the Magnet section a line for each thing — the field, its isolines, the magnets.
-            VisualElement fieldRow = rows.Row("Magnet", "The magnetic field the detector is in — a field map, a uniform field or none — its isolines, and its magnets. How strongly the field is drawn, and its haze: the Display panel.");
+            // Within the Magnet section a line for each thing — the field, the magnets.
+            VisualElement fieldRow = rows.Row("Magnet", "The magnetic field the detector is in — a field map, a uniform field or none — and its magnets. How the field is drawn — its isolines, their values, its haze: the Display panel.");
             OverlayRows.StartsSection(fieldRow);
             OverlayRows.SubWord(fieldRow, "field", "The magnetic field the detector is in: a field map, a uniform field or none.");
             Label fieldNote = OverlayRows.Note(fieldRow);
             OverlayRows.Pill(fieldRow, "Field…", "Which field, its scale, the magnets file, further maps: ROOT > Viewer, Detector, Fields.", () => RootWindow.Open(RootWindow.Section.Detector, RootWindow.FieldsTab));
             OverlayRows.OneLine(fieldRow, fieldNote);
-
-            // One switch for every isoline of the field: the map's (the solenoid's) and the magnets' own, at one step.
-            VisualElement isolineRow = rows.SubRow("isolines", "Lines of equal |B|: the field map's on its slice, and each magnet's on its own planes (none in a dipole's even field, rings in a quadrupole's), all at one step.");
-            Button magnetIsolines = OverlayRows.Pill(isolineRow, "Shown", "The isolines drawn.", () =>
-            {
-                FieldTools.Settings.Isolines = !FieldTools.Settings.Isolines;
-                FieldTools.ApplyLook();
-            });
-            Button isoValues = OverlayRows.Pill(isolineRow, "Values", "Each isoline's value written beside it.", () => { FieldTools.Settings.IsoLabels = !FieldTools.Settings.IsoLabels; FieldTools.ApplyLook(); });
-            var every = new Label("every") { tooltip = "Tesla between one isoline and the next.", style = { unityTextAlign = TextAnchor.MiddleLeft, marginLeft = 4 } };
-            isolineRow.Add(every);
-            var step = new FloatField { tooltip = "Tesla between one isoline and the next.", isDelayed = true, style = { width = 52 } };
-            step.RegisterValueChangedCallback(e => { if (e.newValue > 0) { FieldTools.Settings.IsoStep = e.newValue; FieldTools.ApplyLook(); } });
-            isolineRow.Add(step);
-            var tesla = new Label("T") { style = { unityTextAlign = TextAnchor.MiddleLeft } };
-            isolineRow.Add(tesla);
 
             // The magnets: the solenoid (the field map's) and the description's beamline magnets.
             VisualElement magnetRow = rows.SubRow("magnets", "The solenoid (its field is the field map) and the beamline magnets of the detector's description (its fields file): their own fields in the field tracks follow and the simulation uses, their regions drawn, their names. (The Systems line's Magnets draws their iron.)");
@@ -433,15 +444,6 @@ namespace RootView.EditorTools
                 magnets.style.display = magnetCount > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                 // what the magnets show: only while they are drawn
                 bool magnetsDrawn = magnetCount > 0 && field.ShowMagnets;
-                bool fieldDrawn = field.Source != FieldSource.None && field.Show;
-                OverlayRows.Light(magnetIsolines, fieldDrawn && field.Isolines, fieldDrawn);
-                OverlayRows.Light(isoValues, fieldDrawn && field.Isolines && field.IsoLabels, fieldDrawn && field.Isolines);
-                // the step stays in its place, usable only with the isolines shown: the line does not jump
-                bool stepShown = fieldDrawn && field.Isolines;
-                every.SetEnabled(stepShown);
-                step.SetEnabled(stepShown);
-                tesla.SetEnabled(stepShown);
-                if (step.focusController?.focusedElement != step) step.SetValueWithoutNotify(field.IsoStep);
                 bool anyNamed = magnetsDrawn || field.Source != FieldSource.None; // the solenoid is named from the field map
                 OverlayRows.Light(magnetLabels, anyNamed && field.MagnetLabels, anyNamed);
                 magnetLabels.style.display = anyNamed ? DisplayStyle.Flex : DisplayStyle.None;

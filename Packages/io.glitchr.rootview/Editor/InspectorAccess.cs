@@ -469,6 +469,7 @@ namespace RootView.EditorTools
             if (exploded != view.Exploded) view.SwitchExploded(exploded);
             using (new EditorGUI.DisabledScope(!view.Exploded))
                 view.Separation = EditorGUILayout.Slider(new GUIContent("Separation", "0 is the assembled detector, 100 the widest."), view.Separation, 0f, DetectorView.MaxSeparation);
+            view.ExplosionSeconds = EditorGUILayout.Slider(new GUIContent("Seconds", "How long the parts take to come apart, or back together. 0: at once."), view.ExplosionSeconds, 0f, DetectorView.MaxExplosionSeconds);
             using (new EditorGUI.DisabledScope(!view.Exploded))
             {
                 view.ExplodeAxis = (ViewAxis)EditorGUILayout.EnumPopup(new GUIContent("Along", "The axis the parts move apart along. Auto takes the detector's longest extent: the beam line. It is the exploded view's own: what a section is cut about does not change it."), view.ExplodeAxis);

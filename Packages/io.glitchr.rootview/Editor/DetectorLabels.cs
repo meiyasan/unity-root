@@ -429,37 +429,32 @@ namespace RootView.EditorTools
         private static double lastPressAt = -1;
         private static Vector2 lastPressWhere;
 
-        /// <summary>How many times a click has gone up from a part to the whole detector (for checking).</summary>
-        public static int BubbledUp { get; private set; }
+        /// <summary>How many times a double click has flown the view to a part (for checking).</summary>
+        public static int FlownTo { get; private set; }
 
-        // The second press of a double click: on the detector it goes up to the whole detector, which
-        // the orbit then turns round at the interaction point; on nothing, the point under the pointer
-        // comes to the middle of the view.
+        // The second press of a double click: on the detector the view flies to the part under the
+        // pointer, picked as a whole, which the orbit then turns round; on nothing, the point under
+        // the pointer comes to the middle of the view. (It went up to the whole detector instead,
+        // and a double click on a part was read as "not zooming towards it".)
         private static void Twice(SceneView sceneView, Vector2 mouse)
         {
-            if (TargetAt(sceneView, mouse, out Target target)) BubbleUp(target.Renderer);
+            if (TargetAt(sceneView, mouse, out Target target)) FlyTo(sceneView, target);
             else Recentre(sceneView, mouse);
         }
 
-        /// <summary>
-        /// From a part up to the whole detector: the part let go, and the Detector's own object selected,
-        /// so that the orbit goes round the interaction point (see <see cref="OrbitCamera.Centre"/>).
-        /// </summary>
-        public static void BubbleUp(DetectorRenderer renderer)
+        /// <summary>The part picked out as a whole, and the view framed on it, as Unity's Frame Selected does.</summary>
+        private static void FlyTo(SceneView sceneView, Target target)
         {
-            if (renderer == null) return;
-            foreach (DetectorRenderer other in DetectorRenderer.All)
-            {
-                if (other == null) continue;
-                other.Highlight(-1);
-                other.HighlightSolid(-1);
-            }
-            picked = default;
-            if (Selection.activeGameObject != renderer.gameObject) Selection.activeGameObject = renderer.gameObject;
-            BubbledUp++;
-            Note($"up to the whole detector: {renderer.gameObject.name}");
-            SceneView.RepaintAll();
-            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            // once for a double click, by whichever way it is noticed first (see Recentre)
+            if (EditorApplication.timeSinceStartup - recentredAt < 0.4) return;
+            recentredAt = EditorApplication.timeSinceStartup;
+            if (target.Renderer == null || target.Subsystem < 0) return;
+            if (picked.Renderer != target.Renderer || picked.Subsystem != target.Subsystem || picked.Solid >= 0) Pick(target.Renderer, target.Subsystem, -1);
+            Bounds bounds = target.Renderer.WorldBoundsOf(target.Subsystem);
+            if (bounds.size.sqrMagnitude <= 0f) return; // nothing of it is drawn
+            sceneView.Frame(bounds, false);
+            FlownTo++;
+            Note($"double click: view flown to {target.Renderer.Subsystems[target.Subsystem].Name}, {bounds.size.magnitude:0.0} m across");
         }
 
         private static void Recentre(SceneView sceneView, Vector2 mouse)
@@ -494,7 +489,7 @@ namespace RootView.EditorTools
             }
             // From the whole down: a first click on a part picks the part as a whole (as listed in the
             // Hierarchy); a further click on the part picked out picks the solid under the pointer
-            // within it. A double click goes back up to the whole detector (see Twice).
+            // within it. A double click flies the view to the part (see Twice).
             bool samePart = picked.Renderer == target.Renderer && picked.Subsystem == target.Subsystem;
             if (!samePart) Pick(target.Renderer, target.Subsystem, -1);
             else if (target.Solid >= 0 && target.Solid != picked.Solid) Pick(target.Renderer, target.Subsystem, target.Solid);

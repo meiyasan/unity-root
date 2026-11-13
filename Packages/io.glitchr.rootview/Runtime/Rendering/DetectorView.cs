@@ -136,6 +136,9 @@ namespace RootView.Rendering
         [Tooltip("How far apart: 0 is the assembled detector.")]
         [SerializeField, Range(0f, MaxSeparation)] private float separation = 0.6f;
 
+        [Tooltip("How long the parts take to come apart, or back together, in seconds. 0: at once.")]
+        [SerializeField, Range(0f, MaxExplosionSeconds)] private float explosionSeconds = DefaultExplosionSeconds;
+
         /// <summary>The widest the exploded view goes: a hundred times the spacing it has at 1.</summary>
         public const float MaxSeparation = 100f;
 
@@ -302,7 +305,7 @@ namespace RootView.Rendering
             get => exploded;
             set
             {
-                if (value != exploded && AnimateExplosion && isActiveAndEnabled) BeginExplosion(value ? separation : 0f);
+                if (value != exploded && AnimateExplosion && explosionSeconds > 0f && isActiveAndEnabled) BeginExplosion(value ? separation : 0f);
                 exploded = value;
                 Apply();
             }
@@ -323,7 +326,15 @@ namespace RootView.Rendering
 
         /// <summary>Switching the exploded view on or off moves the parts there over <see cref="ExplosionSeconds"/> instead of at once.</summary>
         [NonSerialized] public bool AnimateExplosion = true;
-        public const float ExplosionSeconds = 0.6f;
+        // 0.6 s was taken for a jump: the eye had no time to see which part went where.
+        public const float DefaultExplosionSeconds = 3f, MaxExplosionSeconds = 20f;
+
+        /// <summary>How long the parts take to come apart or back together, in seconds; 0 moves them at once.</summary>
+        public float ExplosionSeconds
+        {
+            get => explosionSeconds;
+            set => explosionSeconds = Mathf.Clamp(value, 0f, MaxExplosionSeconds);
+        }
 
         // How far apart the parts are drawn now: the separation, or on the way to or from it.
         [NonSerialized] private float shownSeparation = -1f;
@@ -364,7 +375,7 @@ namespace RootView.Rendering
         public void StepExplosion()
         {
             if (!animating || this == null) return;
-            float t = Mathf.Clamp01((float)((Time.realtimeSinceStartupAsDouble - animationStart) / ExplosionSeconds));
+            float t = explosionSeconds > 0f ? Mathf.Clamp01((float)((Time.realtimeSinceStartupAsDouble - animationStart) / explosionSeconds)) : 1f;
             float eased = t * t * (3f - 2f * t);
             shownSeparation = Mathf.Lerp(animationFrom, animationTo, eased);
             if (t >= 1f) StopExplosion();

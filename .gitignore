@@ -13,7 +13,6 @@
 /TestResults*.xml
 
 # This machine only
-/Packages/io.glitchr.studio
 /var/
 *.profraw
 mono_crash.*.json
