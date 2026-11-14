@@ -16,3 +16,6 @@
 /var/
 *.profraw
 mono_crash.*.json
+
+# Link to the shared MCP plugin on this Mac (Glitch Art MCP, in Glitch Art Studio/Packages/io.glitchr.mcp)
+/Packages/io.glitchr.mcp
