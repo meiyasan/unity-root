@@ -24,7 +24,7 @@ namespace RootView.EditorTools
         /// <summary>The system of a part no rule places.</summary>
         public const string Other = "Other";
 
-        public static string DefaultPath => Path.GetFullPath("Packages/io.glitchr.rootview/Editor/DetectorSystems.json");
+        public static string DefaultPath => Path.GetFullPath("Packages/com.meiyasan.root/Editor/DetectorSystems.json");
         public static string UserPath => Path.Combine(Toolchain.ProjectDirectory, "UserSettings", "RootView-detector-systems.json");
 
         static DetectorKinds()

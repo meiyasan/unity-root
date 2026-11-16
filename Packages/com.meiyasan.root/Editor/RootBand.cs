@@ -32,7 +32,7 @@ namespace RootView.EditorTools
         // A new id: Unity keeps where an overlay was docked under its id, and "RootView/Band" was kept
         // in the toolbar strip at the bottom of the view.
         public const string Id = "RootView/ROOT";
-        public const string IconFolder = "Packages/io.glitchr.rootview/Editor/Icons/";
+        public const string IconFolder = "Packages/com.meiyasan.root/Editor/Icons/";
 
         public RootBand() : base(PlayerButton.Id, CameraButton.Id, DisplayButton.Id, PhysicsButton.Id, DetectorButton.Id) { }
 

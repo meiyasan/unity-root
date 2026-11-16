@@ -284,8 +284,8 @@
       },
       "url": "https://packages.unity.com"
     },
-    "io.glitchr.rootview": {
-      "version": "file:io.glitchr.rootview",
+    "com.meiyasan.root": {
+      "version": "file:com.meiyasan.root",
       "depth": 0,
       "source": "embedded",
       "dependencies": {
