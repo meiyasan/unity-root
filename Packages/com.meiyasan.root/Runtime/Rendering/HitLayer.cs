@@ -53,7 +53,7 @@ namespace RootView.Rendering
         [Tooltip("How strongly a hit shows where the detector is in front of it. 0: not at all.")]
         [SerializeField, Range(0f, 1f)] private float hiddenOpacity = 0.5f;
         [Tooltip("Show every hit, whatever the clock says.")]
-        [SerializeField] private bool allHits;
+        [SerializeField, HideInInspector] private bool allHits; // the player's: set from ROOT > Viewer > Player
 
         public float Size { get => size; set { size = Mathf.Clamp(value, 2f, 24f); Rebuild(); } }
         public HitColour ColourBy { get => colourBy; set { colourBy = value; Rebuild(); } }

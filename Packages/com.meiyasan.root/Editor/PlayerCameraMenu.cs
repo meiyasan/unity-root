@@ -7,7 +7,7 @@ namespace RootView.EditorTools
     /// <summary>Puts the figure-following camera on the scene's main camera for good: an ordinary, undoable change to the scene.</summary>
     internal static class PlayerCameraMenu
     {
-        [MenuItem("ROOT/Player/Camera follows the figure")]
+        [MenuItem("ROOT/Player/Camera Follows The Figure")]
         private static void Attach()
         {
             Camera main = Camera.main;
@@ -22,7 +22,7 @@ namespace RootView.EditorTools
             EditorGUIUtility.PingObject(main.gameObject);
         }
 
-        [MenuItem("ROOT/Player/Camera follows the figure", true)]
+        [MenuItem("ROOT/Player/Camera Follows The Figure", true)]
         private static bool CanAttach() => !EditorApplication.isPlaying;
     }
 }

@@ -77,6 +77,7 @@ namespace RootView.Rendering
         private const string SectionKeyword = "RV_SECTION";
         private const string InsidePass = "RVInside";
 
+        [Tooltip("The axis the section and the exploded view work along: the detector's longest (Auto), or x, y or z.")]
         [SerializeField] private ViewAxis axis = ViewAxis.Auto;
 
         [Tooltip("The axis the exploded view moves the parts along. Auto: the detector's longest extent, the beam line.")]
@@ -420,6 +421,7 @@ namespace RootView.Rendering
             insideImages = null;
             if (detector != null)
             {
+                detector.SetOverlay(null); // before its material goes
                 detector.Rebuilt -= OnRebuilt;
                 for (int i = 0; i < detector.Subsystems.Count; i++) detector.SetSubsystemOffset(i, Vec3.Zero);
                 SetCulling(false);
@@ -428,12 +430,38 @@ namespace RootView.Rendering
             Shader.SetGlobalVector(SectionId, Vector4.zero);
             Shader.SetGlobalVector(CameraCutId, Vector4.zero);
             Shader.SetGlobalVectorArray(SpheresId, NoSpheres);
+            // the materials made here go with it (unsaved objects are never freed otherwise: one more at every reload)
+            Discard(ref ghostMaterial);
+            Discard(ref partsMaterial);
         }
+
+        private static void Discard(ref Material material)
+        {
+            if (material == null) return;
+            if (Application.isPlaying) Destroy(material);
+            else DestroyImmediate(material);
+            material = null;
+        }
+
+#if UNITY_EDITOR
+        // The Inspector's changes, applied at the editor's next turn: materials are made and parts moved, which
+        // is not to be done while Unity validates (as DetectorRenderer does for its opacity).
+        private bool applyAsked;
 
         private void OnValidate()
         {
-            if (isActiveAndEnabled && detector != null) Apply();
+            if (applyAsked) return;
+            applyAsked = true;
+            UnityEditor.EditorApplication.update += ApplyOnce;
         }
+
+        private void ApplyOnce()
+        {
+            UnityEditor.EditorApplication.update -= ApplyOnce;
+            applyAsked = false;
+            if (this != null && isActiveAndEnabled && detector != null) { Apply(); UnityEditor.SceneView.RepaintAll(); }
+        }
+#endif
 
         private void OnRebuilt(DetectorRenderer _) => Apply();
 

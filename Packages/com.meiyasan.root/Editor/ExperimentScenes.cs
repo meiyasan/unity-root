@@ -191,7 +191,7 @@ namespace RootView.EditorTools
             return true;
         }
 
-        [MenuItem("ROOT/Experiments/New experiment scene…", priority = 30)]
+        [MenuItem("ROOT/Experiments/New Experiment Scene…", priority = 30)]
         private static void NewScene()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;

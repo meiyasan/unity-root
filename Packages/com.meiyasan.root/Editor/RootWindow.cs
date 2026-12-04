@@ -72,7 +72,7 @@ namespace RootView.EditorTools
             new[]
             {
                 new GUIContent("Geometry", "The geometry file, its parts and systems, the volume tree, materials, changes and export."),
-                new GUIContent("Fields", "Which magnetic field: none, uniform or a map, further maps, a probe."),
+                new GUIContent("Field", "Which magnetic field: none, uniform or a map, further maps, a probe."),
                 new GUIContent("Scored maps", "Dose, fluence and the like scored on a grid over the detector."),
             },
         };
@@ -90,6 +90,10 @@ namespace RootView.EditorTools
 
         [MenuItem("Window/ROOT/Viewer", priority = 3000)]
         public static void ShowWindow() => Open(Section.Player);
+
+        // the same from the ROOT menu, where the texts send to: "ROOT > Viewer > …"
+        [MenuItem("ROOT/Viewer", priority = 0)]
+        private static void ShowFromRootMenu() => ShowWindow();
 
         /// <summary>Opens the window with a section unfolded (and on a tab, if one is given), scrolled to it.</summary>
         public static RootWindow Open(Section section, int onTab = -1)
@@ -220,6 +224,7 @@ namespace RootView.EditorTools
             float labelWas = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = Mathf.Clamp(room * 0.42f, 96f, 170f); // a narrow window's fields keep some room
             EditorGUILayout.BeginVertical(GUILayout.Width(room));
+            NextStep();
             foreach (Section section in Order)
             {
                 bool open = Header(section);
@@ -232,6 +237,50 @@ namespace RootView.EditorTools
             EditorGUILayout.EndVertical();
             EditorGUIUtility.labelWidth = labelWas;
             EditorGUILayout.EndScrollView();
+        }
+
+        // What is missing before anything can be shown, one thing at a time, with the button that does it:
+        // ROOT itself, then the bridge to it, then a geometry. Nothing is drawn once all three are there.
+        private void NextStep()
+        {
+            string said, does = null;
+            Action step = null;
+            Tool root = Toolchain.Get("root");
+            if (root == null || !root.Found)
+            {
+                said = "ROOT was not found on this computer. RootView reads geometry and events through it.";
+                does = "Report";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Report To Console");
+            }
+            else if (BridgeBuild.Running)
+            {
+                PanelStyle.Note("Building " + BridgeBuild.What + "… (the editor stays usable)");
+                return;
+            }
+            else if (!Toolchain.BridgeIsBuilt)
+            {
+                said = "First, build the bridge to ROOT: it reads geometry and events. Once, a minute or two.";
+                does = "Build bridge";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
+            }
+            else if (Shown == null && DetectorRenderer.All.Count == 0)
+            {
+                said = "Next, open a detector geometry: a GDML file, or a ROOT file holding one.";
+                does = "Open…";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Geometry/Open GDML Or ROOT File…");
+            }
+            else if (Toolchain.BridgeIsStale && !BridgeBuild.Running)
+            {
+                said = "The bridge to ROOT is older than the package: build it again.";
+                does = "Rebuild";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
+            }
+            else return;
+            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
+            {
+                GUILayout.Label(said, EditorStyles.wordWrappedLabel);
+                if (GUILayout.Button(does, GUILayout.ExpandWidth(false))) EditorApplication.delayCall += () => step();
+            }
         }
 
         // A section's header, the width of the window: fold arrow, title, what it holds; a click folds it.
@@ -392,10 +441,11 @@ namespace RootView.EditorTools
                     switch (tabs[(int)section])
                     {
                         case SourceTab:
-                            events.EventFileSection();
+                            // where events come from, how they are simulated, then Fire, which uses all three
                             events.GunSection();
-                            events.FireSection();
+                            events.EventFileSection();
                             events.Geant4Section();
+                            events.FireSection();
                             events.EventList(titled: true);
                             break;
                         case ParticlesTab:

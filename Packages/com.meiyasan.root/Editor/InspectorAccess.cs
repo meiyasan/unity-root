@@ -9,14 +9,6 @@ namespace RootView.EditorTools
         Section,
         CameraCut,
         Exploded,
-        /// <summary>The magnetic field: which, and how it is drawn.</summary>
-        Field,
-        /// <summary>Events: the gun, the player, the filter, how particles are drawn.</summary>
-        Events,
-        /// <summary>The plots that fill as events play.</summary>
-        Plots,
-        /// <summary>The geometry's tree: show, hide, pick out.</summary>
-        Geometry,
         /// <summary>The outreach display: the public's picture of an event, with a logo and a caption.</summary>
         Outreach,
         /// <summary>The detector's grids (floor, across and along the beam) and the background.</summary>
@@ -131,7 +123,7 @@ namespace RootView.EditorTools
                 DetectorRenderer.Solid solid = renderer.SolidAt(panel.Solid);
                 Geometry.BundleVolume volume = bundle.Volumes[solid.Volume];
                 Geometry.BundleShape shape = bundle.Shapes[solid.Shape];
-                EditorGUILayout.LabelField("Element", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Solid", EditorStyles.boldLabel);
                 Line("Volume", bundle.Name(volume.Name));
                 Line("Solid", bundle.Name(shape.ClassName) + "   " + bundle.Name(shape.Name));
                 if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
@@ -151,16 +143,16 @@ namespace RootView.EditorTools
                 EditorGUILayout.Space(8);
                 EditorGUILayout.LabelField("Part of", EditorStyles.boldLabel);
             }
-            else EditorGUILayout.LabelField("Subsystem", EditorStyles.boldLabel);
+            else EditorGUILayout.LabelField("Part", EditorStyles.boldLabel);
 
-            Line("Subsystem", part.Name);
+            Line("Part", part.Name);
             Line("Solids", part.Solids.ToString("N0") + "   (" + part.Triangles.ToString("N0") + " triangles)");
             Line("Size (cm)", Three(part.Max - part.Min));
             Line("Centre (cm)", Three(part.ToDrawn((part.Min + part.Max) * 0.5)));
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (sceneView != null && GUILayout.Button("Go to the subsystem", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOf(panel.Subsystem), false);
-                if (panel.Solid >= 0 && GUILayout.Button("Pick the whole subsystem", GUILayout.ExpandWidth(false))) DetectorLabels.Pick(renderer, panel.Subsystem, -1);
+                if (sceneView != null && GUILayout.Button("Go to the part", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOf(panel.Subsystem), false);
+                if (panel.Solid >= 0 && GUILayout.Button("Pick the whole part", GUILayout.ExpandWidth(false))) DetectorLabels.Pick(renderer, panel.Subsystem, -1);
             }
         }
     }
@@ -171,12 +163,6 @@ namespace RootView.EditorTools
         // Redrawn when a setting changes (the overlay asks for it), not all the time: a panel that
         // repaints constantly has the whole editor updating some two hundred times a second.
         // (While an event plays, its panel and the plots follow it.)
-        public override bool RequiresConstantRepaint()
-        {
-            var shown = target as DetectorViewPanel;
-            return shown != null && RootView.Physics.EventPlayer.Playing && (shown.Kind == ViewPanelKind.Events || shown.Kind == ViewPanelKind.Plots);
-        }
-
         // What a window shows, shown here: the same code and the same settings, in the Inspector.
         // The window object is made but never opened; if the user opens that window from the menu
         // it is this one that appears, with what was set here.
@@ -188,24 +174,8 @@ namespace RootView.EditorTools
             var panel = (DetectorViewPanel)target;
             switch (panel.Kind)
             {
-                case ViewPanelKind.Field:
-                    Hosted<FieldWindow>().DrawContent(true);
-                    OpenAsWindow("Open as a window", FieldWindow.ShowWindow);
-                    return;
-                case ViewPanelKind.Events:
-                    Hosted<EventsWindow>().DrawContent(true);
-                    OpenAsWindow("Open as a window", EventsWindow.ShowWindow);
-                    return;
-                case ViewPanelKind.Plots:
-                    Hosted<PlotsWindow>().DrawContent(true);
-                    OpenAsWindow("Open as a window", PlotsWindow.ShowWindow);
-                    return;
                 case ViewPanelKind.Outreach:
                     OutreachTools.Draw(OutreachTools.Current);
-                    return;
-                case ViewPanelKind.Geometry:
-                    Hosted<GeometryWindow>().DrawContent(true);
-                    OpenAsWindow("Open as a window", GeometryWindow.ShowWindow);
                     return;
             }
             DrawView(panel.View, panel.Kind);
@@ -216,7 +186,7 @@ namespace RootView.EditorTools
         {
             if (view == null)
             {
-                EditorGUILayout.HelpBox("No detector is shown. Open one in the ROOT Viewer's Detector section.", MessageType.Info);
+                EditorGUILayout.HelpBox("No detector is shown. Open one from " + Where.DetectorGeometry + ".", MessageType.Info);
                 return;
             }
             if (kind == ViewPanelKind.Grid)
@@ -236,11 +206,6 @@ namespace RootView.EditorTools
                 DetectorImport.RememberView(view);
                 SceneView.RepaintAll();
             }
-        }
-
-        private static void OpenAsWindow(string label, System.Action open)
-        {
-            if (GUILayout.Button(new GUIContent(label, "The same settings in a window of their own, with more room."), EditorStyles.miniButton, GUILayout.Width(120))) open();
         }
 
         /// <summary>
@@ -360,9 +325,7 @@ namespace RootView.EditorTools
 
         private static void Section(DetectorView view)
         {
-            EditorGUILayout.HelpBox(view.SectionIsPlane
-                ? "Everything on one side of a plane is removed. Solids it passes through show their cross-sections."
-                : "A wedge removed about an axis. Solids it passes through show their cross-sections.", MessageType.None);
+            PanelStyle.Note(view.SectionIsPlane ? "One side of a plane is removed." : "A wedge is removed about an axis.", "Solids the cut passes through show their cross-sections.");
             view.Sectional = EditorGUILayout.Toggle("On", view.Sectional);
             using (new EditorGUI.DisabledScope(!view.Sectional))
             {
@@ -437,7 +400,7 @@ namespace RootView.EditorTools
 
         private static void CameraCut(DetectorView view)
         {
-            EditorGUILayout.HelpBox("Everything nearer than a plane in front of the camera is removed: move in, and the detector opens where you look.", MessageType.None);
+            PanelStyle.Note("What is nearer than a plane before the camera is removed.", "Move in, and the detector opens where you look.");
             view.CameraCut = EditorGUILayout.Toggle("On", view.CameraCut);
             using (new EditorGUI.DisabledScope(!view.CameraCut))
             {
@@ -464,7 +427,7 @@ namespace RootView.EditorTools
 
         private static void Exploded(DetectorView view)
         {
-            EditorGUILayout.HelpBox("The subsystems move apart along the axis: parts beside the centre outward, nested layers telescoping.", MessageType.None);
+            PanelStyle.Note("The parts move apart along an axis.", "Parts beside the centre move outward; nested layers telescope.");
             bool exploded = EditorGUILayout.Toggle("On", view.Exploded);
             if (exploded != view.Exploded) view.SwitchExploded(exploded);
             using (new EditorGUI.DisabledScope(!view.Exploded))
@@ -477,7 +440,7 @@ namespace RootView.EditorTools
                 else if (view.ExplodeAxisResolved != view.LongestAxis)
                     EditorGUILayout.HelpBox("The detector is longest along " + "xyz"[view.LongestAxis] + ". Taken apart along " + "xyz"[view.ExplodeAxisResolved] + ", parts that sit one inside another slide across each other instead of coming out of each other.", MessageType.Info);
             }
-            DetectorLabels.Enabled = EditorGUILayout.Toggle(new GUIContent("Labels", "Show the name of each part."), DetectorLabels.Enabled);
+            DetectorLabels.Enabled = EditorGUILayout.Toggle(new GUIContent("Part names", "Show the name of each part."), DetectorLabels.Enabled);
         }
 
         private static void Axis(DetectorView view)
@@ -510,7 +473,7 @@ namespace RootView.EditorTools
         public override void OnInspectorGUI()
         {
             var cut = (DetectorCut)target;
-            EditorGUILayout.HelpBox("The detector is opened around this object and follows it. Switch the component off to stop cutting; move the object to move the cut.", MessageType.None);
+            PanelStyle.Note("The detector is opened around this object and follows it.", "Switch the component off to stop cutting; move the object to move the cut.");
             if (cut.enabled && !cut.IsActing)
                 EditorGUILayout.HelpBox($"Not acting: only {DetectorCut.Limit} cut objects act at once, and {DetectorCut.Limit} came before this one.", MessageType.Warning);
             EditorGUI.BeginChangeCheck();

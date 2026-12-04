@@ -24,7 +24,12 @@ namespace RootView.EditorTools
         /// <summary>The system of a part no rule places.</summary>
         public const string Other = "Other";
 
-        public static string DefaultPath => Path.GetFullPath("Packages/com.meiyasan.root/Editor/DetectorSystems.json");
+        // Beside this code wherever the package is: in the project's Packages folder, or in Unity's cache
+        // of packages when it was installed from git or a registry.
+        public static string DefaultPath => defaultPath ?? (defaultPath = Toolchain.PackageDirectory != null
+            ? Path.Combine(Toolchain.PackageDirectory, "Editor", "DetectorSystems.json")
+            : Path.GetFullPath("Packages/com.meiyasan.root/Editor/DetectorSystems.json"));
+        private static string defaultPath;
         public static string UserPath => Path.Combine(Toolchain.ProjectDirectory, "UserSettings", "RootView-detector-systems.json");
 
         static DetectorKinds()
@@ -447,9 +452,11 @@ namespace RootView.EditorTools
             {
                 json = File.Exists(UserPath) ? JObject.Parse(File.ReadAllText(UserPath)) : new JObject();
             }
-            catch
+            catch (System.Exception failure) when (failure is IOException || failure is Newtonsoft.Json.JsonException)
             {
-                json = new JObject();
+                // A file that cannot be read is left as it is: written over, every rule in it was lost for one typing mistake.
+                UnityEngine.Debug.LogWarning($"RootView: {UserPath} could not be read ({failure.Message}), so the part was not placed. Mend the file, or remove it to start again.");
+                return;
             }
             if (!(json["systems"] is JArray systems)) json["systems"] = systems = new JArray();
             JObject byHand = null;

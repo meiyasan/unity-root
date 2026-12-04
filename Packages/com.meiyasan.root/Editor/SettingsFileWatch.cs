@@ -26,6 +26,8 @@ namespace RootView.EditorTools
             {
                 logPath = LogPath;
                 Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+                // the record starts again once it is large: it is for looking at what happened lately
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024) File.Delete(logPath);
                 string folder = Path.GetDirectoryName(ToolchainSettings.FilePath);
                 Directory.CreateDirectory(folder);
                 watcher = new FileSystemWatcher(folder, "RootView.json*") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
@@ -34,7 +36,8 @@ namespace RootView.EditorTools
                 watcher.Renamed += (_, e) => Note("renamed " + e.OldName + " -> " + e.Name);
                 watcher.EnableRaisingEvents = true;
                 Note("watching (domain loaded)");
-                AssemblyReloadEvents.beforeAssemblyReload += () => Note("before assembly reload");
+                // let go before the scripts are reloaded: a watcher left behind kept calling into code that was gone
+                AssemblyReloadEvents.beforeAssemblyReload += () => { Note("before assembly reload"); watcher.Dispose(); };
                 EditorApplication.quitting += () => Note("quitting");
             }
             catch (Exception failure)

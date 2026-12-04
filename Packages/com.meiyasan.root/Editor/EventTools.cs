@@ -45,6 +45,28 @@ namespace RootView.EditorTools
 
         public static ParticleGun Gun => gun;
 
+        /// <summary>
+        /// How the gun is aimed and what a Fire makes, as the Physics page sets them: kept with the session,
+        /// so they are the same after the scripts are reloaded and after the editor is opened again.
+        /// </summary>
+        [Serializable]
+        public sealed class FireSetup
+        {
+            public int Pdg = 211;
+            public float Momentum = 1f, Theta = 90f, Phi;
+            public Vector3 VertexCm;
+            public int Count = 1;
+            public float Spread = 20f;
+            public int Seed = 1;
+            public int Events = 1;
+            public int GenerateFrom; // 0: the particle gun; 1: the generator particles of the event file
+            public long GenerationEntry;
+            public bool Replace; // a Fire's events take the place of those kept
+        }
+
+        /// <summary>The gun's aim and Fire's settings in use.</summary>
+        public static FireSetup FireSettings { get; private set; } = new FireSetup();
+
         // ---- what ROOT knows -----------------------------------------------------------------
 
         /// <summary>The particle table, from the bridge; empty if the bridge is not built.</summary>
@@ -274,6 +296,7 @@ namespace RootView.EditorTools
             public bool HasLayer;
             public List<ScoringSurface> Surfaces = new List<ScoringSurface>();
             public BeamSetup Beams = new BeamSetup();
+            public FireSetup Fire = new FireSetup();
             public bool HasHitLayer, AllHits;
             public float HitSize = 7f;
             public int HitColourBy;
@@ -303,7 +326,7 @@ namespace RootView.EditorTools
                     Style = ParticleStyleTable.Current, Filter = EventFilter.Current, Index = EventPlayer.Index, Clock = EventQueue.Clock,
                     Playing = EventPlayer.Playing, Loop = EventPlayer.Loop, Continuous = EventPlayer.Continuous, KeepTime = EventPlayer.KeepTime, SkipQuiet = EventPlayer.SkipQuiet,
                     Duration = EventPlayer.Duration, Speed = EventPlayer.Speed, Pace = EventPlayer.Pace, SecondsPerMicrosecond = EventPlayer.SecondsPerMicrosecond,
-                    Surfaces = gun.Surfaces, Beams = gun.Beams, OutsideDetector = EventDrawing.OutsideDetector, HideTracks = !EventDrawing.ShowTracks, HideHits = !EventDrawing.ShowHits, HidePassive = !EventDrawing.PassiveMaterial,
+                    Surfaces = gun.Surfaces, Beams = gun.Beams, Fire = FireSettings, OutsideDetector = EventDrawing.OutsideDetector, HideTracks = !EventDrawing.ShowTracks, HideHits = !EventDrawing.ShowHits, HidePassive = !EventDrawing.PassiveMaterial,
                 };
                 foreach (HitLayer hits in HitLayer.All)
                 {
@@ -354,6 +377,7 @@ namespace RootView.EditorTools
                 EventPlayer.SecondsPerMicrosecond = session.SecondsPerMicrosecond > 0 ? session.SecondsPerMicrosecond : EventPlayer.DefaultSecondsPerMicrosecond;
                 if (session.Surfaces != null) gun.Surfaces = session.Surfaces;
                 if (session.Beams != null) gun.Beams = session.Beams;
+                if (session.Fire != null && session.Fire.Count > 0 && session.Fire.Events > 0) FireSettings = session.Fire;
                 restored = session;
                 if (EventPlayer.Events.Count == 0 && System.IO.File.Exists(SessionEventsPath))
                 {

@@ -100,7 +100,8 @@ namespace RootView.EditorTools
             SceneView.duringSceneGui -= Probe;
             SceneView.duringSceneGui += Probe;
             // painted again after a reload, as it was
-            EditorApplication.delayCall += () => { Load(); if (!string.IsNullOrEmpty(saved.File) && File.Exists(saved.File)) Read(); };
+            // (not in batch mode — a build, a test run from the command line: nothing is looked at there)
+            if (!Application.isBatchMode) EditorApplication.delayCall += () => { Load(); if (!string.IsNullOrEmpty(saved.File) && File.Exists(saved.File)) Read(); };
         }
 
         private static void Load()
@@ -164,7 +165,7 @@ namespace RootView.EditorTools
 
         private static void ReadRoot()
         {
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("scoredHist")) { problem = "the bridge to ROOT is not built, or was built before it could read maps: ROOT > Toolchain > Build Bridge"; return; }
+            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("scoredHist")) { problem = "the bridge to ROOT is not built, or was built before it could read maps: " + Where.BuildBridge; return; }
             BridgeResult listed = Toolchain.RunBridge(new[] { "scored", saved.File });
             rootList = new List<string>();
             if (listed.Json?["histograms"] is JArray all)
@@ -306,7 +307,7 @@ namespace RootView.EditorTools
             ScoredField shown = Current;
             if (shown == null)
             {
-                if (string.IsNullOrEmpty(saved.File)) PanelStyle.Note("No map read. A map read here is painted on the detector, and its cells are read out under the Scene view's pointer.");
+                if (string.IsNullOrEmpty(saved.File)) PanelStyle.Note("No map read.", "A map read here is painted on the detector, and its cells are read out under the Scene view's pointer.");
                 return;
             }
 
@@ -326,7 +327,7 @@ namespace RootView.EditorTools
                 saved.Scale = EditorGUILayout.DoubleField(new GUIContent("Scale", "What a stored value is multiplied by: to go from per primary to per fb⁻¹, per year …"), saved.Scale);
                 saved.Normalisation = EditorGUILayout.TextField(saved.Normalisation, GUILayout.MinWidth(60));
             }
-            PanelStyle.Note("Beside the scale: what the result is per (\"per fb⁻¹ at 10 GeV × 100 GeV\"), shown with the colour bar.");
+            
             saved.Unit = EditorGUILayout.TextField(new GUIContent("Unit", "As the file states it, or as you know it (FLUKA's text output does not state one)."), string.IsNullOrEmpty(saved.Unit) ? shown.Unit : saved.Unit);
             saved.Look.Log = EditorGUILayout.Popup("Colour bar", saved.Look.Log ? 0 : 1, new[] { "logarithmic", "linear" }) == 0;
             using (new EditorGUILayout.HorizontalScope())
@@ -350,10 +351,10 @@ namespace RootView.EditorTools
 
             // the value under the pointer
             EditorGUILayout.Space(4);
-            if (double.IsNaN(ProbeValue)) PanelStyle.Note("Point at the detector in the Scene view: the value of the cell there is read out here and beside the pointer.");
+            if (double.IsNaN(ProbeValue)) PanelStyle.Note("Point at the detector in the Scene view to read a cell.", "The value of the cell there is read out here and beside the pointer.");
             else PanelStyle.Note($"Under the pointer ({ProbePart ?? "the detector"}, at x {ProbePoint.X:0.#}, y {ProbePoint.Y:0.#}, z {ProbePoint.Z:0.#} cm): {ProbeValue:G4} {saved.Unit}" +
                                  (double.IsNaN(ProbeError) ? ", error unknown" : $" ± {100 * ProbeError:0.#} %"));
-            PanelStyle.Note("A grid knows nothing of materials: a cell straddling steel and air holds their average. The map is placed by the frame it declares (and the origin above); dose beside a part means the frames differ. On an exploded view the map is painted where the parts are drawn, not where they belong.");
+            PanelStyle.Note("A cell across two materials holds their average.", "A grid knows nothing of materials: a cell straddling steel and air holds their average. The map is placed by the frame it declares (and the origin above); dose beside a part means the frames differ. On an exploded view the map is painted where the parts are drawn, not where they belong.");
         }
 
         // ---- per part ------------------------------------------------------------------------------

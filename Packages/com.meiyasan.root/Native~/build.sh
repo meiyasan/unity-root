@@ -56,7 +56,7 @@ if command -v ninja >/dev/null 2>&1; then generator=(-G Ninja); fi
 
 echo "build.sh: ROOT $root_version at $root_prefix"
 echo "build.sh: building in $build_dir"
-cmake -S "$here" -B "$build_dir" "${generator[@]}" \
+cmake -S "$here" -B "$build_dir" ${generator[@]+"${generator[@]}"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$root_prefix" \
   -DCMAKE_INSTALL_PREFIX="$install_dir" >&2

@@ -131,7 +131,7 @@ namespace RootView.EditorTools
                 var options = new List<string> { placed == null ? $"by the rules: {now}" : "by the rules" };
                 foreach (string system in DetectorKinds.Groups) options.Add(system);
                 int at = placed == null ? 0 : Mathf.Max(0, options.IndexOf(placed));
-                int chosen = EditorGUILayout.Popup(new GUIContent("System", "The system this part is grouped in (Detector window, Systems). By the rules: what the detector's description says of it, then the rules of UserSettings/RootView-detector-systems.json. Choosing one here places this part by hand, which is one line of that file."), at, options.ToArray());
+                int chosen = EditorGUILayout.Popup(new GUIContent("System", "The system this part is grouped in (" + Where.DetectorGeometry + "). By the rules: what the detector's description says of it, then the rules of UserSettings/RootView-detector-systems.json. Choosing one here places this part by hand, which is one line of that file."), at, options.ToArray());
                 if (chosen != at)
                 {
                     DetectorKinds.Choose(subsystem.Name, chosen == 0 ? null : options[chosen]);
@@ -143,7 +143,7 @@ namespace RootView.EditorTools
             EditorGUILayout.Space(6);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent("Detectors…", "The Detectors window: the whole tree, the material list, the changes and the export."), GUILayout.ExpandWidth(false))) GeometryWindow.ShowWindow();
+                if (GUILayout.Button(new GUIContent("Parts…", Where.DetectorGeometry + ": the whole tree, the material list, the changes and the export."), GUILayout.ExpandWidth(false))) GeometryWindow.ShowWindow();
                 if (GUILayout.Button(new GUIContent("Select the detector", "The detector's own object: its geometry file, its views, its tracks, hits and field."), GUILayout.ExpandWidth(false))) Selection.activeGameObject = renderer.gameObject;
             }
         }

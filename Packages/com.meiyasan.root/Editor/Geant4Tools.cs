@@ -41,8 +41,8 @@ namespace RootView.EditorTools
             EditorApplication.update += Poll;
             // A session's process outlives nothing of the editor's: ended before a script reload
             // (the object holding it does not survive one) and when the editor quits.
-            AssemblyReloadEvents.beforeAssemblyReload -= EndSession;
-            AssemblyReloadEvents.beforeAssemblyReload += EndSession;
+            AssemblyReloadEvents.beforeAssemblyReload -= GiveUpRun;
+            AssemblyReloadEvents.beforeAssemblyReload += GiveUpRun;
             EditorApplication.quitting -= EndSession;
             EditorApplication.quitting += EndSession;
         }
@@ -85,27 +85,8 @@ namespace RootView.EditorTools
                 if (tool == null || !tool.Found) return false;
                 if (askedOf == tool.Path) return hasGdml;
                 askedOf = tool.Path;
-                hasGdml = Ask(tool.Path, "--has-feature", "gdml").Trim() == "yes";
+                hasGdml = (Toolchain.Ask(tool.Path, new[] { "--has-feature", "gdml" }, 10_000) ?? string.Empty).Trim() == "yes";
                 return hasGdml;
-            }
-        }
-
-        private static string Ask(string program, params string[] arguments)
-        {
-            try
-            {
-                var start = new ProcessStartInfo { FileName = program, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-                foreach (string argument in arguments) start.ArgumentList.Add(argument);
-                using (Process process = Process.Start(start))
-                {
-                    string said = process.StandardOutput.ReadToEnd();
-                    process.WaitForExit(10000);
-                    return said;
-                }
-            }
-            catch (Exception failure) when (failure is System.ComponentModel.Win32Exception || failure is InvalidOperationException)
-            {
-                return string.Empty;
             }
         }
 
@@ -129,9 +110,12 @@ namespace RootView.EditorTools
             {
                 string path = BridgePath;
                 if (path == null || !File.Exists(path)) return null;
-                if (capabilitiesFor == path && capabilities != null) return capabilities;
-                BridgeResult result = BridgeClient.Run(path, new[] { "capabilities" });
-                capabilitiesFor = path;
+                // Asked once of each build of the bridge, and the answer kept — also when it is none: a bridge
+                // that does not run was started again at every drawing of the window, each a wait.
+                string asked = path + "@" + File.GetLastWriteTimeUtc(path).Ticks;
+                if (capabilitiesFor == asked) return capabilities;
+                BridgeResult result = BridgeClient.Run(path, new[] { "capabilities" }, 20_000);
+                capabilitiesFor = asked;
                 capabilities = result.Ok ? result.Json : null;
                 return capabilities;
             }
@@ -159,6 +143,7 @@ namespace RootView.EditorTools
                 if (tool == null || !tool.Found) return "Geant4 was not found (no geant4-config). Give its geant4-config below; a Geant4 from conda-forge will do.";
                 if (!HasGdml) return $"The Geant4 found ({tool.Version}, {tool.Path}) was built without GDML and cannot read a geometry file. Give the geant4-config of one that was; conda-forge's is.";
                 if (!BridgeIsBuilt) return $"The bridge to Geant4 {tool.Version} has not been built yet: Build below.";
+                if (Capabilities == null) return $"The bridge to Geant4 {tool.Version} is there but does not run (built for another computer, or its Geant4 has moved): build it again below.";
                 return null;
             }
         }
@@ -172,7 +157,8 @@ namespace RootView.EditorTools
             settings.Save();
             Toolchain.Refresh();
             askedOf = null;
-            capabilities = null;
+            capabilitiesFor = null;
+            EndSession(); // a session of the Geant4 used before is not this one's
         }
 
         /// <summary>The external simulator chosen (npsim or ddsim): where it was found or set; null if none is.</summary>
@@ -201,14 +187,51 @@ namespace RootView.EditorTools
         /// <summary>True while an external simulator (npsim or ddsim) is the simulation chosen.</summary>
         public static bool UsesNpsim => Settings.Simulator == "npsim" || Settings.Simulator == "ddsim";
 
-        /// <summary>Builds the bridge against the discovered Geant4. Returns the build's output.</summary>
+        /// <summary>Builds the bridge against the discovered Geant4, waiting for it. Returns the build's output.</summary>
         public static string BuildBridge(out bool succeeded)
         {
             succeeded = false;
+            ProcessStartInfo start = PrepareBuild(out string problem);
+            if (start == null) return problem;
+            EndSession();
+            (bool ok, string log) = BridgeBuild.Run(start);
+            succeeded = ok;
+            capabilitiesFor = null;
+            return log;
+        }
+
+        /// <summary>True while the bridge to Geant4 is being built in the background.</summary>
+        public static bool Building { get; private set; }
+
+        /// <summary>What the last background build wrote when it failed; null after one that worked, or before any.</summary>
+        public static string BuildFailure { get; private set; }
+
+        /// <summary>The same build without waiting for it: the editor stays usable, the build is in its background tasks.</summary>
+        public static void BuildBridgeInBackground()
+        {
+            ProcessStartInfo start = PrepareBuild(out string problem);
+            if (start == null) { BuildFailure = problem; Debug.LogError("RootView: the bridge to Geant4 was not built. " + problem); return; }
+            EndSession();
+            BuildFailure = null;
+            Building = BridgeBuild.Start("the bridge to Geant4", start, (ok, log) =>
+            {
+                Building = false;
+                capabilitiesFor = null;
+                BuildFailure = ok ? null : log;
+                if (ok) Debug.Log("RootView: the bridge to Geant4 was built.\n" + log);
+                else Debug.LogError("RootView: the bridge to Geant4 was not built.\n" + log);
+            });
+            if (!Building) BuildFailure = "Another bridge is being built: wait for it, then build again.";
+        }
+
+        // What the build runs, made on the editor's thread (it asks Unity where the package is).
+        private static ProcessStartInfo PrepareBuild(out string problem)
+        {
+            problem = null;
             Tool tool = Geant4;
-            if (tool == null || !tool.Found) return "Geant4 was not found (no geant4-config).";
+            if (tool == null || !tool.Found) { problem = "Geant4 was not found (no geant4-config)."; return null; }
             string script = Path.Combine(Toolchain.NativeSourceDirectory, "g4", "build.sh");
-            if (!File.Exists(script)) return "The Geant4 bridge's sources were not found at " + script;
+            if (!File.Exists(script)) { problem = "The Geant4 bridge's sources were not found at " + script; return null; }
             var start = new ProcessStartInfo { FileName = "/bin/bash", UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             start.ArgumentList.Add(script);
             start.ArgumentList.Add("--geant4-config");
@@ -223,40 +246,20 @@ namespace RootView.EditorTools
             }
             path.Add(Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin");
             start.Environment["PATH"] = string.Join(":", path);
-            var log = new StringBuilder();
-            try
-            {
-                using (var process = new Process { StartInfo = start })
-                {
-                    process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (log) log.AppendLine(e.Data); };
-                    process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (log) log.AppendLine(e.Data); };
-                    process.Start();
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-                    if (!process.WaitForExit(15 * 60 * 1000))
-                    {
-                        try { process.Kill(); } catch (InvalidOperationException) { }
-                        return log + "\nThe build did not finish within 15 minutes and was stopped.";
-                    }
-                    process.WaitForExit();
-                    succeeded = process.ExitCode == 0;
-                }
-            }
-            catch (Exception failure) when (failure is System.ComponentModel.Win32Exception || failure is InvalidOperationException)
-            {
-                return "Could not run the build script: " + failure.Message;
-            }
-            capabilities = null;
-            return log.ToString();
+            return start;
         }
 
-        [MenuItem("ROOT/Toolchain/Build Geant4 Bridge", priority = 21)]
-        private static void BuildFromMenu()
-        {
-            string output = BuildBridge(out bool succeeded);
-            if (succeeded) Debug.Log("RootView: the bridge to Geant4 was built.\n" + output);
-            else Debug.LogError("RootView: the bridge to Geant4 was not built.\n" + output);
-        }
+        /// <summary>
+        /// True when the bridge built is older than its sources in the package: the package was updated
+        /// since, and what it now asks of the bridge may not be there. Build again.
+        /// </summary>
+        public static bool BridgeIsStale => Toolchain.IsOlderThanSources(BridgePath, Path.Combine(Toolchain.NativeSourceDirectory, "g4", "src"));
+
+        [MenuItem("ROOT/Toolchain/Build Geant4 Bridge", true)]
+        private static bool BuildFromMenuValidate() => !BridgeBuild.Running && Geant4 != null && Geant4.Found;
+
+        [MenuItem("ROOT/Toolchain/Build Geant4 Bridge", priority = 22)]
+        private static void BuildFromMenu() => BuildBridgeInBackground();
 
         // ---- the settings of a run ---------------------------------------------------------------
 
@@ -283,6 +286,31 @@ namespace RootView.EditorTools
 
         private static Task<BridgeResult> task;
         private static double startedAt;
+        private static bool stopped;
+
+        /// <summary>True while the run going on can be stopped: one in a session (a bridge built since sessions were).</summary>
+        public static bool CanStop => Running && session != null;
+
+        /// <summary>Stops the run going on: its Geant4 is ended (the next run starts another), and nothing of it is kept.</summary>
+        public static void Stop()
+        {
+            if (!CanStop) return;
+            stopped = true;
+            EndSession();
+        }
+
+        // Before the scripts are reloaded, a run going on is given up: its Geant4 is ended with the session,
+        // and the files it was given and was to write are not left behind.
+        private static void GiveUpRun()
+        {
+            EndSession();
+            foreach (string file in new[] { outputFile, primariesFile })
+            {
+                try { if (!string.IsNullOrEmpty(file) && File.Exists(file)) File.Delete(file); }
+                catch (IOException) { }
+            }
+            task = null;
+        }
         private static string outputFile, primariesFile;
         private static List<Physics.Event> generated;
         private static List<Physics.Event> sources; // the kept events simulated: each is replaced by its simulation
@@ -391,12 +419,6 @@ namespace RootView.EditorTools
                 "--primaries", primariesFile, "--out", outputFile, "--seed", seedNow.ToString(number),
                 "--min-kinetic", Settings.MinKineticMeV.ToString("R", number), "--max-time", Settings.MaxTimeNs.ToString("R", number),
             };
-            // The next run takes the next seed: the same particles sent again give another event, not the same one.
-            if (Settings.Seed > 0)
-            {
-                Settings.Seed++;
-                KeepSettings();
-            }
             // ---- the field ----
             ToolchainSettings.SavedField field = FieldTools.Settings;
             string fieldSaid = "no field";
@@ -479,10 +501,20 @@ namespace RootView.EditorTools
                 if (!result.Ok)
                 {
                     LastFailed = true;
-                    if (session != null && !session.Alive) EndSession(); // a session that has died is started afresh next time
+                    // A session that has died is started afresh next time; so is one that did not answer in
+                    // time — its late answer would be read as the answer to the next run.
+                    if (session != null && (!session.Alive || result.TimedOut)) EndSession();
+                    if (stopped) { stopped = false; LastFailed = false; Status = "The run was stopped."; return; }
                     Status = "Geant4 did not finish: " + result.Error;
                     Debug.LogWarning("RootView: " + Status + "\n" + result.Stderr);
                     return;
+                }
+                // The next run takes the next seed: the same particles sent again give another event, not the
+                // same one. Only after a run that worked: one that failed is run again as it was.
+                if (Settings.Seed > 0)
+                {
+                    Settings.Seed++;
+                    KeepSettings();
                 }
                 List<Physics.Event> simulated = EventIO.Load(outputFile);
                 string source = result.Json.Value<string>("source");
@@ -546,6 +578,7 @@ namespace RootView.EditorTools
             }
             finally
             {
+                stopped = false;
                 foreach (string file in new[] { outputFile, primariesFile })
                     if (!string.IsNullOrEmpty(file) && File.Exists(file)) File.Delete(file);
                 UnityEditorInternal.InternalEditorUtility.RepaintAllViews();

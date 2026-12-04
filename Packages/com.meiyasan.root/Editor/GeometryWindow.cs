@@ -256,45 +256,10 @@ namespace RootView.EditorTools
             if (compact)
                 EditorGUILayout.HelpBox("A DD4hep compact description (.xml) is not read: ROOT cannot open it without DD4hep. Convert it with DD4hep's own tools and open the TGeo (.root) or GDML export of it.", MessageType.Info);
             if (!Toolchain.BridgeIsBuilt)
-                EditorGUILayout.HelpBox("The bridge to ROOT has not been built: ROOT > Toolchain > Build Bridge.", MessageType.Warning);
+                EditorGUILayout.HelpBox("The bridge to ROOT has not been built: " + Where.BuildBridge + ".", MessageType.Warning);
             else if (!string.IsNullOrEmpty(geometryFile) && !exists)
                 EditorGUILayout.HelpBox("There is no file at that path: " + geometryFile, MessageType.Warning);
             if (!string.IsNullOrEmpty(lastExport)) PanelStyle.Note(lastExport);
-        }
-
-        /// <summary>
-        /// The detector's systems, as its description classifies its parts — Trackers, Calorimeters,
-        /// Magnets — each a switch showing those parts alone (together, if several); none chosen,
-        /// every part. Drawn here, in the Physics window's Drawing block and on the overlay's Geometry line.
-        /// </summary>
-        public static void SystemsRow(DetectorRenderer renderer)
-        {
-            var systems = new GUIContent("Systems", "The systems the detector's parts are grouped into, each a switch; All switches every one on, or — when all are on — off: with none on, no part of the detector is drawn.\n\nWhich systems there are and what puts a part in one is data, not code: the package's rules use only what the detector's description says (type flags, sensitive detectors, where its fields are); yours, in UserSettings/RootView-detector-systems.json, add systems and rules by name. A part's Inspector can place it by hand.");
-            float nameWidth = EditorGUIUtility.labelWidth > 0 ? EditorGUIUtility.labelWidth : 60;
-            // The buttons at the width their words need, on as many lines as that takes: in a narrow
-            // window they wrap under one another instead of being cut short ("racke", "prime").
-            var buttons = new List<(GUIContent Content, bool On, bool Any, System.Action Clicked)>();
-            bool all = DetectorKinds.AllShown;
-            buttons.Add((new GUIContent("All", all ? "Every kind is drawn. Click to draw no part of the detector." : "Draw every kind of part."), all, true, () => DetectorKinds.ToggleAll(renderer)));
-            foreach (string system in DetectorKinds.Tops)
-            {
-                string mine = system;
-                int n = DetectorKinds.Count(renderer, system);
-                if (n == 0) continue; // a system this detector has nothing of
-                bool on = DetectorKinds.IsShown(system);
-                string tip = $"{n} parts. " + (on ? "Drawn: click to hide them." : "Hidden: click to draw them.") + "\n\n" + DetectorKinds.Names(renderer, system)
-                    + (system == DetectorKinds.Other ? "\n\nNo rule places these: the description says nothing of them. Right-click one in the tree below to put it in a system, or add a rule to UserSettings/RootView-detector-systems.json." : "");
-                buttons.Add((new GUIContent($"{system} ({n})", tip), on, true, () => DetectorKinds.Toggle(renderer, mine)));
-            }
-            if (DetectorKinds.Problem != null) EditorGUILayout.HelpBox(DetectorKinds.Problem, MessageType.Warning);
-            // the same row of switches as every other in RootView's windows
-            var pills = new List<PanelStyle.Pill>();
-            foreach (var button in buttons)
-            {
-                System.Action clicked = button.Clicked;
-                pills.Add(new PanelStyle.Pill { Content = button.Content, On = button.On, Enabled = button.Any, Pressed = clicked });
-            }
-            PanelStyle.Pills(systems, pills);
         }
 
         private void DrawRest(DetectorRenderer renderer, DetectorBundle bundle, DetectorRenderer.Report report, bool hosted)
@@ -752,7 +717,7 @@ namespace RootView.EditorTools
         // What has been changed, and keeping it: the changes are a file of their own.
         private void Changes(DetectorRenderer renderer, DetectorBundle bundle, GeometryEdits edits)
         {
-            EditorGUILayout.HelpBox("The geometry's own file is never changed. What is changed here is kept beside it, as a small file of its own, and goes into whatever is exported: a GDML file for Geant4, a ROOT file.", MessageType.None);
+            PanelStyle.Note("The geometry's own file is never changed.", "What is changed here is kept beside it, as a small file of its own, and goes into whatever is exported: a GDML file for Geant4, a ROOT file.");
             if (edits.Materials.Count == 0) EditorGUILayout.LabelField("Materials", "none changed. Pick a volume in the tree and choose another material for it.", EditorStyles.wordWrappedMiniLabel);
             string revert = null;
             foreach (KeyValuePair<string, string> change in edits.Materials)

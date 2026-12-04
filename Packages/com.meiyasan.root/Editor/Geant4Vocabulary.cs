@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using RootView.Bridge;
 using UnityEngine;
+using RootView.Rendering;
 
 namespace RootView.EditorTools
 {
@@ -133,6 +134,7 @@ namespace RootView.EditorTools
 
         private static Geant4Vocabulary loaded;
         private static string loadedFor;
+        private static string failedFor, failedSaid; // a bridge that could not answer is not asked again until it is rebuilt
 
         /// <summary>The vocabulary of the Geant4 the bridge was built against; null with a reason if there is none.</summary>
         public static Geant4Vocabulary Current(out string problem)
@@ -141,11 +143,12 @@ namespace RootView.EditorTools
             string bridge = Geant4Tools.BridgePath;
             if (bridge == null || !File.Exists(bridge))
             {
-                problem = "No Geant4 bridge is built (ROOT > Physics, Sources, Geant4): its Geant4 is what a vis.mac is read against.";
+                problem = "No Geant4 bridge is built (" + Where.PhysicsSource + "): its Geant4 is what a vis.mac is read against.";
                 return null;
             }
             string stamp = File.GetLastWriteTimeUtc(bridge).Ticks.ToString(CultureInfo.InvariantCulture);
             if (loaded != null && loadedFor == stamp) return loaded;
+            if (failedFor == stamp) { problem = failedSaid; return null; }
             string cache = Path.Combine(Toolchain.ProjectDirectory, "Library", "RootView", "geant4-vis-" + stamp + ".json");
             JObject json = null;
             if (File.Exists(cache))
@@ -159,6 +162,8 @@ namespace RootView.EditorTools
                 if (!result.Ok || result.Json == null)
                 {
                     problem = "The Geant4 bridge could not say what its Geant4 accepts: " + result.Error + " (rebuild the bridge if it predates this).";
+                    failedFor = stamp;
+                    failedSaid = problem;
                     return null;
                 }
                 json = result.Json;

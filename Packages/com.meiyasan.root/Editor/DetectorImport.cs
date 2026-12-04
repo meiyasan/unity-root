@@ -168,6 +168,44 @@ namespace RootView.EditorTools
             return grid;
         }
 
+        // ---- remembered a moment after the last change, not at every one of a drag -------------------
+
+        private static DetectorView toRemember;
+        private static double rememberAt;
+
+        /// <summary>
+        /// The same as <see cref="RememberView"/>, a moment after the last call: a handle dragged in the Scene
+        /// view asks at every movement of the pointer, and writing the settings file each time made the drag heavy.
+        /// </summary>
+        public static void RememberViewSoon(DetectorView view)
+        {
+            if (view == null) return;
+            if (toRemember != null && toRemember != view) RememberView(toRemember);
+            if (toRemember == null)
+            {
+                EditorApplication.update += RememberWhenDue;
+                AssemblyReloadEvents.beforeAssemblyReload += RememberNow;
+                EditorApplication.quitting += RememberNow;
+            }
+            toRemember = view;
+            rememberAt = EditorApplication.timeSinceStartup + 0.4;
+        }
+
+        private static void RememberWhenDue()
+        {
+            if (EditorApplication.timeSinceStartup >= rememberAt) RememberNow();
+        }
+
+        private static void RememberNow()
+        {
+            EditorApplication.update -= RememberWhenDue;
+            AssemblyReloadEvents.beforeAssemblyReload -= RememberNow;
+            EditorApplication.quitting -= RememberNow;
+            DetectorView view = toRemember;
+            toRemember = null;
+            if (view != null) RememberView(view);
+        }
+
         /// <summary>Writes a transient detector's view settings to the user's settings, if they changed.</summary>
         public static void RememberView(DetectorView view)
         {
@@ -435,6 +473,14 @@ namespace RootView.EditorTools
             PutBack++;
         }
 
+        [MenuItem("ROOT/Geometry/Close", true)]
+        private static bool CloseMenuValidate()
+        {
+            foreach (DetectorRenderer renderer in DetectorRenderer.All)
+                if (renderer != null && renderer.gameObject.name == DetectorObjectName) return true;
+            return false;
+        }
+
         [MenuItem("ROOT/Geometry/Close")]
         private static void CloseMenu()
         {
@@ -537,7 +583,7 @@ namespace RootView.EditorTools
             return full.StartsWith(project, StringComparison.Ordinal) ? full.Substring(project.Length) : full;
         }
 
-        [MenuItem("ROOT/Geometry/Open GDML or ROOT file…")]
+        [MenuItem("ROOT/Geometry/Open GDML Or ROOT File…")]
         private static void OpenMenu()
         {
             string file = EditorUtility.OpenFilePanelWithFilters("Open detector geometry", string.Empty,

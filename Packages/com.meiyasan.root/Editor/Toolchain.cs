@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using RootView.Bridge;
 using UnityEditor;
 using Debug = UnityEngine.Debug;
+using RootView.Rendering;
 
 namespace RootView.EditorTools
 {
@@ -94,20 +95,23 @@ namespace RootView.EditorTools
         {
             get
             {
-                if (tools == null) Refresh();
+                if (tools == null) Recall();
                 return tools.Values;
             }
         }
 
         public static Tool Get(string key)
         {
-            if (tools == null) Refresh();
+            if (tools == null) Recall();
             tools.TryGetValue(key, out Tool tool);
             // A tool that was not found is looked for again, now and then: a discovery made while the
             // machine was asleep or the login shell slow to answer found nothing, and "ROOT is not
             // installed" then stood until the editor was restarted (ten tests inconclusive after a
             // run that had slept). Not on every call: asking a login shell takes a moment.
-            if ((tool == null || !tool.Found) && UnityEditor.EditorApplication.timeSinceStartup - lastRetry > RetrySeconds)
+            // Only for what RootView cannot do without (ROOT, cmake): an optional tool that is not installed
+            // stays so until Refresh is asked for — looked for again every half minute from a window's
+            // drawing, it froze the editor each time for as long as a login shell takes to answer.
+            if ((tool == null || !tool.Found) && IsRequired(key) && UnityEditor.EditorApplication.timeSinceStartup - lastRetry > RetrySeconds)
             {
                 lastRetry = UnityEditor.EditorApplication.timeSinceStartup;
                 Refresh();
@@ -120,6 +124,38 @@ namespace RootView.EditorTools
         public const double RetrySeconds = 30;
         private static double lastRetry = double.NegativeInfinity;
 
+        private static bool IsRequired(string key)
+        {
+            foreach (Spec spec in Specs)
+                if (spec.Key == key) return spec.Required;
+            return false;
+        }
+
+        // What was discovered is kept for the editor's session: the scripts are reloaded at every compile
+        // and at every play, and looking for eight tools through a login shell each time is a second or
+        // more of a frozen editor. Taken up again here; looked for afresh by Refresh.
+        private const string DiscoveredKey = "RootView.Toolchain.Discovered";
+
+        private static void Recall()
+        {
+            string kept = UnityEditor.SessionState.GetString(DiscoveredKey, string.Empty);
+            if (!string.IsNullOrEmpty(kept))
+            {
+                try
+                {
+                    var recalled = JsonConvert.DeserializeObject<Dictionary<string, Tool>>(kept);
+                    // what was found is still there (an uninstalled ROOT is looked for again)
+                    bool stands = recalled != null && recalled.Count == Specs.Length;
+                    if (stands)
+                        foreach (Tool tool in recalled.Values)
+                            if (tool == null || (tool.Found && !File.Exists(tool.Path))) { stands = false; break; }
+                    if (stands) { tools = recalled; return; }
+                }
+                catch (JsonException) { }
+            }
+            Refresh();
+        }
+
         /// <summary>Looks for everything again. Call after installing or switching a tool.</summary>
         public static void Refresh()
         {
@@ -131,6 +167,8 @@ namespace RootView.EditorTools
             var found = new Dictionary<string, Tool>();
             foreach (Spec spec in Specs) found[spec.Key] = Discover(spec, settings);
             tools = found;
+            try { UnityEditor.SessionState.SetString(DiscoveredKey, JsonConvert.SerializeObject(found)); }
+            catch (JsonException) { }
         }
 
         // ---- the project's own directories -----------------------------------------------------
@@ -171,6 +209,32 @@ namespace RootView.EditorTools
 
         public static bool BridgeIsBuilt => BridgePath != null && File.Exists(BridgePath);
 
+        /// <summary>True when the bridge built is older than its sources in the package (the package was updated since): build again.</summary>
+        public static bool BridgeIsStale => IsOlderThanSources(BridgePath, System.IO.Path.Combine(NativeSourceDirectory, "src"));
+
+        // Looked at now and then, not at every drawing: it reads the dates of a folder of sources.
+        private static readonly Dictionary<string, (double At, bool Older)> staleness = new Dictionary<string, (double, bool)>();
+
+        internal static bool IsOlderThanSources(string binary, string sources)
+        {
+            if (string.IsNullOrEmpty(binary)) return false;
+            double now = UnityEditor.EditorApplication.timeSinceStartup;
+            if (staleness.TryGetValue(binary, out var known) && now - known.At < 5.0) return known.Older;
+            bool older = false;
+            try
+            {
+                if (File.Exists(binary) && Directory.Exists(sources))
+                {
+                    DateTime built = File.GetLastWriteTimeUtc(binary);
+                    foreach (string file in Directory.EnumerateFiles(sources, "*", SearchOption.AllDirectories))
+                        if (!file.EndsWith(".meta") && File.GetLastWriteTimeUtc(file) > built) { older = true; break; }
+                }
+            }
+            catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException) { }
+            staleness[binary] = (now, older);
+            return older;
+        }
+
         private static Capabilities bridgeCapabilities;
         private static string bridgeCapabilitiesFor;
 
@@ -195,9 +259,9 @@ namespace RootView.EditorTools
         {
             string path = BridgePath;
             if (path == null)
-                return new BridgeResult { Error = "ROOT was not found, so there is no bridge. Open ROOT > Toolchain > Report." };
+                return new BridgeResult { Error = "ROOT was not found, so there is no bridge. Open ROOT > Toolchain > Report To Console." };
             if (!File.Exists(path))
-                return new BridgeResult { Error = "The bridge has not been built for this ROOT yet. Use ROOT > Toolchain > Build Bridge." };
+                return new BridgeResult { Error = "The bridge has not been built for this ROOT yet. Use " + Where.BuildBridge + "." };
             return BridgeClient.Run(path, GeometryUnits.Arguments(arguments));
         }
 
@@ -222,11 +286,36 @@ namespace RootView.EditorTools
         public static string BuildBridge(out bool succeeded, bool runTests = false)
         {
             succeeded = false;
+            ProcessStartInfo start = PrepareBuild(runTests, out string problem);
+            if (start == null) return problem;
+            (bool ok, string log) = BridgeBuild.Run(start);
+            succeeded = ok;
+            bridgeCapabilities = null;
+            return log;
+        }
+
+        /// <summary>
+        /// The same build without waiting for it: the editor stays usable, the build shows in its background
+        /// tasks, and <paramref name="then"/> is told on the editor's thread whether it worked, with its output.
+        /// False (and why) if it cannot start.
+        /// </summary>
+        public static bool BuildBridgeInBackground(Action<bool, string> then, out string problem)
+        {
+            if (BridgeBuild.Running) { problem = "A bridge is already being built (" + BridgeBuild.What + ")."; return false; }
+            ProcessStartInfo start = PrepareBuild(false, out problem);
+            if (start == null) return false;
+            return BridgeBuild.Start("the bridge to ROOT", start, (ok, log) => { bridgeCapabilities = null; then?.Invoke(ok, log); });
+        }
+
+        // What the build runs, made on the editor's thread (it asks Unity where the package is).
+        private static ProcessStartInfo PrepareBuild(bool runTests, out string problem)
+        {
+            problem = null;
             Tool root = Get("root"), cmake = Get("cmake"), ninja = Get("ninja");
-            if (root == null || !root.Found) return "ROOT was not found (no root-config). " + MissingHint("root");
-            if (cmake == null || !cmake.Found) return "CMake was not found. " + MissingHint("cmake");
+            if (root == null || !root.Found) { problem = "ROOT was not found (no root-config). " + MissingHint("root"); return null; }
+            if (cmake == null || !cmake.Found) { problem = "CMake was not found. " + MissingHint("cmake"); return null; }
             string script = System.IO.Path.Combine(NativeSourceDirectory, "build.sh");
-            if (!File.Exists(script)) return "The bridge's sources were not found at " + NativeSourceDirectory;
+            if (!File.Exists(script)) { problem = "The bridge's sources were not found at " + NativeSourceDirectory; return null; }
 
             var start = new ProcessStartInfo
             {
@@ -250,31 +339,7 @@ namespace RootView.EditorTools
             path.Add(Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin");
             start.Environment["PATH"] = string.Join(":", path.Distinct());
 
-            var log = new StringBuilder();
-            try
-            {
-                using (var process = new Process { StartInfo = start })
-                {
-                    process.OutputDataReceived += (_, e) => { if (e.Data != null) lock (log) log.AppendLine(e.Data); };
-                    process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (log) log.AppendLine(e.Data); };
-                    process.Start();
-                    process.BeginOutputReadLine();
-                    process.BeginErrorReadLine();
-                    if (!process.WaitForExit(15 * 60 * 1000))
-                    {
-                        try { process.Kill(); } catch (InvalidOperationException) { }
-                        return log + "\nThe build did not finish within 15 minutes and was stopped.";
-                    }
-                    process.WaitForExit();
-                    succeeded = process.ExitCode == 0;
-                }
-            }
-            catch (Exception failure) when (failure is System.ComponentModel.Win32Exception || failure is InvalidOperationException)
-            {
-                return "Could not run the build script: " + failure.Message;
-            }
-            bridgeCapabilities = null;
-            return log.ToString();
+            return start;
         }
 
         // ---- discovery -------------------------------------------------------------------------
@@ -372,7 +437,7 @@ namespace RootView.EditorTools
         }
 
         /// <summary>Runs a program and returns what it printed on stdout, or null if it could not be run.</summary>
-        private static string Ask(string executable, string[] arguments, int timeoutMs = 10_000)
+        internal static string Ask(string executable, string[] arguments, int timeoutMs = 10_000)
         {
             var start = new ProcessStartInfo
             {
@@ -478,31 +543,27 @@ namespace RootView.EditorTools
             return text.ToString();
         }
 
-        [MenuItem("ROOT/Toolchain/Report")]
+        [MenuItem("ROOT/Toolchain/Report To Console", priority = 20)]
         private static void ReportMenu()
         {
             Refresh();
             Debug.Log(Report());
         }
 
-        [MenuItem("ROOT/Toolchain/Build Bridge")]
+        [MenuItem("ROOT/Toolchain/Build Bridge", priority = 21)]
         private static void BuildBridgeMenu()
         {
             Refresh();
-            EditorUtility.DisplayProgressBar("RootView", "Building the ROOT bridge…", 0.5f);
-            string log;
-            bool ok;
-            try
-            {
-                log = BuildBridge(out ok);
-            }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-            }
-            if (ok) Debug.Log("RootView: bridge built.\n" + Report() + "\n" + log);
-            else Debug.LogError("RootView: the bridge did not build.\n" + log);
+            if (!BuildBridgeInBackground((ok, log) =>
+                {
+                    if (ok) Debug.Log("RootView: bridge built.\n" + Report() + "\n" + log);
+                    else Debug.LogError("RootView: the bridge did not build.\n" + log);
+                }, out string problem))
+                Debug.LogError("RootView: the bridge was not built. " + problem);
         }
+
+        [MenuItem("ROOT/Toolchain/Build Bridge", true)]
+        private static bool BuildBridgeMenuValidate() => !BridgeBuild.Running;
     }
 
     /// <summary>
@@ -704,6 +765,10 @@ namespace RootView.EditorTools
                 }
                 return new ToolchainSettings();
             }
+            // Asked for on every drawing of a window: the file is read again only when it has changed.
+            // (Each caller still gets settings of its own to change and save: only the reading is spared.)
+            var stamp = new FileInfo(FilePath);
+            if (readText != null && readAt == stamp.LastWriteTimeUtc && readLength == stamp.Length && TryParse(readText, out ToolchainSettings again, out _)) return again;
             if (TryRead(FilePath, out ToolchainSettings loaded, out string problem)) return loaded;
             // The file is there but cannot be read — empty, cut short, mangled. Read as "no settings"
             // it once lost every setting at the next save (2026-10-07: the Geant4 override, the
@@ -717,13 +782,37 @@ namespace RootView.EditorTools
             return new ToolchainSettings();
         }
 
+        private static string readText;
+        private static DateTime readAt;
+        private static long readLength;
+
         private static bool TryRead(string path, out ToolchainSettings read, out string problem)
         {
             read = null;
             problem = null;
             try
             {
+                var stamp = new FileInfo(path);
+                DateTime at = stamp.LastWriteTimeUtc;
+                long length = stamp.Length;
                 string text = File.ReadAllText(path);
+                if (!TryParse(text, out read, out problem)) return false;
+                if (path == FilePath) { readText = text; readAt = at; readLength = length; }
+                return true;
+            }
+            catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException)
+            {
+                problem = failure.Message;
+                return false;
+            }
+        }
+
+        private static bool TryParse(string text, out ToolchainSettings read, out string problem)
+        {
+            read = null;
+            problem = null;
+            try
+            {
                 if (string.IsNullOrWhiteSpace(text))
                 {
                     problem = "it is empty";
@@ -741,7 +830,7 @@ namespace RootView.EditorTools
                 read.RecentFields ??= new List<string>();
                 return true;
             }
-            catch (Exception failure) when (failure is IOException || failure is JsonException || failure is UnauthorizedAccessException)
+            catch (JsonException failure)
             {
                 problem = failure.Message;
                 return false;
@@ -771,8 +860,10 @@ namespace RootView.EditorTools
             string partial = FilePath + ".partial";
             File.WriteAllText(partial, JsonConvert.SerializeObject(this, Formatting.Indented));
             if (File.Exists(FilePath) && TryRead(FilePath, out _, out _)) File.Copy(FilePath, BackupPath, true);
-            if (File.Exists(FilePath)) File.Delete(FilePath);
-            File.Move(partial, FilePath);
+            // put in place in one step: there is no moment at which the file is not there
+            if (File.Exists(FilePath)) File.Replace(partial, FilePath, null);
+            else File.Move(partial, FilePath);
+            readText = null;
             if (!File.Exists(FilePath)) SettingsFileWatch.Note("SAVE ENDED WITHOUT THE FILE");
         }
     }

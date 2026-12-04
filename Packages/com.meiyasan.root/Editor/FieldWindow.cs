@@ -182,13 +182,13 @@ namespace RootView.EditorTools
             bool haze = f.Look != (int)FieldLook.Isolines;
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("Shown", any ? "Draw the magnetic field in the scene." : "No field is chosen: Detectors window, Fields tab.", on, () => { f.Show = !f.Show; FieldTools.ApplyLook(); }, any),
+                PanelStyle.Pill.Switch("Shown", any ? "Draw the magnetic field in the scene." : "No field is chosen: " + Where.DetectorField + ".", on, () => { f.Show = !f.Show; FieldTools.ApplyLook(); }, any),
                 PanelStyle.Pill.Switch("Isolines", "Lines of equal |B| on the slice through the axis: closed contours, coloured by their value.", on && f.Isolines, () => { f.Isolines = !f.Isolines; FieldTools.ApplyLook(); }, on),
                 PanelStyle.Pill.Switch("Values", "Each isoline's value (\"0.75 T\") written beside it.", on && f.Isolines && f.IsoLabels, () => { f.IsoLabels = !f.IsoLabels; FieldTools.ApplyLook(); }, on && f.Isolines),
                 PanelStyle.Pill.Switch("Haze", "A faint volume, brighter where the field is stronger.", on && haze, () => { f.Look = haze ? (int)FieldLook.Isolines : (int)FieldLook.Both; FieldTools.ApplyLook(); }, on),
-                PanelStyle.Pill.Switch("Magnets", hasMagnets ? "The beamline magnets of the detector description: in the field tracks follow, their regions drawn with their field in colour." : "No magnets file is chosen (Detectors window, Fields tab).", hasMagnets && f.Magnets && f.ShowMagnets, () => { bool now = !(f.Magnets && f.ShowMagnets); f.Magnets = now; f.ShowMagnets = now; FieldTools.Apply(); }, hasMagnets),
+                PanelStyle.Pill.Switch("Magnets", hasMagnets ? "The beamline magnets of the detector description: in the field tracks follow, their regions drawn with their field in colour." : "No magnets file is chosen (" + Where.DetectorField + ").", hasMagnets && f.Magnets && f.ShowMagnets, () => { bool now = !(f.Magnets && f.ShowMagnets); f.Magnets = now; f.ShowMagnets = now; FieldTools.Apply(); }, hasMagnets),
             };
-            PanelStyle.Pills(new GUIContent("Field", "The magnetic field in the scene. Which field it is, its palette and the rest: Detectors window, Fields tab."), pills);
+            PanelStyle.Pills(new GUIContent("Field", "The magnetic field in the scene. Which field it is, its palette and the rest: " + Where.DetectorField + "."), pills);
             if (on && f.Isolines)
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -255,7 +255,7 @@ namespace RootView.EditorTools
                 }
             }
             if (field.Source == FieldSource.Uniform && !field.Limited)
-                EditorGUILayout.HelpBox("A uniform field everywhere bends tracks the whole length of a beamline. A real solenoid's field ends with the magnet: limit it to a cylinder, or use the experiment's field map.", MessageType.Info);
+                PanelStyle.Note("This field has no end: limit it to a cylinder, or use a field map.", "A uniform field everywhere bends tracks the whole length of a beamline. A real solenoid's field ends with the magnet.");
             MagnetsSection(field);
         }
 

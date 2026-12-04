@@ -26,10 +26,27 @@ namespace RootView.Player
         /// <summary>True in an outreach scene: the camera turns by itself (<see cref="OutreachCamera"/>) and nobody walks.</summary>
         public bool Kiosk { get; private set; }
 
+        // Only in a scene that shows a detector or is an experiment's: a project that merely has the package
+        // gets no panel and no keys of RootView's in its own scenes. Looked at again for every scene loaded.
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Begin()
         {
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSceneLoaded;
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+            BeginIfMeant();
+        }
+
+        private static void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode) => BeginIfMeant();
+
+        private static void BeginIfMeant()
+        {
             if (Current != null) return;
+#if !UNITY_EDITOR
+            // (In the editor it always begins: the detector its windows show is put into play a moment later.)
+            if (DetectorRenderer.All.Count == 0
+                && Object.FindFirstObjectByType<DetectorRenderer>(FindObjectsInactive.Include) == null
+                && Object.FindFirstObjectByType<ExperimentScene>(FindObjectsInactive.Include) == null) return;
+#endif
             var host = new GameObject("RootView play");
             Current = host.AddComponent<PlayDirector>();
             host.AddComponent<PlayPanel>();

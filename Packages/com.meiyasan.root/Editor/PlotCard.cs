@@ -495,7 +495,7 @@ namespace RootView.EditorTools
             menu.AddItem(new GUIContent("ROOT's own picture beside it"), rootPictures.ContainsKey(plot), () =>
             {
                 LiveHistogram p = Now();
-                if (rootPictures.ContainsKey(p)) { rootPictures.Remove(p); rootProblems.Remove(p); }
+                if (rootPictures.ContainsKey(p)) { ForgetPicture(p); rootProblems.Remove(p); }
                 else { rootPictures[p] = PlotTools.RootPicture(p, out string why); rootProblems[p] = why; }
             });
             menu.AddItem(new GUIContent("Show alone"), false, () => PlotsWindow.ShowAlone(id));
@@ -562,8 +562,15 @@ namespace RootView.EditorTools
             painters.Remove(plot);
             checks.Remove(plot);
             editing.Remove(plot);
-            rootPictures.Remove(plot);
+            ForgetPicture(plot);
             rootProblems.Remove(plot);
+        }
+
+        // ROOT's picture of a plot let go: the texture is destroyed too (made hidden and unsaved, nothing else ever frees it).
+        private void ForgetPicture(LiveHistogram plot)
+        {
+            if (rootPictures.TryGetValue(plot, out Texture2D picture) && picture != null) UnityEngine.Object.DestroyImmediate(picture);
+            rootPictures.Remove(plot);
         }
 
         private static Rect Area(float height)
@@ -625,7 +632,7 @@ namespace RootView.EditorTools
             {
                 d.FillWithClock = EditorGUILayout.ToggleLeft(new GUIContent("fills with the clock", "An item is counted when the clock reaches its time. Off: the whole event at once."), d.FillWithClock, GUILayout.Width(140));
                 d.Accumulate = EditorGUILayout.ToggleLeft(new GUIContent("adds up over events", "Off: each event starts it from nothing."), d.Accumulate, GUILayout.Width(140));
-                d.FollowFilter = EditorGUILayout.ToggleLeft(new GUIContent("follows the filter", "What the Physics window's filter leaves out is left out here too."), d.FollowFilter, GUILayout.Width(130));
+                d.FollowFilter = EditorGUILayout.ToggleLeft(new GUIContent("follows the filter", "What the filter leaves out (" + RootView.Rendering.Where.PhysicsFilter + ") is left out here too."), d.FollowFilter, GUILayout.Width(130));
             }
             EditorGUI.indentLevel--;
             return EditorGUI.EndChangeCheck() ? PlotTools.Redefine(plot) : plot;

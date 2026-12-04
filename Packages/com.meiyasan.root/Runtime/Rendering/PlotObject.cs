@@ -69,8 +69,12 @@ namespace RootView.Rendering
             if (mesh == null) filter.sharedMesh = mesh = new Mesh { name = "Plot", hideFlags = HideFlags.DontSave, indexFormat = IndexFormat.UInt32 };
             if (material == null)
             {
-                Shader shader = Shader.Find("RootView/PlotBox");
-                material = new Material(shader != null ? shader : Shader.Find("Universal Render Pipeline/Unlit")) { name = "Plot", hideFlags = HideFlags.DontSave };
+                // from Resources first: a shader only found by name is left out of a build that nothing else names it in
+                Shader shader = Resources.Load<Shader>("RootView/PlotBox");
+                if (shader == null) shader = Shader.Find("RootView/PlotBox");
+                if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader == null) { Debug.LogWarning("RootView: no shader to draw a plot with (RootView/PlotBox is missing from the build)."); return; }
+                material = new Material(shader) { name = "Plot", hideFlags = HideFlags.DontSave };
                 renderer.sharedMaterial = material;
             }
             renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -317,6 +321,8 @@ namespace RootView.Rendering
             if (axesMaterial == null)
             {
                 Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader == null) shader = Shader.Find("Sprites/Default"); // always in a build
+                if (shader == null) return;
                 axesMaterial = new Material(shader) { name = "Plot axes", hideFlags = HideFlags.DontSave };
                 axesMaterial.SetColor("_BaseColor", ink);
             }

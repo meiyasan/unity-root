@@ -49,7 +49,7 @@ namespace RootView.EditorTools
         {
             if (target == null)
             {
-                EditorGUILayout.HelpBox("What this showed is gone. Click a name in the Scene view's Detector view overlay.", MessageType.Info);
+                EditorGUILayout.HelpBox("What this showed is gone. Click a name in the Camera panel of the Scene view's ROOT band.", MessageType.Info);
                 return;
             }
             scroll = EditorGUILayout.BeginScrollView(scroll);
@@ -63,6 +63,7 @@ namespace RootView.EditorTools
                 Vector3 position = EditorGUILayout.Vector3Field(new GUIContent("Position (m)", "Where the object stands, in its parent's frame. The move tool in the Scene view does the same."), carrier.transform.localPosition);
                 if (EditorGUI.EndChangeCheck())
                 {
+                    Undo.RecordObject(carrier.transform, "Move cut object");
                     carrier.transform.localPosition = position;
                     SceneView.RepaintAll();
                 }
@@ -78,6 +79,7 @@ namespace RootView.EditorTools
                 bool on = EditorGUILayout.Toggle(new GUIContent("Cut on", "The cut acts while its component is enabled."), cut.enabled);
                 if (EditorGUI.EndChangeCheck())
                 {
+                    Undo.RecordObject(cut, on ? "Cut on" : "Cut off");
                     cut.enabled = on;
                     SceneView.RepaintAll();
                 }

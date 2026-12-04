@@ -35,7 +35,7 @@ namespace RootView.EditorTools
         public const string Id = "RootView/ROOT";
         public const string IconFolder = "Packages/com.meiyasan.root/Editor/Icons/";
 
-        public RootBand() : base(PlayerButton.Id, CameraButton.Id, DisplayButton.Id, PhysicsButton.Id, DetectorButton.Id, SettingsButton.Id) { }
+        public RootBand() : base(PlayerButton.Id, PhysicsButton.Id, CameraButton.Id, DisplayButton.Id, DetectorButton.Id, SettingsButton.Id) { }
 
         public override void OnCreated() => collapsedIcon = Icon("DetectorView");
 
@@ -79,7 +79,7 @@ namespace RootView.EditorTools
     internal sealed class PlayerButton : SectionButton
     {
         public const string Id = "RootView/Band/Player";
-        public PlayerButton() : base("EventPlayer", "Player: the event shown — back, step, play, the clock, how fast, the trail kept behind each particle.") { }
+        public PlayerButton() : base("EventPlayer", "Player: the event shown — back, step, play, the clock, how fast.") { }
         protected override float Widest => EventPlayerOverlay.WidestPx;
         protected override VisualElement MakePanel() => new EventPlayerOverlay().CreatePanelContent();
     }
@@ -126,7 +126,7 @@ namespace RootView.EditorTools
         public const string Id = "RootView/Band/Settings";
         public const float WidestPx = 460f;
 
-        public SettingsButton() : base(null, "Settings: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer and which are not, each to choose.")
+        public SettingsButton() : base(null, "Files: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer and which are not, each to choose.")
         {
             icon = EditorGUIUtility.IconContent(EditorGUIUtility.isProSkin ? "d_Settings" : "Settings").image as Texture2D; // the editor's own gear
         }
@@ -186,7 +186,7 @@ namespace RootView.EditorTools
         private const string PanelName = "rootview-section-panel";
 
         // The band's order, which the panels keep whatever order they were opened in.
-        private static readonly System.Type[] Order = { typeof(PlayerButton), typeof(CameraButton), typeof(DisplayButton), typeof(PhysicsButton), typeof(DetectorButton), typeof(SettingsButton) };
+        private static readonly System.Type[] Order = { typeof(PlayerButton), typeof(PhysicsButton), typeof(CameraButton), typeof(DisplayButton), typeof(DetectorButton), typeof(SettingsButton) };
 
         /// <summary>True while the panel of that section is open.</summary>
         public static bool IsOpen(System.Type section) => frame != null && frame.panel != null && openFor.Contains(section);

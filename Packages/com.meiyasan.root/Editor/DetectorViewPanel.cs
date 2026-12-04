@@ -26,12 +26,9 @@ namespace RootView.EditorTools
                 case ViewPanelKind.Section: return "Section";
                 case ViewPanelKind.CameraCut: return "Camera cut";
                 case ViewPanelKind.Exploded: return "Exploded view";
-                case ViewPanelKind.Field: return "Magnetic field";
-                case ViewPanelKind.Events: return "Physics";
-                case ViewPanelKind.Plots: return "Plots";
                 case ViewPanelKind.Outreach: return "Outreach display";
                 case ViewPanelKind.Grid: return "Grid, cameras and background";
-                default: return "Geometry";
+                default: return "Detector view";
             }
         }
 

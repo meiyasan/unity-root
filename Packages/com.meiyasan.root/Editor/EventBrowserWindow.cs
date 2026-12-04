@@ -80,7 +80,7 @@ namespace RootView.EditorTools
             Physics.Event current = laidOut;
             if (current.IsEmpty)
             {
-                EditorGUILayout.HelpBox("No event is shown. Read an event file or fire the particle gun (Physics window, Gun tab); what comes is listed here.", MessageType.Info);
+                EditorGUILayout.HelpBox("No event is shown. Read an event file or fire the particle gun (" + Where.PhysicsSource + "); what comes is listed here.", MessageType.Info);
                 return;
             }
             if (table == Table.Particles) Particles(current);

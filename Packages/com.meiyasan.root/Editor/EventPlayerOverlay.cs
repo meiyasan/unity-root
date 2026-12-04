@@ -44,7 +44,7 @@ namespace RootView.EditorTools
             root.style.paddingLeft = root.style.paddingRight = 6;
             root.style.paddingTop = root.style.paddingBottom = 4;
 
-            var nothing = new Label("No event yet: read an event file or fire the particle gun (Window > ROOT > Viewer, Physics).") { style = { opacity = 0.7f, whiteSpace = WhiteSpace.Normal } };
+            var nothing = new Label("No event yet: read an event file or fire the particle gun (" + Where.Physics + ").") { style = { opacity = 0.7f, whiteSpace = WhiteSpace.Normal } };
             root.Add(nothing);
             var controls = new VisualElement();
             root.Add(controls);
@@ -140,7 +140,7 @@ namespace RootView.EditorTools
             keepTime.RegisterValueChangedCallback(e => EventPlayer.KeepTime = e.newValue);
             playRow.Add(keepTime);
             // The slow-down, in steps of ten: the coarse factor; the slider is the fine one.
-            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; the speed slider is the fine adjustment.";
+            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value in " + Where.Player + ".";
             var slowDowns = new List<string>();
             foreach (double perNs in EventPlayer.SlowDownsPerNs) slowDowns.Add(EventPlayer.SlowDownText(perNs));
             var slow = new DropdownField(slowDowns, EventPlayer.SlowDownIndex) { tooltip = slowTip };

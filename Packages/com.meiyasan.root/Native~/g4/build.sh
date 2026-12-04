@@ -83,10 +83,10 @@ fi
 
 echo "build.sh: Geant4 $g4_version at $g4_prefix" >&2
 echo "build.sh: building in $build_dir" >&2
-cmake -S "$here" -B "$build_dir" "${generator[@]}" \
+cmake -S "$here" -B "$build_dir" ${generator[@]+"${generator[@]}"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$g4_prefix" \
-  "${hints[@]}" \
+  ${hints[@]+"${hints[@]}"} \
   -DCMAKE_INSTALL_PREFIX="$install_dir" >&2
 cmake --build "$build_dir" --parallel >&2
 cmake --install "$build_dir" >&2

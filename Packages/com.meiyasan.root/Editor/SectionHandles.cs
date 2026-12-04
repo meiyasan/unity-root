@@ -209,7 +209,7 @@ namespace RootView.EditorTools
         private static void Change(DetectorView view, System.Action change)
         {
             change();
-            DetectorImport.RememberView(view);
+            DetectorImport.RememberViewSoon(view); // once the drag rests, not at each of its movements
             SceneView.RepaintAll();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }

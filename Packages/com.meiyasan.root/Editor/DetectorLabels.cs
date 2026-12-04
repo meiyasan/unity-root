@@ -410,8 +410,8 @@ namespace RootView.EditorTools
             if (!overClickable) return;
             if (handArea == null)
             {
-                System.Type area = sceneAreas.FieldType.GetGenericArguments()[0];
-                try { handArea = System.Activator.CreateInstance(area, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { whole, MouseCursor.Link }, null); }
+                // (inside the try: were Unity to change that list's type, this is given up once, not thrown at every event)
+                try { System.Type area = sceneAreas.FieldType.GetGenericArguments()[0]; handArea = System.Activator.CreateInstance(area, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { whole, MouseCursor.Link }, null); }
                 catch (System.Exception) { handArea = null; return; }
                 handAreaRect = whole;
             }

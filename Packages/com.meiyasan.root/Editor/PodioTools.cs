@@ -8,6 +8,7 @@ using RootView.Bridge;
 using RootView.Physics;
 using UnityEditor;
 using Debug = UnityEngine.Debug;
+using RootView.Rendering;
 
 namespace RootView.EditorTools
 {
@@ -31,7 +32,11 @@ namespace RootView.EditorTools
         }
 
         /// <summary>The file last chosen, and what it holds (null until asked).</summary>
-        public static string File { get; private set; } = EditorPrefs.GetString("RootView.Podio.File", string.Empty);
+        // Kept for this project alone: another project on the same computer has its own event file and selection.
+        private static string FileKey => "RootView.Podio.File:" + UnityEngine.Application.dataPath;
+        private static string WhereKey => "RootView.Podio.Where:" + UnityEngine.Application.dataPath;
+
+        public static string File { get; private set; } = EditorPrefs.GetString(FileKey, EditorPrefs.GetString("RootView.Podio.File", string.Empty));
         public static JObject Holds { get; private set; }
 
         /// <summary>
@@ -78,7 +83,7 @@ namespace RootView.EditorTools
             set
             {
                 where = (value ?? string.Empty).Trim();
-                EditorPrefs.SetString("RootView.Podio.Where", where);
+                EditorPrefs.SetString(WhereKey, where);
                 Selected = -1;
             }
         }
@@ -86,7 +91,7 @@ namespace RootView.EditorTools
         /// <summary>How many events the selection keeps, once counted; -1 until then.</summary>
         public static long Selected { get; private set; } = -1;
 
-        private static string where = EditorPrefs.GetString("RootView.Podio.Where", string.Empty);
+        private static string where = EditorPrefs.GetString(WhereKey, EditorPrefs.GetString("RootView.Podio.Where", string.Empty));
         private static Task<BridgeResult> task;
         private static bool counting;
         private static string output;
@@ -194,7 +199,7 @@ namespace RootView.EditorTools
         public static void Choose(string path)
         {
             File = path ?? string.Empty;
-            EditorPrefs.SetString("RootView.Podio.File", File);
+            EditorPrefs.SetString(FileKey, File);
             Holds = null;
             Provider = "podio";
             MapFile = null;
@@ -334,7 +339,7 @@ namespace RootView.EditorTools
             if (bridge == null)
             {
                 LastFailed = true;
-                Status = "The bridge to ROOT has not been built (ROOT > Toolchain > Build Bridge).";
+                Status = "The bridge to ROOT has not been built (" + RootView.Rendering.Where.BuildBridge + ").";
                 return false;
             }
             var number = CultureInfo.InvariantCulture;

@@ -23,17 +23,22 @@ namespace RootView.Rendering
         public string GeometryFile;
         [Tooltip("How deep into the detector's parts the drawing goes: 1 draws the large assemblies as single shapes, each level more opens them into the parts they are made of. Higher is finer and heavier. (ROOT's visibility level, SetVisLevel.)")]
         [UnityEngine.Serialization.FormerlySerializedAs("VisLevel")]
+        [InspectorName("Detail Level")]
         public int DetailDepth = 4;
         [Tooltip("The file's real length unit, when it has it wrong (mm, cm or m); empty: as ROOT reads it.")]
         public string GeometryUnit = "";
 
         [Header("Field")]
+        [Tooltip("Which magnetic field tracks bend in: none, a uniform one of so many tesla, or a field map file.")]
         public FieldKind Field = FieldKind.None;
         [Tooltip("Tesla along +z (negative: along -z).")]
         public double Tesla = 1;
         [Tooltip("Only inside a cylinder about the beam (a solenoid's bore), not everywhere.")]
         public bool Limited = true;
-        public double RadiusCm = 300, HalfLengthCm = 600;
+        [Tooltip("The cylinder's radius about the beam, cm.")]
+        public double RadiusCm = 300;
+        [Tooltip("Half the cylinder's length along the beam, cm: it reaches this far either side of the centre.")]
+        public double HalfLengthCm = 600;
         [Tooltip("A field map file, for Field = Map.")]
         public string MapPath;
         [Tooltip("The magnets of the detector's description (fields written from DD4hep), drawn and, if switched on, in the field.")]
@@ -44,6 +49,7 @@ namespace RootView.Rendering
         [Header("Events")]
         [Tooltip("An event file (podio, or any ntuple a map reads): read when the scene is first opened.")]
         public string EventFile;
+        [Tooltip("How many events of the file are read when the scene is first opened.")]
         public int EventsToRead = 10;
         [Tooltip("Only what happens within a window of time about each event's impact is shown and played: in a time frame, the collision without the microseconds of background around it. The same switch as Physics > Filter > Time window.")]
         public bool TimeWindow;

@@ -53,7 +53,7 @@ namespace RootView.Rendering
         private static readonly int OriginId = Shader.PropertyToID("_RVFieldOrigin"), LookId = Shader.PropertyToID("_RVFieldLook"), WorldToDetectorId = Shader.PropertyToID("_RVFieldWorldToDetector");
 
         [Tooltip("How dense the field looks. 0: not drawn.")]
-        [SerializeField, Range(0f, 1f)] private float opacity = 0.35f;
+        [SerializeField, HideInInspector] private float opacity = 0.35f;
 
         [Tooltip("Field weaker than this fraction of the strongest is not drawn.")]
         [SerializeField, Range(0f, 0.5f)] private float floor = 0.03f;
@@ -62,14 +62,14 @@ namespace RootView.Rendering
         [SerializeField, Min(0f)] private float fullScale;
 
         [Tooltip("Off: the field is not drawn (it is still there to be read and to bend tracks).")]
-        [SerializeField] private bool visible = true;
-        [SerializeField] private FieldLook look = FieldLook.Isolines;
+        [SerializeField, HideInInspector] private bool visible = true;
+        [SerializeField, HideInInspector] private FieldLook look = FieldLook.Isolines;
         [Tooltip("Tesla between one isoline and the next.")]
-        [SerializeField, Min(0.001f)] private float isoStep = 0.25f;
+        [SerializeField, HideInInspector] private float isoStep = 0.25f;
         [Tooltip("Width of an isoline, in pixels.")]
-        [SerializeField, Range(0.5f, 6f)] private float isoWidth = 1.5f;
+        [SerializeField, HideInInspector] private float isoWidth = 1.5f;
         [Tooltip("How strongly the slice is washed with the field's colour between the lines.")]
-        [SerializeField, Range(0f, 1f)] private float sliceWash;
+        [SerializeField, HideInInspector] private float sliceWash;
         [Tooltip("How strongly the isolines show where the detector is in front of them.")]
         [SerializeField, Range(0f, 1f)] private float sliceHiddenOpacity = 0.2f;
         [SerializeField] private FieldSlicePlane slicePlane = FieldSlicePlane.FacingViewer;

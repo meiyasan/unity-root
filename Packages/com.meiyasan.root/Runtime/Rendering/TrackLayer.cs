@@ -69,7 +69,7 @@ namespace RootView.Rendering
         [SerializeField, Range(0f, 1f)] private float hiddenOpacity = 0.6f;
 
         [Tooltip("Draw every track whole, whatever the clock says.")]
-        [SerializeField] private bool wholeTracks;
+        [SerializeField, HideInInspector] private bool wholeTracks; // the player's: set from ROOT > Viewer > Player
 
         [Tooltip("Only the last part of each track is drawn, fading toward its tail: this fraction of the event's length in time. 0: the whole track stays.")]
         [SerializeField, Range(0f, 1f)] private float tail;

@@ -96,10 +96,25 @@ namespace RootView.Rendering
         }
 #endif
 
+#if UNITY_EDITOR
+        // The Inspector's changes, applied at the editor's next turn: the scene's lighting and every camera
+        // are written to, which is not to be done while Unity validates.
+        private bool applyAsked;
+
         private void OnValidate()
         {
-            if (isActiveAndEnabled) Apply();
+            if (applyAsked) return;
+            applyAsked = true;
+            UnityEditor.EditorApplication.update += ApplyOnce;
         }
+
+        private void ApplyOnce()
+        {
+            UnityEditor.EditorApplication.update -= ApplyOnce;
+            applyAsked = false;
+            if (this != null && isActiveAndEnabled) Apply();
+        }
+#endif
 
         // The scene's own settings can come back without any event this object hears of: Unity's
         // test runner puts the scene back as it was on disk after every run, and the sky with it.

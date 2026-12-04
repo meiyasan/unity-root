@@ -205,9 +205,14 @@ namespace RootView.Bridge
                     if (!process.WaitForExit(1500)) process.Kill();
                 }
             }
-            catch (InvalidOperationException) { }
+            catch (Exception failure) when (failure is InvalidOperationException || failure is System.ComponentModel.Win32Exception) { }
             process.Dispose();
-            closed = true;
+            // whoever waits for an answer is told at once that none will come
+            lock (gate)
+            {
+                closed = true;
+                Monitor.PulseAll(gate);
+            }
         }
     }
 }

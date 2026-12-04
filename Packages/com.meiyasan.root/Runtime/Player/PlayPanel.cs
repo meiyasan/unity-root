@@ -29,6 +29,11 @@ namespace RootView.Player
         private Rect area;
         private GUIStyle title, label, small, header;
         private Texture2D background;
+
+        private void OnDestroy()
+        {
+            if (background != null) Destroy(background);
+        }
         private Vector2 panelScroll, partsScroll;
         private float contentHeight = 420f;
         // Which parts of the panel are open.
@@ -117,7 +122,7 @@ namespace RootView.Player
             if (view == null || director.Detector == null)
             {
                 GUILayout.Label("Detector view", title);
-                GUILayout.Label("No detector is shown. Open a geometry in the editor (ROOT > Detectors) and play again.", small);
+                GUILayout.Label("No detector is shown. Open a geometry in the editor (" + Where.DetectorGeometry + ") and play again.", small);
             }
             else
             {
@@ -368,7 +373,7 @@ namespace RootView.Player
             if (!Header(ref openField, "Magnetic field", !there ? "none" : field.Visible ? field.Look.ToString().ToLowerInvariant() : "hidden")) return;
             if (!there)
             {
-                GUILayout.Label("No field is chosen. Choose one in the editor (ROOT > Detector, Magnets): what is chosen there is shown here.", small);
+                GUILayout.Label("No field is chosen. Choose one in the editor (" + Where.DetectorField + "): what is chosen there is shown here.", small);
                 return;
             }
             GUILayout.Label(field.Field.Description, small);
@@ -482,7 +487,7 @@ namespace RootView.Player
             if (!Header(ref openPlots, "Plots", count == 0 ? "none" : ShowPlots ? count + " shown" : count + " hidden")) return;
             if (count == 0)
             {
-                GUILayout.Label("No plots yet. Make one here, or in the editor (ROOT > Plots): they are drawn down the right side and fill as the event plays.", small);
+                GUILayout.Label("No plots yet. Make one here, or in the editor (" + Where.Plot + "): they are drawn down the right side and fill as the event plays.", small);
                 PlotMaker();
                 return;
             }
@@ -605,7 +610,7 @@ namespace RootView.Player
             if (!Header(ref openEvents, "Events", kept == 0 ? "none" : EventPlayer.Index < 0 ? $"none of {kept}" : $"{EventPlayer.Index + 1} of {kept}")) return;
             if (kept == 0)
             {
-                GUILayout.Label("None yet. Read an event file or fire the particle gun in the editor (ROOT > Physics): what is made there is played here.", small);
+                GUILayout.Label("None yet. Read an event file or fire the particle gun in the editor (" + Where.PhysicsSource + "): what is made there is played here.", small);
                 return;
             }
             using (new GUILayout.HorizontalScope())

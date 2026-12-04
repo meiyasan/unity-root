@@ -115,11 +115,11 @@ namespace RootView.EditorTools
         {
             if (display == null)
             {
-                EditorGUILayout.HelpBox("No detector is shown. Open one from ROOT > Detectors.", MessageType.Info);
+                EditorGUILayout.HelpBox("No detector is shown. Open one from " + Where.DetectorGeometry + ".", MessageType.Info);
                 return;
             }
             OutreachLook look = display.Look;
-            EditorGUILayout.HelpBox("The detector as experiments show their events to the public: on black, as glass, tracks in one colour, hits green, calorimeter energy as towers, jets as cones; a logo and a caption. Nothing of your own style or colours is changed; switched off, all is as it was.", MessageType.None);
+            PanelStyle.Note("The public's picture of an event. Your own style is kept: switched off, all is as it was.", "The detector as experiments show their events to the public: on black, as glass, tracks in one colour, hits green, calorimeter energy as towers, jets as cones; a logo and a caption.");
             EditorGUI.BeginChangeCheck();
             look.On = EditorGUILayout.Toggle("On", look.On);
             using (new EditorGUI.DisabledScope(!look.On))
@@ -213,7 +213,7 @@ namespace RootView.EditorTools
             if (look.On && layer != null && layer.enabled)
                 EditorGUILayout.LabelField("This event", $"{layer.Towers} towers ({layer.TowerGeV:F2} GeV), {layer.Jets} jets", EditorStyles.miniLabel);
             EditorGUILayout.Space(6);
-            if (GUILayout.Button(new GUIContent("Make an outreach scene", "A scene of its own, with a camera that turns slowly round the event and plays one event after another when play begins: for a screen at an open day."), GUILayout.ExpandWidth(false)))
+            if (GUILayout.Button(new GUIContent("Make outreach scene", "A scene of its own, with a camera that turns slowly round the event and plays one event after another when play begins: for a screen at an open day."), GUILayout.ExpandWidth(false)))
                 MakeScene();
         }
 
@@ -240,7 +240,7 @@ namespace RootView.EditorTools
         /// when it opens. Made beside the scene that is open, saved and closed again: the open scene
         /// is not touched and nothing asks to save it.
         /// </summary>
-        [MenuItem("ROOT/Outreach/Make outreach scene")]
+        [MenuItem("ROOT/Outreach/Make Outreach Scene")]
         public static void MakeScene()
         {
             UnityEngine.SceneManagement.Scene scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(UnityEditor.SceneManagement.NewSceneSetup.EmptyScene, UnityEditor.SceneManagement.NewSceneMode.Additive);
