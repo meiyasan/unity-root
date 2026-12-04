@@ -487,6 +487,7 @@ namespace RootView.Rendering
         }
 
         private Material ghostMaterial, partsMaterial;
+        private static RenderTargetIdentifier[] InsideTargets;
         private bool ghostHeld;
         private static readonly int[] PartsImageIds = { Shader.PropertyToID("_RVParts0"), Shader.PropertyToID("_RVParts1"), Shader.PropertyToID("_RVParts2"), Shader.PropertyToID("_RVParts3") };
         private bool partsHeld;
@@ -666,9 +667,13 @@ namespace RootView.Rendering
             public float Shape0, Shape1;
             public Matrix4x4 ToLocal0, ToLocal1;
             public bool Any => Section.x > 0.5f || CameraCut.x > 0.5f || Sphere0.w > 0f || Sphere1.w > 0f;
-            public Vector4[] Spheres => new[] { Sphere0, Sphere1 };
-            public Vector4[] Shapes => new[] { new Vector4(Shape0, 0f, 0f, 0f), new Vector4(Shape1, 0f, 0f, 0f) };
-            public Matrix4x4[] ToLocals => new[] { ToLocal0, ToLocal1 };
+            // Filled in place and handed over at once (to a shader or a command buffer, which copy them): asked
+            // for by every camera at every frame, new arrays each time were so much for the editor to collect.
+            private static readonly Vector4[] SpheresBuffer = new Vector4[2], ShapesBuffer = new Vector4[2];
+            private static readonly Matrix4x4[] ToLocalsBuffer = new Matrix4x4[2];
+            public Vector4[] Spheres { get { SpheresBuffer[0] = Sphere0; SpheresBuffer[1] = Sphere1; return SpheresBuffer; } }
+            public Vector4[] Shapes { get { ShapesBuffer[0] = new Vector4(Shape0, 0f, 0f, 0f); ShapesBuffer[1] = new Vector4(Shape1, 0f, 0f, 0f); return ShapesBuffer; } }
+            public Matrix4x4[] ToLocals { get { ToLocalsBuffer[0] = ToLocal0; ToLocalsBuffer[1] = ToLocal1; return ToLocalsBuffer; } }
 
             /// <summary>Takes the cut objects that act.</summary>
             public void TakeObjects()
@@ -991,7 +996,7 @@ namespace RootView.Rendering
             cmd.ClearRenderTarget(false, true, new Color(1e30f, 1e30f, 1e30f, 1e30f));
             if (can)
             {
-                cmd.SetRenderTarget(new RenderTargetIdentifier[] { InsideCountId, NearestBackId }, InsideCountId);
+                cmd.SetRenderTarget(InsideTargets ?? (InsideTargets = new RenderTargetIdentifier[] { InsideCountId, NearestBackId }), InsideCountId);
                 for (int i = 0; i < detector.Meshes.Count; i++)
                 {
                     Mesh mesh = detector.Meshes[i];

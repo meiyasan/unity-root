@@ -198,7 +198,7 @@ namespace RootView.EditorTools
                     EventSelection.Particle = picked ? -1 : i;
                     SceneView.RepaintAll();
                     UnityEngine.Event.current.Use();
-                    Repaint();
+                    RootWindow.RepaintShown();
                     GUIUtility.ExitGUI(); // the details open at the next layout, not half way through this pass
                 }
             }
@@ -211,7 +211,7 @@ namespace RootView.EditorTools
                 EventSelection.Particle = -1;
                 SceneView.RepaintAll();
                 UnityEngine.Event.current.Use();
-                Repaint();
+                RootWindow.RepaintShown();
             }
 
             int shown = filtering ? filter.CountPassing(current) : particles.Count;

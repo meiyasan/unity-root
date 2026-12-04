@@ -46,7 +46,7 @@ namespace RootView.EditorTools
                 EditorGUI.indentLevel++;
                 Vector3 at = EditorGUILayout.Vector3Field(new GUIContent("Origin (cm)", "Where the map's own origin stands, in the detector's frame."), new Vector3((float)m.OriginCm[0], (float)m.OriginCm[1], (float)m.OriginCm[2]));
                 Vector3 turn = EditorGUILayout.Vector3Field(new GUIContent("Turned (°)", "About the detector's x, then y, then z: a magnet along a beamline crossing at 25 mrad is turned 1.43° about y."), new Vector3((float)m.TurnDegrees[0], (float)m.TurnDegrees[1], (float)m.TurnDegrees[2]));
-                m.Scale = EditorGUILayout.DoubleField("Scale", m.Scale);
+                m.Scale = EditorGUILayout.DoubleField(new GUIContent("Scale (×)", "The map's values are multiplied by this: 1 as the file has them, −1 the field reversed."), m.Scale);
                 m.OriginCm = new double[] { at.x, at.y, at.z };
                 m.TurnDegrees = new double[] { turn.x, turn.y, turn.z };
                 EditorGUI.indentLevel--;
@@ -113,7 +113,10 @@ namespace RootView.EditorTools
                 {
                     look.FieldLines = EditorGUILayout.Toggle(new GUIContent("Field lines", "Lines along B, through the field tracks follow (the map, the magnets, further maps), coloured by |B|. They show direction; the colour shows strength."), look.FieldLines);
                     using (new EditorGUI.DisabledScope(!look.FieldLines))
+                    {
+                        GUILayout.Label(new GUIContent("lines", "How many field lines are drawn."), EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
                         look.FieldLineCount = EditorGUILayout.IntSlider(look.FieldLineCount, 2, 60);
+                    }
                 }
                 {
                     var all = FieldTools.Palettes;
@@ -128,7 +131,7 @@ namespace RootView.EditorTools
                 }
                 if (EditorGUI.EndChangeCheck()) FieldTools.ApplyLook();
                 EditorGUI.BeginChangeCheck();
-                float floor = EditorGUILayout.Slider(new GUIContent("Not drawn below", "Field weaker than this fraction of the top of the scale is left out."), volume.Floor, 0f, 0.5f);
+                float floor = EditorGUILayout.Slider(new GUIContent("Not drawn below (fraction)", "Field weaker than this fraction of the top of the scale is left out: 0.03 is 3 %."), volume.Floor, 0f, 0.5f);
                 float top = EditorGUILayout.FloatField(new GUIContent("Top of the scale (T)", "0: the field's own largest value."), volume.FullScale);
                 if (EditorGUI.EndChangeCheck())
                 {

@@ -23,7 +23,6 @@ namespace RootView.Rendering
         public string GeometryFile;
         [Tooltip("How deep into the detector's parts the drawing goes: 1 draws the large assemblies as single shapes, each level more opens them into the parts they are made of. Higher is finer and heavier. (ROOT's visibility level, SetVisLevel.)")]
         [UnityEngine.Serialization.FormerlySerializedAs("VisLevel")]
-        [InspectorName("Detail Level")]
         public int DetailDepth = 4;
         [Tooltip("The file's real length unit, when it has it wrong (mm, cm or m); empty: as ROOT reads it.")]
         public string GeometryUnit = "";
@@ -84,15 +83,21 @@ namespace RootView.Rendering
         }
 #endif
 
+        private static ExperimentScene lastFound;
+
         /// <summary>The experiment of the active scene, or null.</summary>
         public static ExperimentScene OfActiveScene()
         {
             UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             if (!scene.IsValid() || !scene.isLoaded) return null;
+            // The one found last, while it is still there and still of that scene: asked for at every drawing of
+            // a caption and by the editor's panels, the search went through every object of the scene each time.
+            if (lastFound != null && lastFound.gameObject.scene == scene) return lastFound;
+            lastFound = null;
             foreach (GameObject root in scene.GetRootGameObjects())
             {
                 ExperimentScene found = root.GetComponentInChildren<ExperimentScene>(true);
-                if (found != null) return found;
+                if (found != null) return lastFound = found;
             }
             return null;
         }

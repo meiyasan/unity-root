@@ -74,7 +74,7 @@ namespace RootView.EditorTools
             Handles.color = new Color(1f, 1f, 1f, 0.5f);
             Handles.DrawDottedLine(centre, centre + middleDirection * radius, 3f);
 
-            var text = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = Color.white } };
+            GUIStyle text = WhiteText;
             if (!view.FollowCamera)
             {
                 // Fixed in the detector: one edge is the reference and stays; the other is the opening, either way round.
@@ -171,7 +171,7 @@ namespace RootView.EditorTools
                 float offset = Mathf.Clamp(view.PlaneOffset + along / Mathf.Max(1e-6f, view.transform.lossyScale.x), low, high);
                 Change(view, () => view.PlaneOffset = offset);
             }
-            var text = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = Color.white } };
+            GUIStyle text = WhiteText;
             char name = "xyz"[a];
             Handles.Label(centre + axis * side * size * 1.0f, $"{name} = {view.PlaneOffset:F2} m" + (view.FollowCamera ? "  (your side removed)" : ""), text);
             if (Event.current.type == EventType.Repaint)
@@ -204,6 +204,9 @@ namespace RootView.EditorTools
             azimuth = view.AzimuthOfWorld(onRing);
             return true;
         }
+
+        private static GUIStyle whiteText;
+        private static GUIStyle WhiteText => whiteText ?? (whiteText = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = Color.white } });
 
         // A change made with a handle: applied, written down, and shown wherever the same setting appears.
         private static void Change(DetectorView view, System.Action change)

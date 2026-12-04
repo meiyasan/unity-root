@@ -264,15 +264,7 @@ namespace RootView.EditorTools
     public sealed class DetectorOverlay : Overlay
     {
         public const float WidestPx = 520f;
-        private static DetectorRenderer Shown
-        {
-            get
-            {
-                foreach (DetectorRenderer renderer in DetectorRenderer.All)
-                    if (renderer != null && renderer.Bundle != null) return renderer;
-                return null;
-            }
-        }
+        private static DetectorRenderer Shown => DetectorImport.Shown;
 
         // The field in a few words: the map's name (shortened), a uniform field's strength, or none.
         private static string FieldSaid(ToolchainSettings.SavedField field)

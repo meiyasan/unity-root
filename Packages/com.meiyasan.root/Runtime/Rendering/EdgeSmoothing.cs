@@ -36,6 +36,8 @@ namespace RootView.Rendering
             Smooth(context, camera);
         }
 
+        private static CommandBuffer commands;
+
         /// <summary>Smooths what a camera has just rendered into its target texture. Public so that a capture can be smoothed as the Scene view is.</summary>
         public static void Smooth(ScriptableRenderContext context, Camera camera)
         {
@@ -47,14 +49,15 @@ namespace RootView.Rendering
                 if (shader == null) return;
                 material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, name = "RootView edge smoothing" };
             }
-            var commands = new CommandBuffer { name = "RootView edge smoothing" };
+            // one buffer, emptied and filled again: made anew for every Scene view frame, it was so much to collect
+            if (commands == null) commands = new CommandBuffer { name = "RootView edge smoothing" };
+            commands.Clear();
             commands.GetTemporaryRT(SourceId, target.width, target.height, 0, FilterMode.Bilinear, target.format);
             commands.Blit(target, SourceId);
             commands.Blit(SourceId, target, material);
             commands.ReleaseTemporaryRT(SourceId);
             context.ExecuteCommandBuffer(commands);
             context.Submit();
-            commands.Release();
             Smoothed++;
         }
     }

@@ -47,7 +47,7 @@ namespace RootView.EditorTools
                     string holds = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "");
                     GUILayout.Label(new GUIContent($"{EventPlayer.Index + 1} / {EventPlayer.Events.Count}", (EventPlayer.Playing ? "Playing" : "Shown") + $": event {EventPlayer.Index + 1} of the {EventPlayer.Events.Count} kept."), EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
                     GUILayout.Label(new GUIContent(EventName(current), holds + "\n\n" + Describe(current)),
-                        new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip }, GUILayout.MinWidth(0));
+                        PanelStyle.Clipped, GUILayout.MinWidth(0));
                 }
             PlayRow(current);
             PlaybackRow(current);
@@ -229,7 +229,7 @@ namespace RootView.EditorTools
                 if (ReferenceEquals(kept[i], one)) return i;
             return -1;
         }
-        private static GUIStyle cell, cellRight, cellIndex, badge;
+        private static GUIStyle cell, cellRight, cellIndex, badge, cellBold;
 
         // The events kept as a table, newest at the bottom: number, where it came from, which stages it
         // holds, particles, hits, and × to forget it. A click shows one. Up to eight rows before it
@@ -240,6 +240,7 @@ namespace RootView.EditorTools
             if (cell == null)
             {
                 cell = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip, padding = new RectOffset(2, 2, 0, 0) };
+                cellBold = new GUIStyle(cell) { fontStyle = FontStyle.Bold };
                 cellRight = new GUIStyle(cell) { alignment = TextAnchor.MiddleRight };
                 cellIndex = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip };
                 badge = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(0, 0, 0, 0) };
@@ -266,8 +267,8 @@ namespace RootView.EditorTools
             GUI.Label(hIndex, "#", cellIndex);
             GUI.Label(hName, "Event", EditorStyles.miniLabel);
             GUI.Label(hStages, new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds."), EditorStyles.centeredGreyMiniLabel);
-            GUI.Label(hParticles, new GUIContent(narrow ? "Part." : "Particles", "Particles"), new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight });
-            GUI.Label(hHits, "Hits", new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight });
+            GUI.Label(hParticles, new GUIContent(narrow ? "Part." : "Particles", "Particles"), PanelStyle.MiniRight);
+            GUI.Label(hHits, "Hits", PanelStyle.MiniRight);
 
             float content = kept.Count * RowHeight;
             float height = listHeight > 0 ? listHeight : Mathf.Min(kept.Count, 8) * RowHeight + EditorStyles.helpBox.padding.vertical + 2f;
@@ -307,7 +308,7 @@ namespace RootView.EditorTools
                     else if (i % 2 == 1) EditorGUI.DrawRect(r, stripe);
                 }
                 GUI.Label(index, (i + 1).ToString(), cellIndex);
-                GUI.Label(name, new GUIContent(EventName(one), Describe(one)), isShown ? new GUIStyle(cell) { fontStyle = FontStyle.Bold } : cell);
+                GUI.Label(name, new GUIContent(EventName(one), Describe(one)), isShown ? cellBold : cell);
                 // a badge per stage: lit in the stage's colour when the event holds some of it
                 float x = stages.x;
                 foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
@@ -368,7 +369,7 @@ namespace RootView.EditorTools
                         show = i;
                     }
                     e.Use();
-                    Repaint();
+                    RootWindow.RepaintShown();
                 }
             }
             EditorGUILayout.EndScrollView();
@@ -381,7 +382,7 @@ namespace RootView.EditorTools
                 Shown();
             }
             if (show >= 0 && show != EventPlayer.Index && EventPlayer.Show(show)) Shown();
-            if (e.type == EventType.MouseMove) Repaint(); // the hover follows the pointer
+            if (e.type == EventType.MouseMove) RootWindow.RepaintShown(); // the hover follows the pointer
         }
 
         // An event's name in a line: where it came from and its number there; RootView's own Geant4 runs

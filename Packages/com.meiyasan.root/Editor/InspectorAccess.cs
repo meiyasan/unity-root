@@ -260,7 +260,7 @@ namespace RootView.EditorTools
             bool across = EditorGUILayout.Toggle(new GUIContent("Across the beam (Z)", "A grid across the beam through the detector's origin: what one sees looking along the beam."), grid.Across);
             bool along = EditorGUILayout.Toggle(new GUIContent("Along the beam (X)", "An upright grid along the beam through the detector's origin."), grid.Along);
             bool facing = EditorGUILayout.Toggle(new GUIContent("Only the one facing the view", "One grid at a time, the floor (at its height) whenever the view looks down or up by more than 15°; nearly level, the upright plane it faces more (Z across the beam, X along it). Each Scene view its own. Off: the planes above."), grid.FacingView);
-            float opacity = EditorGUILayout.Slider(new GUIContent("Strength"), grid.Opacity, 0f, 1f);
+            float opacity = EditorGUILayout.Slider(new GUIContent("Opacity", "How strongly the grids are drawn: 0 not at all, 1 fully."), grid.Opacity, 0f, 1f);
             if (EditorGUI.EndChangeCheck())
             {
                 grid.Floor = floor;
@@ -431,7 +431,7 @@ namespace RootView.EditorTools
             bool exploded = EditorGUILayout.Toggle("On", view.Exploded);
             if (exploded != view.Exploded) view.SwitchExploded(exploded);
             using (new EditorGUI.DisabledScope(!view.Exploded))
-                view.Separation = EditorGUILayout.Slider(new GUIContent("Separation", "0 is the assembled detector, 100 the widest."), view.Separation, 0f, DetectorView.MaxSeparation);
+                view.Separation = EditorGUILayout.Slider(new GUIContent("Separation (%)", "0 is the assembled detector, 100 the widest."), view.Separation, 0f, DetectorView.MaxSeparation);
             view.ExplosionSeconds = EditorGUILayout.Slider(new GUIContent("Seconds", "How long the parts take to come apart, or back together. 0: at once."), view.ExplosionSeconds, 0f, DetectorView.MaxExplosionSeconds);
             using (new EditorGUI.DisabledScope(!view.Exploded))
             {

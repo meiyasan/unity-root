@@ -171,12 +171,29 @@ namespace RootView.EditorTools
         private void OnEnable()
         {
             titleContent = new GUIContent("ROOT Viewer", "RootView: the player, the camera, what is drawn, physics and the detector.");
+            if (!shownWindows.Contains(this)) shownWindows.Add(this);
             wantsMouseMove = true; // the events table lights the row under the pointer
             if (tabs == null || tabs.Length != 5) tabs = new int[5];
         }
 
         // what the pages show moves with the clock and with work done elsewhere
         private void OnInspectorUpdate() => Repaint();
+
+        // The viewers open: the pages they show are drawn by windows that are never shown themselves, whose own
+        // Repaint does nothing — a row lit under the pointer or a run's progress waited for the next tenth of a second.
+        private static readonly List<RootWindow> shownWindows = new List<RootWindow>();
+
+        /// <summary>Asks every ROOT Viewer open to draw itself again (for the pages hosted in it).</summary>
+        public static void RepaintShown()
+        {
+            for (int i = shownWindows.Count - 1; i >= 0; i--)
+            {
+                if (shownWindows[i] == null) shownWindows.RemoveAt(i);
+                else shownWindows[i].Repaint();
+            }
+        }
+
+        private void OnDisable() => shownWindows.Remove(this);
 
         private T Hosted<T>(ref T kept) where T : EditorWindow
         {
@@ -382,15 +399,7 @@ namespace RootView.EditorTools
             }
         }
 
-        private static DetectorRenderer Shown
-        {
-            get
-            {
-                foreach (DetectorRenderer renderer in DetectorRenderer.All)
-                    if (renderer != null && renderer.Bundle != null && renderer.LastReport != null && renderer.LastReport.Loaded) return renderer;
-                return null;
-            }
-        }
+        private static DetectorRenderer Shown => DetectorImport.Shown;
 
         private static DetectorView View => Shown != null ? DetectorImport.ViewOf(Shown) : null;
 
@@ -423,7 +432,7 @@ namespace RootView.EditorTools
                             EventsWindow.DrawingMore();
                             break;
                         case DisplayFieldTab:
-                            if (FieldTools.Settings.Source == FieldSource.None) PanelStyle.Note("No field is chosen: Detector section, Fields tab.");
+                            if (FieldTools.Settings.Source == FieldSource.None) PanelStyle.Note("No field is chosen: " + Where.DetectorField + ".");
                             else if (!FieldTools.Settings.Show) PanelStyle.Note("The field is not drawn: switch Field ▸ Shown on above.");
                             else Hosted(ref field).DrawLook();
                             break;

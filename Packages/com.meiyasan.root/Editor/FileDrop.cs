@@ -314,17 +314,4 @@ namespace RootView.EditorTools
             File.Copy(from, to, true);
         }
     }
-
-    /// <summary>An experiment's Inspector: its settings as ever, and under them its files, there or not, each to choose.</summary>
-    [CustomEditor(typeof(ExperimentScene))]
-    internal sealed class ExperimentSceneEditor : Editor
-    {
-        public override void OnInspectorGUI()
-        {
-            DrawDefaultInspector();
-            if (target != ExperimentScene.OfActiveScene()) return;
-            EditorGUILayout.Space();
-            FileDrop.FilesGUI();
-        }
-    }
 }

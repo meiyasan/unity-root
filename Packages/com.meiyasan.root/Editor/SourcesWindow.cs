@@ -12,28 +12,20 @@ namespace RootView.EditorTools
     /// </summary>
     public sealed class SourcesWindow : EditorWindow
     {
-        private GeometryWindow hosted;
-
-        /// <summary>The Detectors window, on its Geometry tab.</summary>
+        /// <summary>The ROOT Viewer's Detector section, on its Geometry page.</summary>
         public static void ShowWindow() => GeometryWindow.ShowWindow(GeometryWindow.GeometryTab);
 
         private void OnEnable() => titleContent = new GUIContent("Detectors", "The detector: its geometry, its fields, the maps scored on it.");
 
-        private void OnDisable()
-        {
-            if (hosted != null) DestroyImmediate(hosted);
-        }
-
-        private void OnInspectorUpdate() => Repaint();
-
+        // One brought back by an old layout opens the viewer on the detector and closes.
         private void OnGUI()
         {
-            if (hosted == null)
+            EditorApplication.delayCall += () =>
             {
-                hosted = CreateInstance<GeometryWindow>();
-                hosted.hideFlags = HideFlags.HideAndDontSave;
-            }
-            hosted.DrawWindow(this);
+                if (this == null) return;
+                ShowWindow();
+                Close();
+            };
         }
     }
 }

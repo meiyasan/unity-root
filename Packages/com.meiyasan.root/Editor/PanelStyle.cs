@@ -22,6 +22,15 @@ namespace RootView.EditorTools
         });
 
         /// <summary>A foldout inside a section: the body's font, not bold.</summary>
+        // made once, not at every drawing (a style is an object the editor then has to collect)
+        private static GUIStyle inlineNote, group, miniRight, clipped, boldCell;
+        private static GUIStyle InlineNoteStyle => inlineNote ?? (inlineNote = new GUIStyle(NoteStyle) { wordWrap = false, alignment = TextAnchor.MiddleLeft });
+        private static GUIStyle GroupStyle => group ?? (group = new GUIStyle(EditorStyles.miniBoldLabel) { normal = { textColor = EditorGUIUtility.isProSkin ? new Color(0.62f, 0.75f, 0.68f) : new Color(0.2f, 0.4f, 0.3f) } });
+        /// <summary>A small label set to the right: a column's title over numbers.</summary>
+        public static GUIStyle MiniRight => miniRight ?? (miniRight = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight });
+        /// <summary>A label cut at its edge instead of widening its row.</summary>
+        public static GUIStyle Clipped => clipped ?? (clipped = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip });
+
         public static GUIStyle SubFoldout => subFoldout ?? (subFoldout = new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Normal });
 
         /// <summary>The tabs along the top of a panel: they share the width, clipped if it is short.</summary>
@@ -51,7 +60,7 @@ namespace RootView.EditorTools
 
         /// <summary>A note on the right of a row: small and grey, one line.</summary>
         public static void InlineNote(string text, params GUILayoutOption[] options) =>
-            GUILayout.Label(text, new GUIStyle(NoteStyle) { wordWrap = false, alignment = TextAnchor.MiddleLeft }, options);
+            GUILayout.Label(text, InlineNoteStyle, options);
 
         /// <summary>One button of a row of switches: its words, whether it is on, whether it can be pressed, what a press does. A menu opens a menu instead and is never lit.</summary>
         public struct Pill
@@ -197,10 +206,7 @@ namespace RootView.EditorTools
         public static void Group(string title, string tooltip = null)
         {
             EditorGUILayout.Space(6);
-            GUILayout.Label(new GUIContent(title.ToUpperInvariant(), tooltip ?? string.Empty), new GUIStyle(EditorStyles.miniBoldLabel)
-            {
-                normal = { textColor = EditorGUIUtility.isProSkin ? new Color(0.62f, 0.75f, 0.68f) : new Color(0.2f, 0.4f, 0.3f) },
-            });
+            GUILayout.Label(new GUIContent(title.ToUpperInvariant(), tooltip ?? string.Empty), GroupStyle);
         }
 
         /// <summary>A row of tabs; returns the one chosen.</summary>

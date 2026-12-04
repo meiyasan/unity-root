@@ -330,7 +330,8 @@ namespace RootView.Rendering
         }
 
         private static Texture2D logo;
-        private static string logoFrom;
+        private static string logoFrom, logoAsked;
+        private static float logoLooked;
         private static DateTime logoWritten;
         private static GUIStyle titleStyle, lineStyle;
 
@@ -338,8 +339,13 @@ namespace RootView.Rendering
         public static Texture2D LoadLogo(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
+            // Drawn with at every pass of the caption, several a frame: the file is looked at again once a second, not each time.
+            float now = Time.realtimeSinceStartup;
+            if (logo != null && logoAsked == path && now - logoLooked < 1f && now >= logoLooked) return logo;
             string full = Path.IsPathRooted(path) ? path : Path.Combine(Directory.GetCurrentDirectory(), path);
             if (!File.Exists(full)) return null;
+            logoAsked = path;
+            logoLooked = now;
             DateTime written = File.GetLastWriteTimeUtc(full);
             if (logo != null && logoFrom == full && logoWritten == written) return logo;
             if (logo == null) logo = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = "Outreach logo" };

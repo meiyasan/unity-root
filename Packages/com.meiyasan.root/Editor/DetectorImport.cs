@@ -486,7 +486,11 @@ namespace RootView.EditorTools
         {
             foreach (DetectorRenderer renderer in new System.Collections.Generic.List<DetectorRenderer>(DetectorRenderer.All))
                 if (renderer != null && renderer.gameObject.name == DetectorObjectName)
-                    UnityEngine.Object.DestroyImmediate(renderer.gameObject);
+                {
+                    // one saved in a scene (an experiment's) is closed as an edit of that scene, to be undone; a passing one just goes
+                    if ((renderer.gameObject.hideFlags & HideFlags.DontSave) == 0) Undo.DestroyObjectImmediate(renderer.gameObject);
+                    else UnityEngine.Object.DestroyImmediate(renderer.gameObject);
+                }
             ToolchainSettings settings = ToolchainSettings.Load();
             settings.LastBundle = null;
             settings.Save();
@@ -616,5 +620,19 @@ namespace RootView.EditorTools
 
         /// <summary>Closes the transient detector and what was made for looking at it.</summary>
         public static void Close() => CloseMenu();
+
+        /// <summary>
+        /// The detector shown: one whose geometry is read and drawn, or null. The one answer to "is there a
+        /// detector" for the viewer, its pages and the Scene view's panels (each had its own, and they could differ).
+        /// </summary>
+        public static DetectorRenderer Shown
+        {
+            get
+            {
+                foreach (DetectorRenderer renderer in DetectorRenderer.All)
+                    if (renderer != null && renderer.Bundle != null && renderer.LastReport != null && renderer.LastReport.Loaded) return renderer;
+                return null;
+            }
+        }
     }
 }

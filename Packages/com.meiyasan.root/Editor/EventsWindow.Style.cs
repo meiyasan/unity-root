@@ -38,6 +38,7 @@ namespace RootView.EditorTools
                 table.StepMarkers = EditorGUILayout.Toggle(new GUIContent("Step markers", "A dot at every point of a track, as Geant4's step points (setDrawStepPts)."), table.StepMarkers);
                 using (new EditorGUI.DisabledScope(!table.StepMarkers))
                 {
+                    GUILayout.Label(new GUIContent("px", "The markers' size, in pixels; then their colour."), EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
                     table.StepMarkerSize = EditorGUILayout.Slider(table.StepMarkerSize, 0.5f, 12f, GUILayout.MinWidth(80));
                     table.StepMarkerColour = EditorGUILayout.ColorField(GUIContent.none, table.StepMarkerColour, true, true, false, GUILayout.Width(50));
                 }

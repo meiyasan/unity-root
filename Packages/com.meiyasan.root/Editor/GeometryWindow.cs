@@ -40,15 +40,9 @@ namespace RootView.EditorTools
         public const int GeometryTab = 0, FieldsTab = 1, ScoredTab = 2, StyleTab = 3;
         /// <summary>The Fields tab (it was called Magnets).</summary>
         public const int MagnetsTab = FieldsTab;
-        [SerializeField] private int topTab;
         // The geometry file chosen at the top of the Geometry tab.
         [SerializeField] private string geometryFile;
         [SerializeField] private int visLevel = -1;
-        private Vector2 scoredScroll;
-        private Vector2 magnetsScroll;
-        private FieldWindow field;
-        private EventsWindow style; // hidden: its Style section, drawn in the Style tab
-        private Vector2 styleScroll;
 
         // The Detectors window is now the ROOT window's Detector section (RootWindow); these open it there.
         public static void ShowWindow() => ShowWindow(GeometryTab);
@@ -60,102 +54,23 @@ namespace RootView.EditorTools
             else RootWindow.Open(RootWindow.Section.Detector, onTab == FieldsTab ? RootWindow.FieldsTab : onTab == ScoredTab ? RootWindow.ScoredTab : RootWindow.GeometryTab);
         }
 
-        // A tab asked for a Detectors window that is a docked Sources tab: taken up at its next drawing.
-        internal static int SourcesHosting = -1;
-
         private void OnEnable() => titleContent = new GUIContent("Detectors", "The detector: its geometry, its fields, the maps scored on it, and how events are drawn in it.");
 
-        private static readonly GUIContent[] TopTabs =
+        // Never shown as a window of its own any more: its pages are the ROOT Viewer's Detector section. One
+        // brought back by an old layout opens the viewer there and closes.
+        private void OnGUI()
         {
-            new GUIContent("Geometry", "The geometry: the file shown, its parts and systems, the volume tree, materials, the changes made and the export."),
-            new GUIContent("Fields", "The magnetic field: the map or uniform field, the magnets of the detector description, how the field is drawn, a probe."),
-            new GUIContent("Scored maps", "Dose, fluence and the like scored on a grid over the detector (FLUKA USRBIN, Geant4 scoring, ROOT histograms), painted on its surfaces and cut faces."),
-            new GUIContent("Style", "How particles are coloured and drawn: presets, rules, a Geant4 vis.mac, colour by a quantity, step markers."),
-        };
-
-        private void OnGUI() => DrawWindow(this);
-
-        // the hidden windows whose sections the tabs draw are shared (RootWindow.HostedInstance): left as they are
-
-        /// <summary>The whole window — tabs and the chosen tab — drawn into <paramref name="host"/> (this window, or a Sources tab that hosts it).</summary>
-        public void DrawWindow(EditorWindow host)
-        {
-            if (host is SourcesWindow && SourcesHosting >= 0) { topTab = SourcesHosting; SourcesHosting = -1; }
-            // what is drawn — the event, the field, the outreach look — fixed above the tabs, whichever is open
-            DisplayBlock();
-            topTab = PanelStyle.Tabs(Mathf.Clamp(topTab, 0, TopTabs.Length - 1), TopTabs);
-            if (topTab == StyleTab)
+            EditorApplication.delayCall += () =>
             {
-                if (style == null) style = RootWindow.HostedInstance<EventsWindow>();
-                styleScroll = EditorGUILayout.BeginScrollView(styleScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-                style.StyleContent();
-                EditorGUILayout.EndScrollView();
-                return;
-            }
-            if (topTab == ScoredTab)
-            {
-                scoredScroll = EditorGUILayout.BeginScrollView(scoredScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-                ScoredMapsPanel.Draw();
-                EditorGUILayout.EndScrollView();
-                return;
-            }
-            if (topTab == FieldsTab)
-            {
-                if (field == null) field = RootWindow.HostedInstance<FieldWindow>();
-                magnetsScroll = EditorGUILayout.BeginScrollView(magnetsScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-                // which field it is (what of it is drawn is the block above the tabs); the magnets
-                // themselves are parts, listed with their fields under Geometry ▸ Parts
-                string magnets = MagnetSystem(Shown);
-                if (magnets != null)
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        GUILayout.FlexibleSpace();
-                        if (GUILayout.Button(new GUIContent($"{magnets} and their fields ▸", "The parts with a field, each with what its field is: Geometry tab, Parts."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                        {
-                            topTab = GeometryTab;
-                            tab = 0;
-                            systemTab = magnets;
-                        }
-                    }
-                EditorGUILayout.Space(6);
-                field.DrawContent(true, switchesDrawn: true);
-                EditorGUILayout.EndScrollView();
-            }
-            else DrawContent(false);
+                if (this == null) return;
+                RootWindow.Open(RootWindow.Section.Detector, RootWindow.GeometryTab);
+                Close();
+            };
         }
 
         private void OnInspectorUpdate() => Repaint();
 
-        private static bool displayMoreOpen
-        {
-            get => SessionState.GetBool("RootView.Detectors.DisplayMore", false);
-            set => SessionState.SetBool("RootView.Detectors.DisplayMore", value);
-        }
-
-        // What is drawn, fixed above the tabs as the Physics window's player is: the event's stages and
-        // what of it is shown, the field, the outreach look; the rest folded under More.
-        private static void DisplayBlock()
-        {
-            EditorGUILayout.Space(3);
-            EventsWindow.StagesAndShow();
-            FieldWindow.FieldRow();
-            OutreachRow();
-            CameraRow();
-            bool open = EditorGUILayout.Foldout(displayMoreOpen, new GUIContent("More", "The tail behind particles, tracks seen through the detector, how hits are drawn, and where every hit of the event went."), true, PanelStyle.SubFoldout);
-            if (open != displayMoreOpen) displayMoreOpen = open;
-            if (open) EventsWindow.DrawingMore();
-            EditorGUILayout.Space(2);
-        }
-
-        private static DetectorRenderer Shown
-        {
-            get
-            {
-                foreach (DetectorRenderer renderer in DetectorRenderer.All)
-                    if (renderer != null && renderer.Bundle != null && renderer.LastReport != null && renderer.LastReport.Loaded) return renderer;
-                return null;
-            }
-        }
+        private static DetectorRenderer Shown => DetectorImport.Shown;
 
 
         /// <summary>The window's content; <paramref name="hosted"/> inside the Inspector, where the tree gets a height of its own.</summary>
@@ -294,7 +209,8 @@ namespace RootView.EditorTools
             foreach (string system in systemTabs)
                 tabContents.Add(new GUIContent(system == AllParts ? $"All {renderer.Subsystems.Count}" : $"{system} {DetectorKinds.Count(renderer, system)}",
                     system == DetectorKinds.Other ? "Parts no rule places. Each row's system button puts it in one." : null));
-            shownTab = PanelStyle.Segmented(shownTab, tabContents);
+            // a choice in a line, not one more row of tabs under the section's, the page's and the list's own
+            shownTab = EditorGUILayout.Popup(new GUIContent("System", "The parts listed: all of them, or those of one system."), shownTab, tabContents.ToArray());
             systemTab = systemTabs[shownTab];
             SystemSwitches(renderer, systemTab, systemTabs);
 
@@ -472,15 +388,6 @@ namespace RootView.EditorTools
             }
             if (DetectorKinds.Problem != null) EditorGUILayout.HelpBox(DetectorKinds.Problem, MessageType.Warning);
             PanelStyle.Pills(new GUIContent("Show"), pills);
-        }
-
-        // The system the parts with a field are in (the first such part's), or null if none has one.
-        private static string MagnetSystem(DetectorRenderer renderer)
-        {
-            if (renderer == null) return null;
-            for (int i = 0; i < renderer.Subsystems.Count; i++)
-                if (DetectorKinds.FieldBrief(renderer, i, out _) != null) return DetectorKinds.Top(DetectorKinds.SystemOf(renderer, i));
-            return null;
         }
 
         // The parts chosen in the tree (⌘/Ctrl + click, Shift + click): what a right-click acts on.

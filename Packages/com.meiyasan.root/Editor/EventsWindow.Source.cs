@@ -232,7 +232,7 @@ namespace RootView.EditorTools
                     using (new EditorGUI.DisabledScope(!Geant4Tools.CanStop))
                         if (GUILayout.Button(new GUIContent("Stop", "Stop this run: its events stay as generated, without a simulation, and Geant4 starts afresh at the next."), EditorStyles.miniButton, GUILayout.Width(44))) Geant4Tools.Stop();
                 }
-                Repaint();
+                RootWindow.RepaintShown();
             }
             // the last run in a line (all of it on pointing at it, and in Generation's log); a failure in full
             string status = Geant4Tools.Status;
@@ -385,7 +385,7 @@ namespace RootView.EditorTools
                 using (new EditorGUI.DisabledScope(PodioTools.Reading))
                     if (GUILayout.Button("Read", GUILayout.Width(60))) PodioTools.Read(podioFirst, podioCount);
             }
-            if (PodioTools.Reading) Repaint();
+            if (PodioTools.Reading) RootWindow.RepaintShown();
             if (!string.IsNullOrEmpty(PodioTools.Status))
             {
                 // a failure in full; else what it says first, and all of it on pointing
