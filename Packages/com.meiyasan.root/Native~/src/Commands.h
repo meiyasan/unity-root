@@ -20,6 +20,7 @@ int CmdHist(const Args &args);
 int CmdExport(const Args &args);
 int CmdMaterials(const Args &args);
 int CmdPodio(const Args &args);
+int CmdWritePodio(const Args &args);
 int CmdScored(const Args &args);
 int CmdFlat(const Args &args);
 

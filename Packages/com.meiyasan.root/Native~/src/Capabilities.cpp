@@ -33,6 +33,7 @@ int CmdCapabilities(const Args &)
    features["raycastSlab"] = true; // raycast --slab: the reference for a section that is a plane across an axis
    features["raycastSpheres"] = true; // raycast --spheres: the reference for cut objects
    features["raycastCutDepth"] = true; // raycast --cut-depth: the reference for the camera's cut
+   features["podioSources"] = true; // podio --source-step N: the particles of sources merged into an event told apart
 
    Json commands = Json::array();
    for (const Command &command : Commands())

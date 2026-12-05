@@ -5,6 +5,8 @@
 //        [--entries a,b,c]                                    ... only these entries
 //        [--bz TESLA]                                         field along z for EDM4hep tracks' curvature
 //        [--types FILE.json ...]                              how an experiment's own types are read
+//        [--values NAME,NAME]                                 the numbers of these collections, as they are
+//        [--source-step N]                                    generator status N*k + s: merged source k's particle of status s
 //
 // podio files — EDM4hep (key4hep's common model: npsim, ddsim, k4run, any experiment), and models
 // built on it by an experiment — read with ROOT alone: no podio, EDM4hep or experiment library is
@@ -16,7 +18,10 @@
 // share/rootview/podio-types.json beside the executable, then any --types file, later ones winning
 // (see that file for the kinds). Nothing of any one experiment is in this code.
 //
-//   particles                                    generator (generatorStatus > 0) or simulation (0)
+//   particles                                    generator (generatorStatus > 0) or simulation (0); with
+//                                                --source-step N, a status N*k + s is source k's (what was
+//                                                merged into the event), and a particle the simulation
+//                                                made takes its parent's source
 //   simTrackerHits                               hits, simulation stage, each with its particle
 //   simCalorimeterHits                           hits, simulation stage; time and particle from its contributions
 //   trackerHits, calorimeterHits                 hits, reconstruction stage
@@ -31,9 +36,16 @@
 // podio has made it since 0.17; an id that is no name's hash (older podio) falls back on what files
 // of that time show: MCParticles' id is the one its own parent and daughter relations carry.
 //
+// The process of each event is taken from the event's parameters when one names it ("process",
+// "signal_process", "physics_class"…, or the number of "signal_process_id"). Collections asked for
+// with --values (the scores and labels a reconstruction adds, of types no table here knows) are kept
+// as numbers: each field of each element, with the item the element relates to (a hit, say), for
+// RootView to read as it is told.
+//
 // Units: EDM4hep's mm, GeV, ns in; RootView's cm, GeV, ns out.
 #include "Commands.h"
 #include "Output.h"
+#include "PodioIds.h"
 
 #include <TBranch.h>
 #include <TFile.h>
@@ -41,6 +53,9 @@
 #include <TLeaf.h>
 #include <TTree.h>
 #include <TError.h>
+#include <TClass.h>
+#include <TInterpreter.h>
+#include <TSystem.h>
 
 #if RB_HAS_DATAFRAME
 #include <ROOT/RDataFrame.hxx>
@@ -50,12 +65,6 @@
 #include <ROOT/RNTupleReader.hxx>
 #include <ROOT/RNTupleView.hxx>
 #include <ROOT/RNTupleDescriptor.hxx>
-#endif
-
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#else
-#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -134,6 +143,7 @@ struct TypeTable {
       {"edm4hep::ReconstructedParticleData", Kind::RecoParticles},
       {"edm4hep::TrackData", Kind::HelixTracks},
       {"edm4hep::EventHeaderData", Kind::Other}, // read as the event's header, not as items
+      {"edm4hep::RawCalorimeterHitData", Kind::Other}, // a raw signal without a place in space
    };
    std::vector<std::string> files; // the types files read, in order
 
@@ -169,49 +179,6 @@ struct TypeTable {
       return Kind::Other;
    }
 };
-
-// Where this executable is, so that what is installed beside it can be found.
-std::string ExecutableDirectory()
-{
-   std::string path;
-#ifdef __APPLE__
-   uint32_t size = 0;
-   _NSGetExecutablePath(nullptr, &size);
-   std::vector<char> buffer(size + 1, 0);
-   if (_NSGetExecutablePath(buffer.data(), &size) == 0) path = buffer.data();
-#else
-   std::vector<char> buffer(4096, 0);
-   ssize_t n = readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
-   if (n > 0) path.assign(buffer.data(), size_t(n));
-#endif
-   const size_t slash = path.find_last_of('/');
-   return slash == std::string::npos ? "." : path.substr(0, slash);
-}
-
-// podio's collection id: MurmurHash3_x86_32 of the collection's name, seed 0.
-uint32_t CollectionId(const std::string &name)
-{
-   const auto *data = reinterpret_cast<const uint8_t *>(name.data());
-   const int length = int(name.size()), blocks = length / 4;
-   const uint32_t c1 = 0xcc9e2d51, c2 = 0x1b873593;
-   auto rotl = [](uint32_t x, int r) { return (x << r) | (x >> (32 - r)); };
-   uint32_t h = 0;
-   for (int i = 0; i < blocks; ++i) {
-      uint32_t k = uint32_t(data[4 * i]) | uint32_t(data[4 * i + 1]) << 8 | uint32_t(data[4 * i + 2]) << 16 | uint32_t(data[4 * i + 3]) << 24;
-      k *= c1; k = rotl(k, 15); k *= c2;
-      h ^= k; h = rotl(h, 13); h = h * 5 + 0xe6546b64;
-   }
-   const uint8_t *tail = data + 4 * blocks;
-   uint32_t k = 0;
-   switch (length & 3) {
-   case 3: k ^= uint32_t(tail[2]) << 16; [[fallthrough]];
-   case 2: k ^= uint32_t(tail[1]) << 8; [[fallthrough]];
-   case 1: k ^= tail[0]; k *= c1; k = rotl(k, 15); k *= c2; h ^= k;
-   }
-   h ^= uint32_t(length);
-   h ^= h >> 16; h *= 0x85ebca6b; h ^= h >> 13; h *= 0xc2b2ae35; h ^= h >> 16;
-   return h;
-}
 
 struct Collection {
    std::string name, type;
@@ -254,14 +221,114 @@ public:
    virtual std::vector<std::string> Relations(const std::string &name) const = 0;
    // A field by its TTree name ("MCParticles.momentum.x", "_MCParticles_parents.index"), for the event loaded.
    virtual Field Column(const std::string &name) = 0;
+   // The fields of numbers of a collection, by their TTree names ("Scores.pFake"; the collection's own
+   // name for a collection of plain numbers).
+   virtual std::vector<std::string> Fields(const std::string &name) const = 0;
+   // The event's parameters (podio's GenericParameters) of text, and of whole numbers as text, for the event loaded.
+   virtual std::map<std::string, std::string> Parameters() = 0;
 };
+
+// The names a process goes by in an event's parameters, written without case, '_' or ' '.
+std::string Squeezed(const std::string &key)
+{
+   std::string out;
+   for (char c : key)
+      if (c != '_' && c != ' ' && c != '-' && c != ':' && c != '.') out.push_back(char(std::tolower((unsigned char)c)));
+   return out;
+}
+
+// The process an event's parameters name, or empty: a name first, then a number.
+std::string ProcessOf(const std::map<std::string, std::string> &parameters)
+{
+   static const char *named[] = {"process", "processname", "signalprocess", "signalprocessname", "physicsclass", "generatorprocess", "eventclass"};
+   static const char *numbered[] = {"signalprocessid", "processid", "processcode"};
+   for (const char *want : named)
+      for (const auto &p : parameters)
+         if (Squeezed(p.first) == want && !p.second.empty() && p.second[0] != '#') return p.second;
+   for (const char *want : numbered)
+      for (const auto &p : parameters)
+         if (Squeezed(p.first) == want && p.second.size() > 1 && p.second[0] == '#') return "process " + p.second.substr(1);
+   return std::string();
+}
+
+// Whether a key of the event's parameters may name the process: only then are its values read.
+bool NamesProcess(const std::string &key)
+{
+   const std::string k = Squeezed(key);
+   return k.find("process") != std::string::npos || k == "physicsclass" || k == "eventclass";
+}
 
 class TreeSource final : public Source {
 public:
-   TreeSource(TTree *t, const TypeTable &types) : Source(types), tree(t) {}
+   TreeSource(TTree *t, const TypeTable &types) : Source(types), tree(t)
+   {
+      // The parameters' values are read only when asked for (Parameters), once ROOT knows how: read
+      // with every event before that, ROOT would settle on reading them without, for good.
+      for (const char *values : {"GPStringValues", "GPIntValues", "GPFloatValues", "GPDoubleValues"})
+         if (tree->GetBranch(values)) tree->SetBranchStatus(values, false);
+   }
    const char *Layout() const override { return "TTree"; }
    long long Entries() const override { return tree->GetEntries(); }
-   void Load(long long entry) override { tree->GetEntry(entry); }
+   void Load(long long entry) override
+   {
+      tree->GetEntry(entry);
+      current = entry;
+   }
+   std::vector<std::string> Fields(const std::string &name) const override
+   {
+      std::vector<std::string> found;
+      TBranch *top = tree->GetBranch(name.c_str());
+      if (!top) return found;
+      std::function<void(TBranch *)> walk = [&](TBranch *b) {
+         TObjArray *subs = b->GetListOfBranches();
+         if (subs && subs->GetEntries() > 0) {
+            for (TObject *o : *subs) walk(static_cast<TBranch *>(o));
+         } else if (b != top || top->GetListOfBranches()->GetEntries() == 0) {
+            found.push_back(b->GetName());
+         }
+      };
+      walk(top);
+      return found;
+   }
+   std::map<std::string, std::string> Parameters() override
+   {
+      std::map<std::string, std::string> found;
+      // The keys are a vector of strings, which ROOT reads by itself; the values are vectors of
+      // vectors, which it reads only once told how (a dictionary made here, once, and only when a
+      // key may name the process).
+      auto keysOf = [&](const char *branchName, std::vector<std::string> *&keys) {
+         TBranch *b = tree->GetBranch(branchName);
+         if (!b) return false;
+         if (!keys) tree->SetBranchAddress(branchName, &keys);
+         b->GetEntry(current);
+         return keys != nullptr;
+      };
+      bool wanted = false;
+      if (keysOf("GPStringKeys", stringKeys))
+         for (const std::string &k : *stringKeys) wanted |= NamesProcess(k);
+      if (keysOf("GPIntKeys", intKeys))
+         for (const std::string &k : *intKeys) wanted |= NamesProcess(k);
+      if (!wanted || !ValuesReadable()) return found;
+      if (stringKeys && tree->GetBranch("GPStringValues")) {
+         if (!stringValues) {
+            tree->SetBranchStatus("GPStringValues", true); // read with the events from now on, ROOT knowing how
+            tree->SetBranchAddress("GPStringValues", &stringValues);
+         }
+         tree->GetBranch("GPStringValues")->GetEntry(current);
+         for (size_t i = 0; stringValues && i < stringKeys->size() && i < stringValues->size(); ++i)
+            if (!(*stringValues)[i].empty()) found[(*stringKeys)[i]] = (*stringValues)[i][0];
+      }
+      if (intKeys && tree->GetBranch("GPIntValues")) {
+         if (!intValues) {
+            tree->SetBranchStatus("GPIntValues", true); // read with the events from now on, ROOT knowing how
+            tree->SetBranchAddress("GPIntValues", &intValues);
+         }
+         tree->GetBranch("GPIntValues")->GetEntry(current);
+         for (size_t i = 0; intValues && i < intKeys->size() && i < intValues->size(); ++i)
+            if (!(*intValues)[i].empty() && !found.count((*intKeys)[i])) found[(*intKeys)[i]] = "#" + std::to_string((*intValues)[i][0]);
+      }
+      return found;
+   }
    std::vector<Collection> Collections() const override
    {
       std::vector<Collection> found;
@@ -298,8 +365,31 @@ public:
    }
 
 private:
+   // ROOT has no reader of its own for a vector of vectors: one is made, in the temporary directory.
+   static bool ValuesReadable()
+   {
+      static int state = -1;
+      if (state >= 0) return state == 1;
+      auto ready = [] {
+         TClass *c = TClass::GetClass("vector<vector<string> >");
+         return c && c->GetCollectionProxy() && c->IsLoaded();
+      };
+      if (!ready()) {
+         const std::string was = gSystem->WorkingDirectory();
+         gSystem->ChangeDirectory(gSystem->TempDirectory());
+         gInterpreter->GenerateDictionary("vector<vector<string> >;vector<vector<int> >", "vector;string");
+         gSystem->ChangeDirectory(was.c_str());
+      }
+      state = ready() ? 1 : 0;
+      return state == 1;
+   }
+
    TTree *tree;
    std::map<std::string, TLeaf *> leaves;
+   long long current = 0;
+   std::vector<std::string> *stringKeys = nullptr, *intKeys = nullptr;
+   std::vector<std::vector<std::string>> *stringValues = nullptr;
+   std::vector<std::vector<int>> *intValues = nullptr;
 };
 
 #if RB_HAS_RNTUPLE
@@ -335,6 +425,52 @@ public:
       for (const auto &top : reader->GetDescriptor().GetTopLevelFields()) {
          const std::string n = top.GetFieldName();
          if (n.rfind(prefix, 0) == 0 && n.size() > prefix.size()) found.push_back(n);
+      }
+      return found;
+   }
+   std::vector<std::string> Fields(const std::string &name) const override
+   {
+      // "Coll._0.a.b" -> "Coll.a.b": the TTree's names, which Column reads
+      std::vector<std::string> found;
+      const auto &d = reader->GetDescriptor();
+      const auto top = d.FindFieldId(name);
+      if (top == ROOT::kInvalidDescriptorId) return found;
+      const auto item = d.FindFieldId(name + "._0");
+      if (item == ROOT::kInvalidDescriptorId) return found;
+      std::function<void(ROOT::DescriptorId_t, const std::string &)> walk = [&](ROOT::DescriptorId_t id, const std::string &path) {
+         bool any = false;
+         for (const auto &sub : d.GetFieldIterable(id)) {
+            any = true;
+            walk(sub.GetId(), path + "." + sub.GetFieldName());
+         }
+         if (!any && path != name) found.push_back(path);
+      };
+      walk(item, name);
+      return found;
+   }
+   std::map<std::string, std::string> Parameters() override
+   {
+      std::map<std::string, std::string> found;
+      try {
+         const auto &d = reader->GetDescriptor();
+         if (d.FindFieldId("GPStringKeys") != ROOT::kInvalidDescriptorId && d.FindFieldId("GPStringValues") != ROOT::kInvalidDescriptorId) {
+            auto keys = reader->GetView<std::vector<std::string>>("GPStringKeys");
+            auto values = reader->GetView<std::vector<std::vector<std::string>>>("GPStringValues");
+            const auto &k = keys(ROOT::NTupleSize_t(current));
+            const auto &v = values(ROOT::NTupleSize_t(current));
+            for (size_t i = 0; i < k.size() && i < v.size(); ++i)
+               if (!v[i].empty()) found[k[i]] = v[i][0];
+         }
+         if (d.FindFieldId("GPIntKeys") != ROOT::kInvalidDescriptorId && d.FindFieldId("GPIntValues") != ROOT::kInvalidDescriptorId) {
+            auto keys = reader->GetView<std::vector<std::string>>("GPIntKeys");
+            auto values = reader->GetView<std::vector<std::vector<int>>>("GPIntValues");
+            const auto &k = keys(ROOT::NTupleSize_t(current));
+            const auto &v = values(ROOT::NTupleSize_t(current));
+            for (size_t i = 0; i < k.size() && i < v.size(); ++i)
+               if (!v[i].empty() && !found.count(k[i])) found[k[i]] = "#" + std::to_string(v[i][0]);
+         }
+      } catch (const std::exception &) {
+         // parameters of another form: no process from them
       }
       return found;
    }
@@ -461,7 +597,7 @@ constexpr uint8_t kStatusPrimary = 1, kStatusSecondary = 2, kStatusIntermediate 
 constexpr uint8_t kItemParticle = 0, kItemPoint = 1, kItemHit = 2, kItemCluster = 3, kItemTrack = 4;
 
 struct ItemRef { uint8_t kind = 0; int32_t index = -1; };
-struct OutParticle { uint8_t stage, status; int32_t collection, pdg, parent; int64_t id; double charge, mass, time, v[3], p[3], e[3]; bool hasEnd; };
+struct OutParticle { uint8_t stage, status, source; int32_t collection, pdg, parent; int64_t id; double charge, mass, time, v[3], p[3], e[3]; bool hasEnd; };
 struct OutPoint { uint8_t stage; int32_t collection; int64_t id; double pos[3], mom[3]; bool hasMom; double time, path; ItemRef owner; };
 struct OutHit { uint8_t stage; int32_t collection, particle; int64_t id; double pos[3], energy, time; uint64_t cell; };
 struct OutCluster { uint8_t stage; int32_t collection, size; int64_t id; double pos[3], energy, time; };
@@ -627,18 +763,31 @@ int CmdPodio(const Args &args)
       if (count <= 0 || first + count > entries) count = entries - first;
       for (long long e = first; e < first + count; ++e) toRead.push_back(e);
    }
+   // the collections kept as numbers (--values A,B): those of them the file has
+   std::vector<std::string> valued;
+   {
+      std::set<std::string> present;
+      for (const Collection &c : collections) present.insert(c.name);
+      std::stringstream in(OptionValue(args, "--values"));
+      std::string one;
+      while (std::getline(in, one, ','))
+         if (!one.empty() && present.count(one)) valued.push_back(one);
+   }
    const std::string bzText = OptionValue(args, "--bz");
    const bool haveBz = !bzText.empty();
    const double bz = haveBz ? std::atof(bzText.c_str()) : 0.0;
+   // Events merged from several sources (a collision and the background laid over it): the merging marks
+   // each source's particles by adding k times the step to their generator status. 0: nothing is merged.
+   const long long sourceStep = std::max(0LL, std::atoll(OptionValue(args, "--source-step", "0").c_str()));
 
    Writer w;
    w.file = std::fopen(out.c_str(), "wb");
    if (!w.file) Fail("podio: cannot write " + out);
    w.U32(0x56455652); // "RVEV"
-   w.I32(2);
+   w.I32(4);
    w.I32(int32_t(toRead.size()));
 
-   long totalParticles = 0, totalHits = 0, totalClusters = 0, totalTracks = 0, totalLinks = 0, unlinked = 0, unresolvedLinks = 0, helixWithoutField = 0;
+   long totalParticles = 0, totalHits = 0, totalClusters = 0, totalTracks = 0, totalLinks = 0, unlinked = 0, unresolvedLinks = 0, helixWithoutField = 0, totalBackground = 0;
    const std::string sourceName = path.substr(path.find_last_of('/') + 1);
 
    for (long long entry : toRead) {
@@ -715,7 +864,12 @@ int CmdPodio(const Args &args)
          const int collection = collectionIndex(n), base = int(particles.size());
          for (int i = 0; i < pdg.Size(); ++i) {
             OutParticle p{};
-            const int status = int(gen.At(i));
+            int status = int(gen.At(i)), from = 0;
+            if (sourceStep > 0 && status >= sourceStep) {
+               from = int(status / sourceStep);
+               status = int(status % sourceStep);
+            }
+            p.source = uint8_t(std::min(from, 255));
             p.stage = status != 0 ? kGenerator : kSimulation;
             p.status = status == 1 ? kStatusPrimary : status != 0 ? kStatusIntermediate : kStatusSecondary;
             p.collection = collection;
@@ -732,6 +886,16 @@ int CmdPodio(const Args &args)
             p.parent = end > begin && begin < parents.Size() ? int32_t(base + parents.Long(begin)) : -1;
             particles.push_back(p);
          }
+         // What the simulation made of a merged source's particle is that source's too (a merging before
+         // the simulation marks the generator's particles alone).
+         if (sourceStep > 0)
+            for (int k = base; k < int(particles.size()); ++k) {
+               int at = k, guard = 0;
+               while (particles[size_t(at)].source == 0 && particles[size_t(at)].parent >= base && particles[size_t(at)].parent < int(particles.size()) &&
+                      guard++ < 256)
+                  at = particles[size_t(at)].parent;
+               particles[size_t(k)].source = particles[size_t(at)].source;
+            }
          placed[n] = {kItemParticle, base, int(particles.size()) - base, kSimulation};
       }
 
@@ -982,6 +1146,43 @@ int CmdPodio(const Args &args)
          }
       }
 
+      // An item that is not drawn (a raw hit) stands for the drawn items whose one-to-one relation
+      // points to it (a reconstructed hit's rawHit): an association with it links those instead.
+      // Worked out once an association needs it.
+      std::map<std::pair<std::string, int64_t>, std::vector<ItemRef>> standIns;
+      bool standInsMade = false;
+      auto makeStandIns = [&] {
+         standInsMade = true;
+         for (const auto &drawn : placed) {
+            if (drawn.second.count <= 0) continue;
+            const std::string prefix = "_" + drawn.first + "_";
+            for (const std::string &r : source->Relations(drawn.first)) {
+               // one-to-one: one element per item, and no begin/end of a one-to-many relation of that name
+               const std::string member = r.substr(prefix.size());
+               if (Leaf(drawn.first + "." + member + "_begin").Exists()) continue;
+               Field index = Leaf(r + ".index"), id = Leaf(r + ".collectionID");
+               if (index.Size() != drawn.second.count) continue;
+               for (int i = 0; i < drawn.second.count; ++i) {
+                  auto name = idName.find(id.Long(i));
+                  if (name == idName.end() || placed.count(name->second) || index.Long(i) < 0) continue;
+                  standIns[{name->second, index.Long(i)}].push_back({drawn.second.kind, int32_t(drawn.second.base + i)});
+               }
+            }
+         }
+      };
+      // The items an end of an association stands for: the item it points to, or what stands for it.
+      auto itemsOf = [&](const std::string &relation, int i) -> std::vector<ItemRef> {
+         ItemRef r = resolve(relation, i);
+         if (r.index >= 0) return {r};
+         Field index = Leaf(relation + ".index"), id = Leaf(relation + ".collectionID");
+         if (i < 0 || i >= index.Size()) return {};
+         auto name = idName.find(id.Long(i));
+         if (name == idName.end() || placed.count(name->second)) return {};
+         if (!standInsMade) makeStandIns();
+         auto found = standIns.find({name->second, index.Long(i)});
+         return found == standIns.end() ? std::vector<ItemRef>() : found->second;
+      };
+
       // ---- links: every association of two items, the truth side first ----
       for (const Collection &c : collections) {
          if (c.kind != Kind::Associations) continue;
@@ -994,20 +1195,65 @@ int CmdPodio(const Args &args)
          // A one-to-one relation has one element per association; any other is not a link of two items.
          if (Leaf(ends[0] + ".index").Size() != size || Leaf(ends[1] + ".index").Size() != size) continue;
          const int collection = collectionIndex(c.name);
+         auto stageOf = [&](const ItemRef &r) {
+            switch (r.kind) {
+            case kItemParticle: return particles[size_t(r.index)].stage;
+            case kItemHit: return hits[size_t(r.index)].stage;
+            default: return kReconstruction;
+            }
+         };
          for (int i = 0; i < size; ++i) {
-            ItemRef a = resolve(ends[0], i), b = resolve(ends[1], i);
-            if (a.index < 0 || b.index < 0) { ++unresolvedLinks; continue; }
-            auto stageOf = [&](const ItemRef &r) {
-               switch (r.kind) {
-               case kItemParticle: return particles[size_t(r.index)].stage;
-               case kItemHit: return hits[size_t(r.index)].stage;
-               default: return kReconstruction;
+            const std::vector<ItemRef> as = itemsOf(ends[0], i), bs = itemsOf(ends[1], i);
+            if (as.empty() || bs.empty()) { ++unresolvedLinks; continue; }
+            for (ItemRef a : as)
+               for (ItemRef b : bs) {
+                  if (stageOf(a) == kReconstruction && stageOf(b) != kReconstruction) std::swap(a, b);
+                  links.push_back({kReconstruction, collection, i, a, b, weight.Exists() ? weight.At(i) : 1.0});
                }
-            };
-            if (stageOf(a) == kReconstruction && stageOf(b) != kReconstruction) std::swap(a, b);
-            links.push_back({kReconstruction, collection, i, a, b, weight.Exists() ? weight.At(i) : 1.0});
          }
       }
+
+      // ---- the numbers asked for: each field of each element, and what the element relates to ----
+      struct OutValues { std::string collection, field; std::vector<double> values; std::vector<ItemRef> of; };
+      std::vector<OutValues> values;
+      for (const std::string &n : valued) {
+         // the relation each element has one of, the first that leads somewhere here (a hit, best)
+         std::string relation;
+         int size = -1;
+         for (const std::string &f : source->Fields(n)) {
+            OutValues column{n, f == n ? std::string() : f.substr(n.size() + 1), {}, {}};
+            Field field = Leaf(f);
+            for (int i = 0; i < field.Size(); ++i) column.values.push_back(field.At(i));
+            if (size < 0) size = int(column.values.size());
+            values.push_back(std::move(column));
+         }
+         if (size <= 0) continue;
+         std::string best;
+         for (const std::string &r : source->Relations(n)) {
+            if (Leaf(r + ".index").Size() != size) continue;
+            ItemRef first = resolve(r, 0);
+            if (first.index < 0) continue;
+            if (best.empty() || first.kind == kItemHit) best = r;
+            if (first.kind == kItemHit) break;
+         }
+         if (best.empty()) continue;
+         for (OutValues &column : values)
+            if (column.collection == n && int(column.values.size()) == size)
+               for (int i = 0; i < size; ++i) column.of.push_back(resolve(best, i));
+      }
+      auto keyOf = [&](const ItemRef &r, int32_t &collection, int64_t &id) {
+         collection = -1;
+         id = -1;
+         if (r.index < 0) return;
+         const size_t i = size_t(r.index);
+         switch (r.kind) {
+         case kItemParticle: if (i < particles.size()) { collection = particles[i].collection; id = particles[i].id; } break;
+         case kItemHit: if (i < hits.size()) { collection = hits[i].collection; id = hits[i].id; } break;
+         case kItemCluster: if (i < clusters.size()) { collection = clusters[i].collection; id = clusters[i].id; } break;
+         case kItemTrack: if (i < tracks.size()) { collection = tracks[i].collection; id = tracks[i].id; } break;
+         default: break;
+         }
+      };
 
       // ---- the event, in EventIO's layout ----
       Field run = Leaf("EventHeader.runNumber"), number = Leaf("EventHeader.eventNumber"), stamp = Leaf("EventHeader.timeStamp");
@@ -1016,7 +1262,7 @@ int CmdPodio(const Args &args)
       w.S(sourceName);
       w.I64(entry);
       w.F64(0.0);
-      w.S(std::string());
+      w.S(ProcessOf(source->Parameters()));
       w.I64(stamp.Long(0));
       w.I32(int32_t(names.size()));
       for (const std::string &name : names) w.S(name);
@@ -1026,7 +1272,8 @@ int CmdPodio(const Args &args)
          w.U8(p.stage); w.I32(p.collection); w.I64(p.id);
          w.I32(p.pdg); w.F64(p.charge); w.F64(p.mass); w.U8(p.status);
          w.V(p.v); w.V(p.p); w.F64(p.time);
-         w.V(p.e); w.Bool(p.hasEnd); w.I32(p.parent);
+         w.V(p.e); w.Bool(p.hasEnd); w.I32(p.parent); w.U8(p.source);
+         if (p.source > 0) ++totalBackground;
       }
       w.I32(int32_t(points.size()));
       for (const OutPoint &p : points) {
@@ -1055,6 +1302,22 @@ int CmdPodio(const Args &args)
          w.U8(l.stage); w.I32(l.collection); w.I64(l.id);
          w.U8(l.from.kind); w.I32(l.from.index); w.U8(l.to.kind); w.I32(l.to.index); w.F64(l.weight);
       }
+      w.I32(int32_t(values.size()));
+      for (const OutValues &column : values) {
+         w.S(column.collection);
+         w.S(column.field);
+         w.I32(int32_t(column.values.size()));
+         for (double v : column.values) w.F64(v);
+         w.I32(int32_t(column.of.size()));
+         for (const ItemRef &r : column.of) {
+            int32_t collection;
+            int64_t id;
+            keyOf(r, collection, id);
+            w.U8(collection >= 0 ? r.kind : uint8_t(255));
+            w.S(collection >= 0 && collection < int32_t(names.size()) ? names[size_t(collection)] : std::string());
+            w.I64(id);
+         }
+      }
       totalParticles += long(particles.size());
       totalHits += long(hits.size());
       totalClusters += long(clusters.size());
@@ -1067,7 +1330,7 @@ int CmdPodio(const Args &args)
    Json reply = {{"ok", true}, {"file", path}, {"layout", source->Layout()}, {"out", out}, {"entries", entries}, {"first", first},
                  {"events", (long long)toRead.size()}, {"particles", totalParticles}, {"hits", totalHits}, {"clusters", totalClusters},
                  {"tracks", totalTracks}, {"links", totalLinks}, {"linksUnresolved", unresolvedLinks}, {"tracksWithoutField", helixWithoutField},
-                 {"hitsWithoutParticle", unlinked}, {"versions", versions}};
+                 {"hitsWithoutParticle", unlinked}, {"background", totalBackground}, {"versions", versions}};
    if (selecting) reply["read"] = toRead;
    Emit(reply);
    return 0;

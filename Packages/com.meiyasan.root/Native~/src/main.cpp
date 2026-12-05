@@ -10,6 +10,8 @@
 //   root-bridge inspect <geometry> [...]  counts, vis attributes and a tessellation report
 //   root-bridge convert <geometry> --out  the geometry as a ROOT-free bundle for Unity
 //   root-bridge raycast <geometry> ...    a reference depth image made by ROOT's navigator
+//   root-bridge podio FILE ...            a podio file's events (EDM4hep), read with ROOT alone
+//   root-bridge write-podio FILE.rve ...  RootView's events written as an EDM4hep file
 //
 // Exit code 0 with {"ok":true,...} on success; any other exit code comes with {"ok":false,"error"}.
 #include "Commands.h"
@@ -74,7 +76,8 @@ const std::vector<Command> &Commands()
       {"inspect", CmdInspect},           {"convert", CmdConvert}, {"raycast", CmdRaycast},
       {"propagate", CmdPropagate},     {"hist", CmdHist},
       {"export", CmdExport},             {"materials", CmdMaterials},
-      {"podio", CmdPodio},               {"scored", CmdScored},
+      {"podio", CmdPodio},               {"write-podio", CmdWritePodio},
+      {"scored", CmdScored},
       {"flat", CmdFlat},
    };
    return all;

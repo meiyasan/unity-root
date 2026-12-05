@@ -122,7 +122,7 @@ namespace RootView.Tests
         // use: once as a TTree, once as an RNTuple. The bridge has no dictionary for any of them.
 
         private static string SampleDirectory => Path.Combine(Toolchain.VarDirectory, "cache", "podio-sample");
-        private static string TreeSample => Path.Combine(SampleDirectory, "podio_sample.ttree.root");
+        internal static string TreeSample => Path.Combine(SampleDirectory, "podio_sample.ttree.root");
         private static string NTupleSample => Path.Combine(SampleDirectory, "podio_sample.rntuple.root");
 
         // The helix the sample's track lies on (podio_sample.C): mm, GeV, tesla.
@@ -135,7 +135,7 @@ namespace RootView.Tests
             return new Vec3(x0 + (System.Math.Sin(Phi0) - System.Math.Sin(phi)) / Omega, y0 + (System.Math.Cos(phi) - System.Math.Cos(Phi0)) / Omega, Z0 + s * TanL) * 0.1;
         }
 
-        private static string MakeSamples()
+        internal static string MakeSamples()
         {
             string macro = Path.Combine(Toolchain.PackageDirectory ?? string.Empty, "Tests", "Editor", "Data~", "podio_sample.C");
             if (!File.Exists(macro)) return "the sample's macro is not in the package";
@@ -227,6 +227,65 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void ALinkToARawHitLinksTheReconstructedHitThatStandsForIt()
+        {
+            Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
+            string why = MakeSamples();
+            Assume.That(why, Is.Null, why);
+            var files = new List<string> { TreeSample };
+            if (Toolchain.BridgeCapabilities?.Features.Contains("rntuple") ?? false) files.Add(NTupleSample);
+            foreach (string file in files)
+            {
+                List<Event> events = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply);
+                Assert.That(reply.Value<long>("linksUnresolved"), Is.Zero, file + ": the raw hit is not drawn, the hit that stands for it is");
+                Event e = events[1];
+                int simulated = -1, inCell11 = -1, inCell12 = -1;
+                for (int i = 0; i < e.Hits.Count; i++)
+                {
+                    string name = e.CollectionName(ItemKind.Hit, i);
+                    if (name == "CaloSimHits") simulated = i;
+                    else if (name == "CaloHits" && e.Hits.CellId[i] == 11UL) inCell11 = i;
+                    else if (name == "CaloHits" && e.Hits.CellId[i] == 12UL) inCell12 = i;
+                }
+                Assert.That(new[] { simulated, inCell11, inCell12 }, Has.All.GreaterThanOrEqualTo(0), file + ": the simulated hit and the two reconstructed ones");
+                Assert.That(e.Links.Count, Is.EqualTo(1), file);
+                Assert.That((e.Links.From[0], e.Links.To[0]), Is.EqualTo((new ItemRef(ItemKind.Hit, simulated), new ItemRef(ItemKind.Hit, inCell11))), file + ": the simulated hit first, then the reconstructed hit whose raw hit the link names");
+                Assert.That(TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Hit, inCell11), ItemKind.Hit), Is.EquivalentTo(new[] { simulated }));
+                Assert.That(TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Hit, inCell12), ItemKind.Hit), Is.Empty, "its raw hit has no link");
+            }
+        }
+
+        [Test]
+        public void TheParticlesOfSourcesMergedIntoAnEventAreToldApartByTheirStatus()
+        {
+            Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
+            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("podioSources") ?? false, "this bridge does not tell merged sources apart");
+            string why = MakeSamples();
+            Assume.That(why, Is.Null, why);
+            var files = new List<string> { TreeSample };
+            if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
+            foreach (string file in files)
+            {
+                Event e = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--source-step", "1000")[1];
+                ParticleTable p = e.Particles;
+                Assert.That(p.Count, Is.EqualTo(7), file);
+                for (int i = 0; i < 3; i++) Assert.That(p.Source[i], Is.EqualTo(0), file + ": the event's own");
+                Assert.That((p.Source[3], p.Stage[3], p.Status[3]), Is.EqualTo(((byte)1, Stage.Generator, ParticleStatus.Primary)), file + ": status 1001 is source 1's final-state particle");
+                Assert.That((p.Source[4], p.Stage[4], p.Status[4]), Is.EqualTo(((byte)1, Stage.Simulation, ParticleStatus.Secondary)), file + ": 1000 is source 1's, of status 0");
+                Assert.That((p.Source[5], p.Stage[5], p.Status[5]), Is.EqualTo(((byte)2, Stage.Generator, ParticleStatus.Primary)), file + ": 2001, source 2");
+                Assert.That((p.Source[6], p.Stage[6], p.Parent[6]), Is.EqualTo(((byte)2, Stage.Simulation, 5)), file + ": what source 2's photon made is source 2's too");
+                Assert.That(e.BackgroundParticles, Is.EqualTo(4), file);
+                Assert.That(reply.Value<long>("background"), Is.EqualTo(4), file + ": counted in the reply");
+
+                // without the step, every particle is the event's own, read as before
+                e = ReadAll(file, out reply)[1];
+                Assert.That(e.HasBackground, Is.False, file);
+                Assert.That((e.Particles.Stage[3], e.Particles.Status[3]), Is.EqualTo((Stage.Generator, ParticleStatus.Intermediate)), file);
+                Assert.That(reply.Value<long>("background"), Is.Zero, file);
+            }
+        }
+
+        [Test]
         public void AnRNTupleFileIsReadAsTheSameTTreeFile()
         {
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
@@ -274,10 +333,10 @@ namespace RootView.Tests
             if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
-                BridgeResult counted = Toolchain.RunBridge("podio", file, "--where", "MCParticles.PDG.size() == 3");
+                BridgeResult counted = Toolchain.RunBridge("podio", file, "--where", "MCParticles.PDG.size() == 7");
                 Assert.That(counted.Ok, counted.Error);
                 Assert.That(counted.Json.Value<long>("selected"), Is.EqualTo(1));
-                Assert.That((long)counted.Json["selection"][0], Is.EqualTo(1), "the event with three particles");
+                Assert.That((long)counted.Json["selection"][0], Is.EqualTo(1), "the event with seven particles");
                 List<Event> read = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--where", "SiTracks.chi2.size() > 0 && Sum(MCParticles.charge) == 1");
                 Assert.That(read.Count, Is.EqualTo(1));
                 Assert.That(read[0].Header.Entry, Is.EqualTo(0), "the event with a track");

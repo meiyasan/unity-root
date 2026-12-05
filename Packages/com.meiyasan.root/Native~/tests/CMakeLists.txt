@@ -12,3 +12,14 @@ add_test(NAME capabilities COMMAND root-bridge capabilities)
 set_tests_properties(capabilities PROPERTIES PASS_REGULAR_EXPRESSION "\"ok\":true")
 add_test(NAME unknown_command COMMAND root-bridge nonsense)
 set_tests_properties(unknown_command PROPERTIES WILL_FAIL TRUE)
+
+# The EDM4hep mirror at podio's versions and checksums (and a reference file's, when one is given).
+add_executable(podio_layout podio_layout.cpp)
+target_link_libraries(podio_layout PRIVATE ROOT::Core ROOT::RIO)
+set_target_properties(podio_layout PROPERTIES BUILD_RPATH "${_root_libdir}")
+add_dependencies(podio_layout RootViewEDM4hep)
+add_test(NAME podio_layout COMMAND podio_layout $<TARGET_FILE:RootViewEDM4hep>)
+
+# write-podio, end to end: an event file written and read back by the bridge's own reader.
+add_test(NAME write_podio COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:root-bridge> -DWORK=${CMAKE_CURRENT_BINARY_DIR}
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/write_podio.cmake)

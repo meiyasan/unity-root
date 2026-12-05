@@ -67,10 +67,13 @@ add_executable(root-bridge
   src/Hist.cpp
   src/Export.cpp
   src/Podio.cpp
+  src/PodioWrite.cpp
+  src/EventFile.cpp
   src/Flat.cpp
   src/Scored.cpp
 )
-target_include_directories(root-bridge PRIVATE src)
+# dict/: the plain structs of the EDM4hep mirror, which write-podio fills (their dictionary is not linked).
+target_include_directories(root-bridge PRIVATE src dict)
 target_link_libraries(root-bridge PRIVATE
   ROOT::Core ROOT::RIO ROOT::Geom ROOT::Hist ROOT::Tree
   ${RB_OPTIONAL_TARGETS}
@@ -106,6 +109,33 @@ set_target_properties(root-bridge PROPERTIES
 )
 
 install(TARGETS root-bridge RUNTIME DESTINATION bin)
+
+# libRootViewEDM4hep: the dictionary of the classes podio stores (dict/EDM4hepData.h), which ROOT
+# needs to write them. A library apart, never linked into root-bridge and without a rootmap, so ROOT
+# never loads it by itself: `write-podio` alone loads it, by its path (lib/ beside bin/). Linked into
+# the reader, it would take over the classes of every EDM4hep file read, of other versions too.
+set(RB_DICT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/dict)
+set(RB_DICT_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/G__RootViewEDM4hep.cxx)
+set(RB_DICT_LIBRARY_NAME ${CMAKE_SHARED_LIBRARY_PREFIX}RootViewEDM4hep${CMAKE_SHARED_LIBRARY_SUFFIX})
+set(RB_DICT_PCM ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}RootViewEDM4hep_rdict.pcm)
+add_custom_command(
+  OUTPUT ${RB_DICT_SOURCE} ${RB_DICT_PCM}
+  COMMAND ROOT::rootcling -f ${RB_DICT_SOURCE} -s ${RB_DICT_LIBRARY_NAME} -I${RB_DICT_DIR} EDM4hepData.h ${RB_DICT_DIR}/LinkDef.h
+  DEPENDS ${RB_DICT_DIR}/EDM4hepData.h ${RB_DICT_DIR}/LinkDef.h
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+  COMMENT "rootcling: the dictionary of the EDM4hep mirror"
+  VERBATIM)
+add_library(RootViewEDM4hep SHARED ${RB_DICT_SOURCE})
+target_include_directories(RootViewEDM4hep PRIVATE ${RB_DICT_DIR})
+target_link_libraries(RootViewEDM4hep PRIVATE ROOT::Core ROOT::RIO)
+set_target_properties(RootViewEDM4hep PROPERTIES
+  BUILD_RPATH   "${_root_libdir}"
+  INSTALL_RPATH "${_root_libdir}"
+)
+add_dependencies(root-bridge RootViewEDM4hep)
+target_compile_definitions(root-bridge PRIVATE RB_EDM4HEP_LIBRARY="${RB_DICT_LIBRARY_NAME}")
+install(TARGETS RootViewEDM4hep LIBRARY DESTINATION lib)
+install(FILES ${RB_DICT_PCM} DESTINATION lib)
 # How podio collections of types beyond EDM4hep's are read (podio: found beside the executable).
 install(FILES share/podio-types.json DESTINATION share/rootview)
 install(DIRECTORY share/maps/ DESTINATION share/rootview/maps FILES_MATCHING PATTERN "*.json")
