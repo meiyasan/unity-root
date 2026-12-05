@@ -8,7 +8,8 @@ namespace RootView.Player
     /// Sets a detector up to be played: when play begins it finds the detector that is shown, makes
     /// its human figure walkable (<see cref="PlayableHuman"/>), puts a camera behind the figure, and
     /// shows the panel (<see cref="PlayPanel"/>) that sets the view as the Scene view's overlay does
-    /// in the editor. Nothing has to be placed in a scene for it; when play ends it takes it all away.
+    /// in the editor (or a project's own display in its place, through <see cref="Begun"/>). Nothing
+    /// has to be placed in a scene for it; when play ends it takes it all away.
     /// </summary>
     public sealed class PlayDirector : MonoBehaviour
     {
@@ -50,7 +51,18 @@ namespace RootView.Player
             var host = new GameObject("RootView play");
             Current = host.AddComponent<PlayDirector>();
             host.AddComponent<PlayPanel>();
+            PlayControls.RecallEndChoice();
+            Begun?.Invoke(Current);
         }
+
+        /// <summary>
+        /// Told when play has been set up, the panel made: a project's own display (a HUD) takes the
+        /// panel's place here (<see cref="PlayPanel.DrawnBy"/>) and adds what it needs to the host.
+        /// </summary>
+        public static event System.Action<PlayDirector> Begun;
+
+        /// <summary>The panel drawn over the game (its drawing given over to another display, or not).</summary>
+        public PlayPanel Panel => GetComponent<PlayPanel>();
 
         private void Update()
         {

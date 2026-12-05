@@ -17,10 +17,19 @@ namespace RootView.Player
     ///
     /// Drawn with Unity's immediate-mode GUI so that it needs nothing set up: no canvas, no assets,
     /// no scene. It changes the same <see cref="DetectorView"/> and <see cref="DetectorCut"/> the
-    /// editor does, so what is set here is what the editor shows afterwards.
+    /// editor does, so what is set here is what the editor shows afterwards. A project's own display
+    /// may stand in its place (<see cref="DrawnBy"/>): this panel then draws only what belongs to
+    /// the picture (the part under the pointer, the parts' names) and still picks parts out.
     /// </summary>
     public sealed partial class PlayPanel : MonoBehaviour
     {
+        /// <summary>
+        /// The display drawn over the game in this panel's place (a HUD of the project's), or null:
+        /// the panel, the player's bar, the plots and Tab are then its; this panel keeps the names
+        /// over the picture and the picking of parts, and asks it where the pointer is its own.
+        /// </summary>
+        public IPlayDisplay DrawnBy { get; set; }
+
         /// <summary>Whether anything is drawn over the game at all: the panel, the player's bar, the plots.</summary>
         public bool Visible = true;
 
@@ -62,12 +71,12 @@ namespace RootView.Player
         }
 
         /// <summary>True if a point of the screen (pixels from the bottom left) is on something drawn over the game.</summary>
-        public bool Covers(Vector2 pointer) => Visible && (ScreenArea.Contains(pointer) || BarArea.Contains(pointer) || PlotsArea.Contains(pointer));
+        public bool Covers(Vector2 pointer) => DrawnBy != null ? DrawnBy.Covers(pointer) : Visible && (ScreenArea.Contains(pointer) || BarArea.Contains(pointer) || PlotsArea.Contains(pointer));
 
         private void Update()
         {
             PlayInput input = PlayInput.Read();
-            if (input.TogglePanel) SetVisible(!Visible);
+            if (input.TogglePanel && DrawnBy == null) SetVisible(!Visible);
             PlayDirector director = PlayDirector.Current;
             if (director != null && director.Human != null) director.Human.AcceptsPointer = !Covers(input.Pointer);
             Pointing(director, input);
@@ -96,6 +105,14 @@ namespace RootView.Player
             float scale = Scale;
             Matrix4x4 before = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            if (DrawnBy != null)
+            {
+                // Another display stands over the game: only what belongs to the picture is drawn here.
+                ScreenArea = BarArea = PlotsArea = default;
+                if (Visible) Names(director, scale);
+                GUI.matrix = before;
+                return;
+            }
 
             float wide = Screen.width / scale, high = Screen.height / scale;
             if (!Visible)
@@ -126,9 +143,7 @@ namespace RootView.Player
             }
             else
             {
-                Vector3 size = director.Detector.LastReport.WorldBounds.size;
-                float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
-                float reach = Mathf.Max(1f, Mathf.Ceil(Mathf.Sqrt(Mathf.Max(0f, size.sqrMagnitude - longest * longest))));
+                float reach = PlayControls.Reach(director.Detector);
 
                 if (Header(ref openView, "Detector view", null)) Cuts(director, view, reach);
                 PickedSection(director);
@@ -178,34 +193,25 @@ namespace RootView.Player
                 GUI.enabled = kept > 1;
                 if (GUILayout.Button("|◀", GUILayout.Width(32))) EventPlayer.Previous();
                 GUI.enabled = span > 0;
-                if (GUILayout.Button("◀", GUILayout.Width(26))) EventPlayer.Step(-0.02);
-                if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(58)))
-                {
-                    if (EventPlayer.Playing) EventPlayer.Pause();
-                    else EventPlayer.Play();
-                }
-                if (GUILayout.Button("▶", GUILayout.Width(26))) EventPlayer.Step(0.02);
+                if (GUILayout.Button("◀", GUILayout.Width(26))) PlayControls.StepClock(-1);
+                if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(58))) PlayControls.PlayOrPause();
+                if (GUILayout.Button("▶", GUILayout.Width(26))) PlayControls.StepClock(1);
                 GUI.enabled = kept > 1;
                 if (GUILayout.Button("▶|", GUILayout.Width(32))) EventPlayer.Next();
                 GUI.enabled = span > 0;
                 float clock = (float)EventQueue.Clock;
                 GUILayout.Space(6);
                 float moved = GUILayout.HorizontalSlider(clock, (float)current.TimeMin, (float)current.TimeMax, GUILayout.Width(280));
-                if (!Mathf.Approximately(moved, clock))
-                {
-                    EventPlayer.Pause();
-                    EventPlayer.Seek(moved);
-                }
+                if (!Mathf.Approximately(moved, clock)) PlayControls.ScrubTo(moved);
                 GUI.enabled = true;
-                GUILayout.Label($"{EventQueue.Clock - current.TimeMin:F2} / {span:F2} ns", label, GUILayout.Width(120));
+                GUILayout.Label(PlayControls.TimeText, label, GUILayout.Width(120));
             }
             using (new GUILayout.HorizontalScope())
             {
-                GUILayout.Label(EventPlayer.Index >= 0 ? $"event {EventPlayer.Index + 1} of {kept}" : $"none of {kept}", small, GUILayout.Width(88));
+                GUILayout.Label(EventPlayer.Index >= 0 ? "event " + PlayControls.EventText : PlayControls.EventText, small, GUILayout.Width(88));
                 GUILayout.Space(6);
                 // at the end: stop, again, or the next event
-                int end = GUILayout.Toolbar((int)EventPlayer.AtTheEnd, new[] { "stop", "loop", "next" }, GUILayout.Width(150));
-                if (end != (int)EventPlayer.AtTheEnd) EventPlayer.AtTheEnd = (EventPlayer.EndAction)end;
+                EndChoice(240);
                 bool keep = GUILayout.Toggle(EventPlayer.KeepTime, " keep time");
                 if (keep != EventPlayer.KeepTime) EventPlayer.KeepTime = keep;
             }
@@ -300,12 +306,7 @@ namespace RootView.Player
             }
 
             on = view.Exploded; value = view.Separation;
-            if (Row("Exploded view", ref on, ref value, 0f, DetectorView.MaxSeparation, "F2", ""))
-            {
-                bool switched = on != view.Exploded;
-                view.Separation = value;
-                if (switched) view.SwitchExploded(on);
-            }
+            if (Row("Exploded view", ref on, ref value, 0f, DetectorView.MaxSeparation, "F2", "")) PlayControls.SetExploded(view, on, value);
             // What it is taken apart along: none chosen is the detector's longest extent, the beam line.
             using (new GUILayout.HorizontalScope())
             {
@@ -351,11 +352,11 @@ namespace RootView.Player
             if (human == null) return;
             using (new GUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Origin")) human.GoHome();
-                if (GUILayout.Button("End")) human.LookAlong(view.AxisWorld);
-                if (GUILayout.Button("Side")) human.LookAlong(-view.DirectionAtAzimuth(0));
-                if (GUILayout.Button("Top")) human.LookAlong(Vector3.down + 0.001f * view.AxisWorld);
-                if (GUILayout.Button("3/4")) human.LookAlong(Quaternion.Euler(20f, 215f, 0f) * Vector3.forward);
+                if (GUILayout.Button("Origin")) PlayControls.Look(human, view, PlayControls.LookFrom.Origin);
+                if (GUILayout.Button("End")) PlayControls.Look(human, view, PlayControls.LookFrom.End);
+                if (GUILayout.Button("Side")) PlayControls.Look(human, view, PlayControls.LookFrom.Side);
+                if (GUILayout.Button("Top")) PlayControls.Look(human, view, PlayControls.LookFrom.Top);
+                if (GUILayout.Button("3/4")) PlayControls.Look(human, view, PlayControls.LookFrom.ThreeQuarter);
             }
             using (new GUILayout.HorizontalScope())
             {
@@ -592,10 +593,7 @@ namespace RootView.Player
             if (!painters.TryGetValue(plot, out PlotPainter painter))
             {
                 // Over the game a plot is a pane of dark glass, not a sheet of white paper.
-                painter = new PlotPainter
-                {
-                    Background = new Color(0.06f, 0.06f, 0.08f, 0.82f), Ink = new Color(0.92f, 0.92f, 0.92f, 1f), Line = new Color(0.45f, 0.75f, 1f, 1f),
-                };
+                painter = PlayControls.DarkPainter();
                 painters[plot] = painter;
             }
             return painter;
@@ -618,28 +616,19 @@ namespace RootView.Player
                 GUI.enabled = kept > 1;
                 if (GUILayout.Button("◀", GUILayout.Width(30))) EventPlayer.Previous();
                 GUI.enabled = current.TimeMax > current.TimeMin;
-                if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(60)))
-                {
-                    if (EventPlayer.Playing) EventPlayer.Pause();
-                    else EventPlayer.Play();
-                }
+                if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(60))) PlayControls.PlayOrPause();
                 GUI.enabled = kept > 1;
                 if (GUILayout.Button("▶", GUILayout.Width(30))) EventPlayer.Next();
                 GUI.enabled = true;
-                GUILayout.Label(EventPlayer.Index < 0 ? $"none of {kept}" : $"{EventPlayer.Index + 1} of {kept}", label, GUILayout.Width(64));
-                int end = GUILayout.Toolbar((int)EventPlayer.AtTheEnd, new[] { "stop", "loop", "next" }, GUILayout.Width(150));
-                if (end != (int)EventPlayer.AtTheEnd) EventPlayer.AtTheEnd = (EventPlayer.EndAction)end;
+                GUILayout.Label(PlayControls.EventText, label, GUILayout.Width(64));
             }
+            EndChoice(330);
             using (new GUILayout.HorizontalScope())
             {
                 GUILayout.Label("time", small, GUILayout.Width(40));
                 float clock = (float)EventQueue.Clock;
                 float moved = GUILayout.HorizontalSlider(clock, (float)current.TimeMin, (float)current.TimeMax, GUILayout.Width(190));
-                if (!Mathf.Approximately(moved, clock))
-                {
-                    EventPlayer.Pause();
-                    EventPlayer.Seek(moved);
-                }
+                if (!Mathf.Approximately(moved, clock)) PlayControls.ScrubTo(moved);
                 GUILayout.Label(clock.ToString("F1") + " ns", small, GUILayout.Width(60));
             }
             using (new GUILayout.HorizontalScope())
@@ -651,9 +640,9 @@ namespace RootView.Player
                 bool hitsShown = GUILayout.Toggle(EventDrawing.ShowHits, " hits", GUILayout.Width(52));
                 if (hitsShown != EventDrawing.ShowHits) EventDrawing.ShowHits = hitsShown;
                 GUILayout.Label("slow-down", small, GUILayout.Width(66));
-                if (GUILayout.Button("−", GUILayout.Width(22)) && slowAt > 0) EventPlayer.SecondsPerNanosecond = EventPlayer.SlowDownsPerNs[slowAt - 1];
+                if (GUILayout.Button("−", GUILayout.Width(22)) && slowAt > 0) PlayControls.SlowDown(-1);
                 GUILayout.Label(EventPlayer.SlowDownText(EventPlayer.SecondsPerNanosecond), small, GUILayout.Width(90));
-                if (GUILayout.Button("+", GUILayout.Width(22)) && slowAt < EventPlayer.SlowDownsPerNs.Length - 1) EventPlayer.SecondsPerNanosecond = EventPlayer.SlowDownsPerNs[slowAt + 1];
+                if (GUILayout.Button("+", GUILayout.Width(22)) && slowAt < EventPlayer.SlowDownsPerNs.Length - 1) PlayControls.SlowDown(1);
             }
             EventFilter filter = EventFilter.Current;
             bool changed = false;
@@ -680,32 +669,25 @@ namespace RootView.Player
                 filter.Simulation = simulation;
                 filter.Reconstruction = reconstruction;
             }
+            if (changed) EventFilter.NotifyChanged();
             using (new GUILayout.HorizontalScope())
             {
-                // The momentum below which particles are left out: the filter's range on p.
-                QuantityRange range = null;
-                foreach (QuantityRange candidate in filter.Ranges)
-                    if (candidate != null && candidate.Quantity == "p") range = candidate;
-                if (range == null)
-                {
-                    range = new QuantityRange("p", 0, 20);
-                    filter.Ranges.Add(range);
-                }
-                float most = 0.1f;
-                for (int i = 0; i < current.Particles.Count; i++) most = Mathf.Max(most, (float)current.Particles.Momentum[i].Magnitude);
+                // The momentum below which particles are left out: the filter's range on p (in play its lower end alone).
                 GUILayout.Label("p above", small, GUILayout.Width(40));
-                float least = range.On ? (float)range.Min : 0f;
-                float asked = GUILayout.HorizontalSlider(least, 0f, most, GUILayout.Width(190));
+                float least = PlayControls.MomentumAbove;
+                float asked = GUILayout.HorizontalSlider(least, 0f, PlayControls.LargestMomentum, GUILayout.Width(190));
                 GUILayout.Label(asked.ToString("F2") + " GeV", small, GUILayout.Width(60));
-                if (!Mathf.Approximately(asked, least))
-                {
-                    range.On = asked > 0f;
-                    range.Min = asked;
-                    if (range.Max < most) range.Max = most; // in play there is one end to set: the lower
-                    changed = true;
-                }
+                if (!Mathf.Approximately(asked, least)) PlayControls.MomentumAbove = asked;
             }
-            if (changed) EventFilter.NotifyChanged();
+        }
+
+        // What happens at the end of the event: stop there, play it again, or the next; kept for next time.
+        private void EndChoice(float width)
+        {
+            var choices = new GUIContent[PlayControls.EndNames.Length];
+            for (int i = 0; i < choices.Length; i++) choices[i] = new GUIContent(PlayControls.EndNames[i], PlayControls.EndTips[i]);
+            int end = GUILayout.Toolbar((int)PlayControls.EndChoice, choices, GUILayout.Width(width));
+            if (end != (int)PlayControls.EndChoice) PlayControls.EndChoice = (EventPlayer.EndAction)end;
         }
 
         // One line: a switch, a name, and the line's one setting. True if either was changed.
@@ -722,5 +704,16 @@ namespace RootView.Player
             }
             return on != wasOn || !Mathf.Approximately(value, was);
         }
+    }
+
+    /// <summary>
+    /// A display drawn over the game in the play panel's place (<see cref="PlayPanel.DrawnBy"/>): a
+    /// project's HUD. The panel asks it where the pointer is its own, so that a click there picks no
+    /// part and a drag there turns no view.
+    /// </summary>
+    public interface IPlayDisplay
+    {
+        /// <summary>True if a point of the screen (pixels from the bottom left) is on the display.</summary>
+        bool Covers(Vector2 pointer);
     }
 }

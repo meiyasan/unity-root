@@ -1,0 +1,29 @@
+{
+    "name": "RootView.Player.Hud",
+    "rootNamespace": "RootView.Player.Hud",
+    "references": [
+        "RootView.Player",
+        "RootView.Physics",
+        "RootView.Geometry",
+        "RootView.Rendering",
+        "RootView.Plots",
+        "GlitchArt.Studio"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "ROOTVIEW_FORGE_TOOLKIT"
+    ],
+    "versionDefines": [
+        {
+            "name": "io.glitchr.toolkit",
+            "expression": "0.6.0",
+            "define": "ROOTVIEW_FORGE_TOOLKIT"
+        }
+    ],
+    "noEngineReferences": false
+}

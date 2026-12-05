@@ -1,0 +1,164 @@
+/* RootView's HUD in play (PlayHud.cs): a panel of dark glass down the right, the event player in the toolkit's bar
+   at the foot, one cool blue for what is on. The rows are the Forge Toolkit's (HudPanel), styled here. */
+
+.rv-hud {
+    --ink: rgb(236, 238, 242);
+    --dim: rgb(158, 164, 176);
+    --glass: rgba(12, 14, 19, 0.9);
+    --well: rgba(255, 255, 255, 0.07);
+    --edge: rgba(255, 255, 255, 0.1);
+    --accent: rgb(115, 190, 255);
+    --accent-ink: rgb(8, 24, 40);
+    color: var(--ink);
+    font-size: 13px;
+}
+
+/* ---- the panel the bar brings in ---------------------------------------------------------- */
+
+.rv-panel {
+    position: absolute;
+    right: 18px;
+    top: 18px;
+    bottom: 92px;
+    width: 390px;
+    padding-bottom: 26px;   /* room for the bar's Keep box, under the rows */
+    background-color: var(--glass);
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: var(--edge);
+}
+.rv-panel .unity-scroll-view__content-container { padding: 16px 18px 10px 18px; }
+.rv-head { margin-bottom: 2px; }
+.rv-head #title { font-size: 20px; -unity-font-style: bold; color: var(--ink); }
+.rv-head #subtitle { font-size: 12px; color: var(--dim); margin-top: 2px; white-space: normal; }
+
+/* A section's title: folded by the toolkit's sections, its summary beside it when folded. */
+.rv-section {
+    margin-top: 10px;
+    margin-bottom: 6px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    letter-spacing: 1.5px;
+    color: var(--accent);
+}
+.hud-section-header { padding-top: 2px; padding-bottom: 2px; }
+.hud-section-body { padding-bottom: 6px; }
+
+/* ---- the rows (HudPanel) ------------------------------------------------------------------- */
+
+.hud-row { flex-direction: row; align-items: center; min-height: 26px; }
+.hud-name { width: 118px; color: var(--ink); }
+.hud-slider { flex-grow: 1; margin: 0 8px; }
+.hud-value { width: 86px; -unity-text-align: middle-right; color: var(--ink); -unity-font-style: bold; font-size: 12px; }
+
+.rv-hud .unity-base-slider__tracker {
+    height: 4px;
+    margin-top: -2px;
+    border-width: 0;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+.rv-hud .unity-base-slider__dragger {
+    width: 14px;
+    height: 14px;
+    margin-top: -7px;
+    border-width: 0;
+    border-radius: 7px;
+    background-color: var(--accent);
+}
+.rv-hud .unity-base-slider__dragger-border { display: none; }
+.rv-hud .unity-base-slider:disabled { opacity: 0.4; }
+
+.hud-toggle { min-height: 26px; margin: 0; }
+.hud-toggle .unity-base-field__label,
+.hud-toggle Label { color: var(--ink); min-width: 118px; width: 118px; }
+.rv-hud .unity-toggle__checkmark {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.3);
+    background-color: var(--well);
+    -unity-background-image-tint-color: var(--accent-ink);
+}
+.rv-hud .unity-toggle:checked .unity-toggle__checkmark { background-color: var(--accent); border-color: var(--accent); }
+.rv-hud .unity-toggle:disabled { opacity: 0.4; }
+
+.hud-buttons { flex-direction: row; margin: 2px 0; }
+.hud-button, .rv-button {
+    flex-grow: 1;
+    height: 26px;
+    margin: 0 4px 0 0;
+    padding: 0 8px;
+    border-radius: 6px;
+    border-width: 0;
+    background-color: var(--well);
+    color: var(--ink);
+    font-size: 12px;
+    -unity-font-style: bold;
+}
+.hud-button:hover, .rv-button:hover { background-color: rgba(255, 255, 255, 0.14); }
+.rv-hud .hud-button.on, .rv-hud .rv-button.on { background-color: var(--accent); color: var(--accent-ink); }
+.hud-buttons:disabled, .rv-button:disabled { opacity: 0.4; }
+
+.rv-line { flex-direction: row; align-items: center; margin-top: 4px; margin-bottom: 2px; }
+.rv-line > .rv-name { width: 118px; color: var(--ink); }
+.rv-note { color: var(--dim); font-size: 11px; white-space: normal; margin-top: 2px; margin-bottom: 4px; }
+.rv-strong { color: var(--ink); -unity-font-style: bold; white-space: normal; }
+
+/* A list of items to switch or pick: particles, collections, parts. */
+.rv-list { max-height: 220px; margin-top: 4px; }
+.rv-item {
+    -unity-text-align: middle-left;
+    height: 22px;
+    margin: 1px 0;
+    padding: 0 8px;
+    border-radius: 5px;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--ink);
+    font-size: 12px;
+}
+.rv-item:hover { background-color: rgba(255, 255, 255, 0.08); }
+.rv-hud .rv-item.on { background-color: var(--accent); color: var(--accent-ink); }
+.rv-list .hud-toggle { min-height: 22px; }
+.rv-list .hud-toggle Label { width: auto; min-width: 0; font-size: 12px; white-space: normal; margin-left: 6px; }
+.rv-list .rv-sub { margin-left: 18px; }
+
+/* The plots, in the panel. */
+.rv-plot { height: 190px; margin-top: 6px; border-radius: 6px; overflow: hidden; }
+
+/* Every key. */
+.rv-key-row { flex-direction: row; align-items: center; min-height: 24px; }
+.rv-caps { flex-direction: row; width: 150px; }
+.rv-cap {
+    min-width: 22px;
+    height: 22px;
+    margin-right: 4px;
+    padding: 0 6px;
+    -unity-text-align: middle-center;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.22);
+    border-bottom-width: 2px;
+    background-color: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
+    font-size: 11px;
+    -unity-font-style: bold;
+}
+.rv-action { color: var(--dim); font-size: 12px; flex-shrink: 1; white-space: normal; }
+
+/* ---- the event player, in the toolkit's bar ------------------------------------------------- */
+
+.rv-transport { flex-direction: row; align-items: center; }
+.rv-bar-gap { width: 1px; height: 22px; margin: 0 6px; background-color: rgba(255, 255, 255, 0.16); }
+.rv-bar-event {
+    width: 66px;
+    -unity-text-align: middle-center;
+    color: var(--ink);
+    font-size: 13px;
+    -unity-font-style: bold;
+}
+.rv-bar-slider { width: 210px; margin: 0 8px; align-self: center; }
+.rv-bar-slider .unity-base-slider__input { margin-top: 12px; }   /* (the track drawn along the middle of the bar, not its top) */
+.rv-bar-time { width: 118px; -unity-text-align: middle-left; color: var(--dim); font-size: 12px; }

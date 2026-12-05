@@ -89,7 +89,28 @@ namespace RootView.Player
             else LetGo(detector);
         }
 
-        private void LetGo(DetectorRenderer detector)
+        /// <summary>Whether the parts' names are written over the view (the one under the pointer and the one picked out always are).</summary>
+        public bool ShowNames { get => showNames; set => showNames = value; }
+
+        /// <summary>The picked part lit whole, not its one solid.</summary>
+        public void PickWholePart(DetectorRenderer detector)
+        {
+            if (detector == null || pickedPart < 0) return;
+            detector.HighlightSolid(-1);
+            detector.Highlight(pickedPart);
+            pickedSolid = -1;
+        }
+
+        /// <summary>The picked part hidden, and let go of.</summary>
+        public void HidePicked(DetectorRenderer detector)
+        {
+            if (detector == null || pickedPart < 0) return;
+            detector.SetSubsystemVisible(pickedPart, false);
+            LetGo(detector);
+        }
+
+        /// <summary>Nothing picked out any more.</summary>
+        public void LetGo(DetectorRenderer detector)
         {
             pickedPart = pickedSolid = -1;
             if (detector == null) return;
@@ -112,28 +133,38 @@ namespace RootView.Player
                 return;
             }
             if (!Header(ref openPicked, "Picked", detector.Subsystems[pickedPart].Name)) return;
-            DetectorBundle bundle = detector.Bundle;
-            if (pickedSolid >= 0 && pickedSolid < detector.SolidCount)
-            {
-                DetectorRenderer.Solid solid = detector.SolidAt(pickedSolid);
-                BundleVolume volume = bundle.Volumes[solid.Volume];
-                GUILayout.Label("volume  " + bundle.Name(volume.Name), label);
-                if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
-                {
-                    BundleMaterial m = bundle.Materials[volume.Material];
-                    GUILayout.Label($"material  {bundle.Name(m.Name)}   {m.Density:G3} g/cm³   X₀ {m.RadiationLength:G3} cm   λ {m.InteractionLength:G3} cm", small);
-                }
-                Vec3 size = solid.Max - solid.Min;
-                GUILayout.Label($"size {size.X:G4} × {size.Y:G4} × {size.Z:G4} cm   ·   picked at ({pickedAt.X:0.#}, {pickedAt.Y:0.#}, {pickedAt.Z:0.#}) cm", small);
-            }
+            string[] lines = PickedLines(detector);
+            for (int i = 0; i < lines.Length; i++) GUILayout.Label(lines[i], i == 0 ? label : small);
             using (new GUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("The whole part", GUILayout.Width(120))) { detector.HighlightSolid(-1); detector.Highlight(pickedPart); pickedSolid = -1; }
-                if (GUILayout.Button("Hide it", GUILayout.Width(70))) { detector.SetSubsystemVisible(pickedPart, false); LetGo(detector); }
+                if (GUILayout.Button("The whole part", GUILayout.Width(120))) PickWholePart(detector);
+                if (GUILayout.Button("Hide it", GUILayout.Width(70))) HidePicked(detector);
                 if (GUILayout.Button("Let go", GUILayout.Width(70))) LetGo(detector);
             }
             bool showAll = GUILayout.Toggle(showNames, " the parts' names over the view");
             if (showAll != showNames) showNames = showAll;
+        }
+
+        /// <summary>
+        /// What is picked out, in lines: its volume, its material, its size and where it was picked
+        /// (none when the whole part is picked, or nothing).
+        /// </summary>
+        public string[] PickedLines(DetectorRenderer detector)
+        {
+            var lines = new List<string>();
+            if (detector == null || pickedPart < 0 || pickedSolid < 0 || pickedSolid >= detector.SolidCount) return lines.ToArray();
+            DetectorBundle bundle = detector.Bundle;
+            DetectorRenderer.Solid solid = detector.SolidAt(pickedSolid);
+            BundleVolume volume = bundle.Volumes[solid.Volume];
+            lines.Add("volume  " + bundle.Name(volume.Name));
+            if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
+            {
+                BundleMaterial m = bundle.Materials[volume.Material];
+                lines.Add($"material  {bundle.Name(m.Name)}   {m.Density:G3} g/cm³   X₀ {m.RadiationLength:G3} cm   λ {m.InteractionLength:G3} cm");
+            }
+            Vec3 size = solid.Max - solid.Min;
+            lines.Add($"size {size.X:G4} × {size.Y:G4} × {size.Z:G4} cm   ·   picked at ({pickedAt.X:0.#}, {pickedAt.Y:0.#}, {pickedAt.Z:0.#}) cm");
+            return lines.ToArray();
         }
 
         // The name under the pointer, the picked part's, and — when asked — every part's at its middle,
@@ -176,19 +207,14 @@ namespace RootView.Player
             Physics.Event current = EventQueue.Current;
             if (current.IsEmpty || current.Particles.Count == 0) return;
             ParticleTable particles = current.Particles;
-            EventFilter filter = EventFilter.Current;
             if (!Header(ref openParticles, "Particles", $"{particles.Count:N0}" + (EventSelection.Particle >= 0 ? ", one picked" : ""))) return;
             // the 60 with the largest momentum among those the filter lets through
-            var order = new List<int>();
-            for (int i = 0; i < particles.Count; i++) if (filter.PassesParticle(current, i)) order.Add(i);
-            order.Sort((a, b) => particles.Momentum[b].Magnitude.CompareTo(particles.Momentum[a].Magnitude));
-            if (order.Count > 60) order.RemoveRange(60, order.Count - 60);
+            List<int> order = PlayControls.ParticlesByMomentum(60);
             GUILayout.Label($"The {order.Count} with the largest momentum of those shown; a click picks one out (its track heavier, the rest fainter).", small);
             particlesScroll = GUILayout.BeginScrollView(particlesScroll, GUILayout.Height(180));
             foreach (int i in order)
             {
-                Vec3 p = particles.Momentum[i];
-                string line = $"{ParticleName(particles.Pdg[i])}   {p.Magnitude:G3} GeV   η {Eta(p):0.00}   {particles.Stage[i].ToString().ToLowerInvariant()}";
+                string line = PlayControls.ParticleLine(i);
                 bool picked = EventSelection.Particle == i;
                 if (GUILayout.Toggle(picked, " " + line, GUILayout.ExpandWidth(true)) != picked) EventSelection.Particle = picked ? -1 : i;
             }
@@ -196,37 +222,15 @@ namespace RootView.Player
             if (EventSelection.Particle >= 0 && GUILayout.Button("Let go of it", GUILayout.Width(110))) EventSelection.Particle = -1;
         }
 
-        private static double Eta(Vec3 p)
-        {
-            double m = p.Magnitude;
-            return m - System.Math.Abs(p.Z) > 1e-12 ? 0.5 * System.Math.Log((m + p.Z) / (m - p.Z)) : System.Math.Sign(p.Z) * 99;
-        }
-
-        // A few names for the commonest codes; any other is written as its code (the editor asks ROOT's
-        // particle table, which a built player does not have).
-        private static string ParticleName(int pdg)
-        {
-            switch (pdg)
-            {
-                case 11: return "e−"; case -11: return "e+"; case 13: return "μ−"; case -13: return "μ+";
-                case 22: return "γ"; case 211: return "π+"; case -211: return "π−"; case 111: return "π0";
-                case 321: return "K+"; case -321: return "K−"; case 2212: return "p"; case -2212: return "p̄";
-                case 2112: return "n"; case -2112: return "n̄"; case 12: case -12: case 14: case -14: return "ν";
-                default: return pdg.ToString();
-            }
-        }
-
         // ---- a plot made here ----------------------------------------------------------------------
-        private static readonly ItemKind[] MakerKinds = { ItemKind.Particle, ItemKind.Hit };
+        private static readonly ItemKind[] MakerKinds = PlayControls.PlotKinds;
         private int makeKind, makeQuantity, makeStage;
-        private static readonly string[] MakerStages = { "shown", "Generator", "Simulation", "Reconstruction" };
+        private static readonly string[] MakerStages = PlayControls.PlotStages;
 
         private void PlotMaker()
         {
-            Physics.Event current = EventQueue.Current;
             ItemKind kind = MakerKinds[Mathf.Clamp(makeKind, 0, MakerKinds.Length - 1)];
-            var names = new List<string>();
-            foreach (Quantity q in Quantities.For(kind)) names.Add(q.Name);
+            List<string> names = PlayControls.PlotQuantities(kind);
             if (names.Count == 0) return;
             makeQuantity = Mathf.Clamp(makeQuantity, 0, names.Count - 1);
             using (new GUILayout.HorizontalScope())
@@ -238,73 +242,45 @@ namespace RootView.Player
                 if (GUILayout.Button("▶", GUILayout.Width(24))) makeQuantity = (makeQuantity + 1) % names.Count;
                 if (GUILayout.Button(MakerStages[makeStage], GUILayout.Width(96))) makeStage = (makeStage + 1) % MakerStages.Length;
             }
-            if (GUILayout.Button($"Draw {names[makeQuantity]} of the {kind.ToString().ToLowerInvariant()}s" + (makeStage == 0 ? "" : $" ({MakerStages[makeStage].ToLowerInvariant()})"), GUILayout.Width(300)))
+            if (GUILayout.Button(PlayControls.PlotTitle(kind, names[makeQuantity], makeStage), GUILayout.Width(300)))
             {
-                string q = names[makeQuantity];
-                var d = new HistogramDef { Name = q + (makeStage == 0 ? "" : "  (" + MakerStages[makeStage].ToLowerInvariant() + ")"), Kind = kind, X = q, Stage = makeStage == 0 ? string.Empty : MakerStages[makeStage], Accumulate = true };
-                // the range from the event shown, a little room either side
-                if (Quantities.TryGet(kind, q, out Quantity quantity) && current.Count(kind) > 0)
-                {
-                    double low = double.MaxValue, high = double.MinValue;
-                    for (int i = 0; i < current.Count(kind); i++)
-                    {
-                        double v = quantity.Evaluate(current, i);
-                        if (double.IsNaN(v) || double.IsInfinity(v)) continue;
-                        low = System.Math.Min(low, v);
-                        high = System.Math.Max(high, v);
-                    }
-                    if (high > low) { double room = 0.05 * (high - low); d.XBins = new Binning(40, low - room, high + room); }
-                    else if (high == low) d.XBins = new Binning(40, low - 0.5, high + 0.5);
-                }
-                d.Id = System.Guid.NewGuid().ToString("N");
-                var plot = new LiveHistogram(d);
-                PlotBook.Histograms.Add(plot);
-                plot.Listen();
+                PlayControls.MakePlot(kind, names[makeQuantity], makeStage);
                 ShowPlots = true;
             }
         }
 
         // ---- the field shown: as chosen in the editor, scaled, or a uniform one instead --------------
-        private bool uniformInstead;
-        private float uniformTesla = 1.7f, mapScale = 1f;
-        private IField chosenInEditor;
+        private readonly PlayFieldChoice fieldChoice = new PlayFieldChoice();
 
         private void FieldChoice(PlayDirector director, FieldVolume field)
         {
-            if (chosenInEditor == null) chosenInEditor = field.Field;
+            PlayFieldChoice choice = fieldChoice;
+            choice.ChosenInEditor(field); // noted before anything else is shown in its place
             using (new GUILayout.HorizontalScope())
             {
                 GUILayout.Space(24);
-                bool uniform = GUILayout.Toggle(uniformInstead, " uniform instead", GUILayout.Width(130));
+                bool uniform = GUILayout.Toggle(choice.UniformInstead, " uniform instead", GUILayout.Width(130));
                 GUI.enabled = uniform;
-                float tesla = GUILayout.HorizontalSlider(uniformTesla, -4f, 4f, GUILayout.Width(110));
+                float tesla = GUILayout.HorizontalSlider(choice.UniformTesla, -4f, 4f, GUILayout.Width(110));
                 GUILayout.Label(tesla.ToString("0.00") + " T", small, GUILayout.Width(50));
                 GUI.enabled = true;
-                if (uniform != uniformInstead || !Mathf.Approximately(tesla, uniformTesla))
+                if (uniform != choice.UniformInstead || !Mathf.Approximately(tesla, choice.UniformTesla))
                 {
-                    uniformInstead = uniform;
-                    uniformTesla = tesla;
-                    ShowField(director, field);
+                    choice.UniformInstead = uniform;
+                    choice.UniformTesla = tesla;
+                    choice.Show(director, field);
                 }
             }
-            if (!uniformInstead && chosenInEditor is GridField map)
+            if (!choice.UniformInstead && choice.IsMap(field))
                 using (new GUILayout.HorizontalScope())
                 {
                     GUILayout.Space(24);
                     GUILayout.Label("map ×", small, GUILayout.Width(50));
-                    float scale = GUILayout.HorizontalSlider(mapScale, 0f, 2f, GUILayout.Width(150));
+                    float scale = GUILayout.HorizontalSlider(choice.MapScale, 0f, 2f, GUILayout.Width(150));
                     GUILayout.Label(scale.ToString("0.00"), small, GUILayout.Width(40));
-                    if (!Mathf.Approximately(scale, mapScale)) { mapScale = scale; map.Scale = scale; ShowField(director, field); }
+                    if (!Mathf.Approximately(scale, choice.MapScale)) choice.SetMapScale(director, field, scale);
                 }
             GUILayout.Label("What is drawn; the tracks of an event were followed through the field it was made in.", small);
-        }
-
-        private void ShowField(PlayDirector director, FieldVolume field)
-        {
-            DetectorRenderer detector = director.Detector;
-            if (detector == null || detector.LastReport == null) return;
-            IField shown = uniformInstead ? new UniformField(new Vec3(0, 0, uniformTesla)) : chosenInEditor;
-            if (shown != null) field.Show(shown, detector.LastReport.DetectorMin, detector.LastReport.DetectorMax);
         }
     }
 }
