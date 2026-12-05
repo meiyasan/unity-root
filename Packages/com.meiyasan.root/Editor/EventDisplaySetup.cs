@@ -112,20 +112,74 @@ namespace RootView.EditorTools
                 try
                 {
                     string file = FileOf(name);
-                    changed = !File.Exists(file) || !JToken.DeepEquals(Compared(JObject.Parse(File.ReadAllText(file))), Compared(JObject.Parse(Current())));
+                    EventDisplay display = EventDisplay.OfActiveScene();
+                    changed = !File.Exists(file) || Differs(JObject.Parse(File.ReadAllText(file)), JObject.Parse(Current()),
+                        ExperimentScene.OfActiveScene()?.GetType(), display?.GetType(), display?.DefaultCommand, display?.FormerDefaultCommands);
                 }
                 catch (Exception) { changed = true; }
                 return changed;
             }
         }
 
-        // The seeds move on with every run: a setup is not changed for that.
-        private static JObject Compared(JObject all)
+        /// <summary>
+        /// Whether what is in use (<paramref name="now"/>) is no longer what a setup's file says
+        /// (<paramref name="saved"/>). The seeds move on with every run: a setup is not changed for that,
+        /// nor for a setting saved under the name it had then, nor for one taken away since; a setup saved
+        /// before commands were kept has the experiment's own, and one saved before variables were kept has
+        /// none of the user's. A command that is the experiment's own (<paramref name="defaultCommand"/>, as
+        /// the settings in use make it, or one of before, <paramref name="formerCommands"/>) but for its layout is the experiment's.
+        /// </summary>
+        public static bool Differs(JObject saved, JObject now, Type sceneType, Type displayType, string defaultCommand = null, IEnumerable<string> formerCommands = null)
         {
+            saved = Compared((JObject)saved.DeepClone(), sceneType, displayType, defaultCommand, formerCommands);
+            now = Compared((JObject)now.DeepClone(), sceneType, displayType, defaultCommand, formerCommands);
+            foreach (JProperty part in now.Properties())
+                if (part.Value is JObject inUse && saved[part.Name] is JObject said)
+                    foreach (JProperty setting in new List<JProperty>(said.Properties()))
+                        if (inUse[setting.Name] == null) setting.Remove();
+            return !JToken.DeepEquals(saved, now);
+        }
+
+        private static JObject Compared(JObject all, Type sceneType, Type displayType, string defaultCommand, IEnumerable<string> formerCommands)
+        {
+            if (all["scene"] is JObject sceneSaid && sceneType != null)
+                all["scene"] = UnderNamesOfNow(sceneSaid, sceneType);
+            if (all["reconstruction"] is JObject displaySaid && displayType != null)
+            {
+                JObject said = ForDisplay(displaySaid, displayType);
+                // the settings being the same, so is the experiment's command: one saved laid out otherwise is it
+                string command = said[EventDisplay.CommandField]?.Type == JTokenType.String ? said.Value<string>(EventDisplay.CommandField) : null;
+                if (command != null && (string.IsNullOrWhiteSpace(command) || EventDisplay.IsDefault(command, defaultCommand, formerCommands)))
+                    said[EventDisplay.CommandField] = string.Empty;
+                all["reconstruction"] = said;
+            }
             (all["generation"] as JObject)?.Remove(nameof(EventTools.FireSetup.Seed));
             (all["generation"] as JObject)?.Remove(nameof(EventTools.FireSetup.GenerationEntry));
             (all["simulation"] as JObject)?.Remove("seed");
             return all;
+        }
+
+        /// <summary>
+        /// What a setup says of a display, as it is taken in: its settings under their names of now
+        /// (<see cref="UnderNamesOfNow"/>), its command (none saved: the experiment's own), its variables
+        /// (none saved: none of the user's).
+        /// </summary>
+        public static JObject ForDisplay(JObject said, Type displayType)
+        {
+            JObject taken = UnderNamesOfNow(said, displayType);
+            if (taken[EventDisplay.CommandField] == null) taken[EventDisplay.CommandField] = string.Empty;
+            if (taken[EventDisplay.VariablesField] == null) taken[EventDisplay.VariablesField] = new JArray();
+            return taken;
+        }
+
+        /// <summary>
+        /// A setup's reconstruction put into a display (<see cref="ForDisplay"/>); a command that is the
+        /// experiment's own but for its layout is forgotten, so that it follows the settings again.
+        /// </summary>
+        public static void ApplyTo(EventDisplay display, JObject said)
+        {
+            JsonUtility.FromJsonOverwrite(ForDisplay(said, display.GetType()).ToString(), display);
+            display.ForgetCommandIfDefault();
         }
 
         private static double comparedAt = -10;
@@ -222,7 +276,7 @@ namespace RootView.EditorTools
             if (all["scene"] is JObject sceneSaid)
             {
                 Undo.RecordObject(scene, "Setup");
-                JsonUtility.FromJsonOverwrite(sceneSaid.ToString(), scene);
+                JsonUtility.FromJsonOverwrite(UnderNamesOfNow(sceneSaid, scene.GetType()).ToString(), scene);
                 EditorUtility.SetDirty(scene);
             }
             EventDisplay display = EventDisplay.OfActiveScene();
@@ -232,7 +286,7 @@ namespace RootView.EditorTools
                 if (string.IsNullOrEmpty(type) || type == display.GetType().FullName)
                 {
                     Undo.RecordObject(display, "Setup");
-                    JsonUtility.FromJsonOverwrite(displaySaid.ToString(), display);
+                    ApplyTo(display, displaySaid);
                     EditorUtility.SetDirty(display);
                 }
             }
@@ -271,6 +325,25 @@ namespace RootView.EditorTools
 
         // ---- the menu ----------------------------------------------------------------------------
 
+        /// <summary>
+        /// What a setup says of an object, its settings renamed since it was saved under their names of
+        /// now: a field's <see cref="UnityEngine.Serialization.FormerlySerializedAsAttribute"/> holds its
+        /// old name, which JsonUtility, unlike a scene, does not look for.
+        /// </summary>
+        public static JObject UnderNamesOfNow(JObject said, Type type)
+        {
+            var renamed = (JObject)said.DeepClone();
+            for (Type at = type; at != null && at != typeof(object); at = at.BaseType)
+                foreach (System.Reflection.FieldInfo field in at.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                    foreach (var was in (UnityEngine.Serialization.FormerlySerializedAsAttribute[])field.GetCustomAttributes(typeof(UnityEngine.Serialization.FormerlySerializedAsAttribute), false))
+                    {
+                        if (renamed[field.Name] != null || renamed[was.oldName] == null) continue;
+                        renamed[field.Name] = renamed[was.oldName];
+                        renamed.Remove(was.oldName);
+                    }
+            return renamed;
+        }
+
         /// <summary>The row that names the setup in use and opens the menu of the others.</summary>
         public static void Row()
         {
@@ -282,7 +355,10 @@ namespace RootView.EditorTools
                 EditorGUILayout.PrefixLabel(new GUIContent("Setup", "The whole setup in one file: the scene's files, the generation (gun), the simulation (Geant4) and the reconstruction. Kept in " + Shown(Folder) + "."));
                 string shown = string.IsNullOrEmpty(chosen) ? "Not saved" : chosen + (differs ? " (changed)" : string.Empty);
                 Rect at = GUILayoutUtility.GetRect(new GUIContent(shown), EditorStyles.popup, GUILayout.MinWidth(60));
-                if (EditorGUI.DropdownButton(at, new GUIContent(shown, differs ? "What is in use is no longer what this setup's file says: Save keeps it." : string.Empty), FocusType.Keyboard, EditorStyles.popup))
+                // a long name cut with "…" in its middle, whole in the tooltip
+                string fits = UnityEngine.Event.current.type == EventType.Layout ? shown : PanelStyle.Elided(shown, EditorStyles.popup, at.width);
+                string tip = differs ? "What is in use is no longer what this setup's file says: Save keeps it." : fits == shown ? string.Empty : shown;
+                if (EditorGUI.DropdownButton(at, new GUIContent(fits, tip), FocusType.Keyboard, EditorStyles.popup))
                     Menu(chosen, differs).DropDown(at);
                 using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(chosen) || !differs))
                     if (GUILayout.Button(new GUIContent("Save", "Writes what is in use into this setup's file."), EditorStyles.miniButton, GUILayout.Width(PanelStyle.ButtonWidth))) Save(chosen);

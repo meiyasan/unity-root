@@ -39,7 +39,7 @@ namespace RootView.Physics
     {
         public bool Positive = true, Negative = true, Neutral = true;
         public bool Generator = true, Simulation = true, Reconstruction = true;
-        /// <summary>Only what the generator made: nothing produced in the detector.</summary>
+        /// <summary>Only what the generator made: nothing produced in the detector, and nothing merged into the event from another source (background).</summary>
         public bool PrimariesOnly;
         /// <summary>
         /// The generator has the initial interaction — the incoming beams and what leaves the vertex —
@@ -167,7 +167,8 @@ namespace RootView.Physics
 
         /// <summary>
         /// When an event's collision happens, ns: when the simulation's primaries start, if it has a
-        /// simulation of them; else where its hits (or, without hits, its track points) are densest —
+        /// simulation of them (in an event with background merged into it, when its own primaries start,
+        /// generated or simulated, whatever the background's do); else where its hits (or, without hits, its track points) are densest —
         /// the start of the 100 ns that hold the most of them; else its first item.
         /// </summary>
         public static double ImpactTime(Event e)
@@ -176,8 +177,9 @@ namespace RootView.Physics
             if (impacts.TryGetValue(e, out object known)) return (double)known;
             double impact = double.NaN;
             ParticleTable p = e.Particles;
+            bool merged = e.HasBackground;
             for (int i = 0; i < p.Count; i++)
-                if (p.Stage[i] == Stage.Simulation && p.Status[i] == ParticleStatus.Primary && !double.IsNaN(p.Time[i]) && !(p.Time[i] >= impact)) impact = p.Time[i];
+                if ((p.Stage[i] == Stage.Simulation || merged) && p.Status[i] == ParticleStatus.Primary && p.Source[i] == 0 && !double.IsNaN(p.Time[i]) && !(p.Time[i] >= impact)) impact = p.Time[i];
             if (double.IsNaN(impact))
             {
                 ReadOnlySpan<double> from = e.Hits.Count > 0 ? e.Hits.Time : e.TrackPoints.Time;
@@ -228,7 +230,7 @@ namespace RootView.Physics
             ParticleTable particles = source.Particles;
             if (index < 0 || index >= particles.Count) return true;
             if (!Passes(particles.Stage[index]) || !PassesCharge(particles.Charge[index])) return false;
-            if (PrimariesOnly && particles.Status[index] != ParticleStatus.Primary) return false;
+            if (PrimariesOnly && (particles.Status[index] != ParticleStatus.Primary || particles.IsBackground(index))) return false;
             if (HiddenPdg.Count > 0 && HiddenPdg.Contains(particles.Pdg[index])) return false;
             if (!PassesCollection(source, ItemKind.Particle, index)) return false;
             if (!PassesTime(source, particles.Time[index])) return false;
@@ -257,7 +259,7 @@ namespace RootView.Physics
                 for (int i = 0; i < p.Count; i++)
                     if (p.Stage[i] == Stage.Simulation && p.Status[i] == ParticleStatus.Primary) simulatedPrimaries++;
                 for (int i = 0; i < p.Count && simulatedPrimaries > 0; i++)
-                    if (p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary)
+                    if (p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i))
                     {
                         simulated[i] = true;
                         simulatedPrimaries--;
@@ -336,15 +338,49 @@ namespace RootView.Physics
             return n;
         }
 
-        private static EventFilter current;
+        private static EventFilter current, standIn;
 
-        /// <summary>The filter in use. Never null.</summary>
+        /// <summary>
+        /// The filter in use. Never null. While a filter stands in for the user's (<see cref="StandIn"/>)
+        /// it is that one: what is drawn, counted and edited; set, it takes the stand-in's place.
+        /// </summary>
         public static EventFilter Current
+        {
+            get => standIn ?? Own;
+            set
+            {
+                if (standIn != null) standIn = value ?? new EventFilter();
+                else current = value ?? new EventFilter();
+                EventQueue.Reframe();
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        /// <summary>The user's own filter, whatever stands in for it: what is kept between sessions. Never null.</summary>
+        public static EventFilter Own
         {
             get => current ?? (current = new EventFilter());
             set
             {
                 current = value ?? new EventFilter();
+                if (standIn != null) return;
+                EventQueue.Reframe();
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        /// <summary>
+        /// A filter that stands in for the user's while it is set (a look's own, the outreach display's
+        /// clean collision), without touching the user's, which is back as it was when it is taken away
+        /// (null). Like <c>TrackLayer.StyleOverride</c> for the style.
+        /// </summary>
+        public static EventFilter StandIn
+        {
+            get => standIn;
+            set
+            {
+                if (ReferenceEquals(standIn, value)) return;
+                standIn = value;
                 EventQueue.Reframe();
                 EventQueue.NotifyStyleChanged();
             }

@@ -70,7 +70,27 @@ namespace RootView.EditorTools
             if (Provider == "flat" && !string.IsNullOrEmpty(MapFile)) return new List<string> { "flat", File, "--map", MapFile };
             var words = new List<string> { "podio", File };
             words.AddRange(TypesArguments());
+            words.AddRange(ValuesArguments());
+            words.AddRange(SourceArguments());
             return words;
+        }
+
+        // "--source-step N": how the scene's experiment marks what its chain merges into an event
+        // (EventDisplay.SourceStatusStep), for the reader to tell the background apart; none if it merges nothing.
+        private static IEnumerable<string> SourceArguments()
+        {
+            int step = RootView.Rendering.EventDisplay.OfActiveScene()?.SourceStatusStep ?? 0;
+            return step > 0 ? new[] { "--source-step", step.ToString(CultureInfo.InvariantCulture) } : new string[0];
+        }
+
+        // "--values A,B": the collections where the scene's experiment says its reconstruction writes
+        // what it made of an event (EventDisplay.Classifier), read as numbers; none if it says nothing.
+        private static IEnumerable<string> ValuesArguments()
+        {
+            RootView.Physics.VerdictLayout layout = RootView.Rendering.EventDisplay.OfActiveScene()?.Classifier;
+            if (layout == null) return new string[0];
+            var names = new List<string>(layout.Collections);
+            return names.Count == 0 ? new string[0] : new[] { "--values", string.Join(",", names) };
         }
         public static string Status { get; private set; } = string.Empty;
         public static bool LastFailed { get; private set; }
@@ -356,6 +376,32 @@ namespace RootView.EditorTools
             }
         }
 
+        /// <summary>
+        /// Some entries of any podio file (not only the one chosen), whole, read at once; null and why
+        /// if they cannot be. What Fire's collisions are taken from (<see cref="Collisions"/>).
+        /// </summary>
+        public static List<Event> ReadEntries(string file, long first, int count, out string problem)
+        {
+            problem = null;
+            if (string.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) { problem = "No such file: " + file; return null; }
+            string path = Path.Combine(Path.GetTempPath(), "rootview-entries-" + Guid.NewGuid().ToString("N") + ".rve");
+            var number = CultureInfo.InvariantCulture;
+            var words = new List<string> { "podio", file };
+            words.AddRange(TypesArguments());
+            words.AddRange(ValuesArguments());
+            words.AddRange(new[] { "--first", first.ToString(number), "--count", count.ToString(number), "--out", path });
+            try
+            {
+                BridgeResult result = Toolchain.RunBridge(words.ToArray());
+                if (!result.Ok) { problem = Path.GetFileName(file) + " could not be read: " + result.Error; return null; }
+                return EventIO.Load(path);
+            }
+            finally
+            {
+                if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+            }
+        }
+
         /// <summary>Reads events of the chosen file into the player, off the main thread. False if one is being read or none is chosen.</summary>
         public static bool Read(long first, int count) => Read(first, count, false);
 
@@ -536,9 +582,11 @@ namespace RootView.EditorTools
                 if (EventPlayer.Events.Count > at) EventPlayer.Show(at);
                 JObject j = result.Json;
                 long tracks = j.Value<long>("tracks"), links = j.Value<long>("links");
+                // the whole of it: the bridge's reading, then the paths traced through the field
+                took = EditorApplication.timeSinceStartup - startedAt;
                 Status = $"{read.Count} event" + (read.Count == 1 ? "" : "s") + $" of {Path.GetFileName(File)} read in {took:F1} s" +
                          (string.IsNullOrWhiteSpace(Where) ? "" : " (kept by the selection: entries " + string.Join(", ", (j["read"] as JArray)?.Values<long>() ?? new long[0]) + ")") + ": " +
-                         $"{j.Value<long>("particles"):N0} particles, {j.Value<long>("hits"):N0} hits" +
+                         $"{j.Value<long>("particles"):N0} particles" + (j.Value<long>("background") > 0 ? $" ({j.Value<long>("background"):N0} background)" : "") + $", {j.Value<long>("hits"):N0} hits" +
                          (j.Value<long>("clusters") > 0 ? $", {j.Value<long>("clusters"):N0} clusters" : "") +
                          (tracks > 0 ? $", {tracks:N0} reconstructed tracks ({onHits:N0} followed through the field to their last hit)" : "") +
                          (links > 0 ? $", {links:N0} truth ↔ reconstruction links" : "") +

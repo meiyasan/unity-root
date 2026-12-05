@@ -103,6 +103,204 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void AThinLinesDashesStayDashes()
+        {
+            float[] before = new List<float>(RootLineStyles.Pattern(2)).ToArray();
+            try
+            {
+                RootLineStyles.Set(2, "12 12"); // ROOT's own dashed style
+                Assert.That(RootLineStyles.UnitPixels(1f) * 12f, Is.EqualTo(RootLineStyles.LeastDashPixels).Within(1e-4f), "1 px wide: the dash is the least, not 3 px");
+                Assert.That(RootLineStyles.UnitPixels(2f) * 12f, Is.EqualTo(RootLineStyles.LeastDashPixels).Within(1e-4f), "2 px wide: the same, not 6 px");
+                Assert.That(RootLineStyles.UnitPixels(8f), Is.EqualTo(2f).Within(1e-6f), "a wide line: ROOT's own unit, a quarter of its width");
+            }
+            finally
+            {
+                RootLineStyles.Set(2, string.Join(" ", before));
+            }
+        }
+
+        // The line style and the colour of every vertex of the lines drawn, and its width, by the time it carries.
+        private static List<(float Time, float Style, float Width, UnityEngine.Color Colour)> Drawn(UnityEngine.GameObject host)
+        {
+            UnityEngine.Mesh mesh = host.transform.Find("Tracks (generated)").GetComponent<UnityEngine.MeshFilter>().sharedMesh;
+            var when = new List<UnityEngine.Vector2>();
+            var style = new List<UnityEngine.Vector2>();
+            mesh.GetUVs(1, when);
+            mesh.GetUVs(2, style);
+            UnityEngine.Color[] colours = mesh.colors;
+            var drawn = new List<(float, float, float, UnityEngine.Color)>();
+            for (int i = 0; i < colours.Length; i++) drawn.Add((when[i].x, style[i].x, when[i].y, colours[i]));
+            return drawn;
+        }
+
+        private static bool Same(UnityEngine.Color a, UnityEngine.Color b) =>
+            UnityEngine.Mathf.Abs(a.r - b.r) < 0.01f && UnityEngine.Mathf.Abs(a.g - b.g) < 0.01f && UnityEngine.Mathf.Abs(a.b - b.b) < 0.01f;
+
+        // A generated pion with a line of its own (times 0 to 1), and either its simulated copy (times 10 to 11)
+        // or a secondary of the simulation that is not it: the event holds a simulation either way.
+        private static Event GeneratedPion(bool simulatedCopy)
+        {
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+            if (simulatedCopy) b.Add(new Particle { Stage = Stage.Simulation, Collection = "Geant4", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+            else b.Add(new Particle { Stage = Stage.Simulation, Collection = "Geant4", Pdg = 11, Charge = -1, Status = ParticleStatus.Secondary, Momentum = new Vec3(0, 0.01, 0), Parent = 0 });
+            for (int p = 0; p < 2; p++)
+                for (int k = 0; k < 2; k++)
+                    b.Add(new TrackPoint { Stage = p == 0 ? Stage.Generator : Stage.Simulation, Collection = p == 0 ? "MCParticles" : "Geant4", Position = new Vec3(50 * k, p, 0), Time = 10 * p + k, PathLength = 50 * k, Owner = new ItemRef(ItemKind.Particle, p) });
+            return b.Build();
+        }
+
+        [Test]
+        public void AGeneratedPathIsSolidAloneAndDashedBesideItsSimulatedTrack()
+        {
+            var kept = new KeptSession();
+            bool stagesWere = StageColours.On;
+            var host = new UnityEngine.GameObject("RootView test generated paths") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
+            try
+            {
+                StageColours.On = true;
+                host.AddComponent<TrackLayer>();
+                List<float> GeneratedStyles()
+                {
+                    var styles = new List<float>();
+                    foreach (var v in Drawn(host))
+                        if (v.Time < 5f && !styles.Contains(v.Style))
+                        {
+                            Assert.That(Same(v.Colour, StageColours.Generated), "a generated path: white");
+                            styles.Add(v.Style);
+                        }
+                    return styles;
+                }
+
+                // its only line: solid
+                EventQueue.Push(GeneratedPion(false));
+                Assert.That(StageColours.LineStyleOf(EventQueue.Current, 0, 1, EventFilter.Current), Is.EqualTo(1));
+                Assert.That(GeneratedStyles(), Is.EqualTo(new[] { 1f }));
+
+                // beside Geant4's track of the same particle, both drawn: dashed, so that the two are told apart
+                EventFilter.Current.GeneratorOnlyWhereNotSimulated = false;
+                EventFilter.NotifyChanged();
+                EventQueue.Push(GeneratedPion(true));
+                Assert.That(StageColours.LineStyleOf(EventQueue.Current, 0, 1, EventFilter.Current), Is.EqualTo(StageColours.BesideSimulationLineStyle));
+                Assert.That(StageColours.LineStyleOf(EventQueue.Current, 1, 1, EventFilter.Current), Is.EqualTo(1), "the simulated track itself: its rule's");
+                Assert.That(GeneratedStyles(), Is.EqualTo(new[] { (float)StageColours.BesideSimulationLineStyle }));
+                Assert.That(StageColours.LineStyleOf(EventQueue.Current, 0, 3, EventFilter.Current), Is.EqualTo(3), "a rule with a style of its own keeps it");
+
+                // the simulation not shown: the generated path is the only line again
+                EventFilter.Current.Simulation = false;
+                EventFilter.NotifyChanged();
+                Assert.That(GeneratedStyles(), Is.EqualTo(new[] { 1f }));
+                EventFilter.Current.Simulation = true;
+                EventFilter.NotifyChanged();
+
+                // the outreach look: white and solid as well, at the look's track width (its clean collision, off, draws them wider)
+                var look = new OutreachLook { TrackWidth = 3f, Majestic = false };
+                TrackLayer.StyleOverride = OutreachDisplay.Style(look);
+                EventQueue.Push(GeneratedPion(false));
+                Assert.That(GeneratedStyles(), Is.EqualTo(new[] { 1f }));
+                foreach (var v in Drawn(host))
+                    if (v.Time < 5f) Assert.That(v.Width, Is.EqualTo(3f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                StageColours.On = stagesWere;
+                kept.Dispose();
+            }
+        }
+
+        [Test]
+        public void AReconstructedTrackIsDrawnInTheColourOfHowItStands()
+        {
+            var kept = new KeptSession();
+            bool stagesWere = StageColours.On, goodWas = StageColours.Shows(Reconstructed.Good), notJudgedWas = StageColours.Shows(Reconstructed.Unknown);
+            var host = new UnityEngine.GameObject("RootView test reconstructed tracks") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
+            try
+            {
+                StageColours.On = true;
+                StageColours.Show(Reconstructed.Good, true);
+                StageColours.Show(Reconstructed.Unknown, true);
+                var layer = host.AddComponent<TrackLayer>();
+                // good, ambiguous, wrong, and not judged (a colour of its own), by the time each carries
+                UnityEngine.Color[] expected = { StageColours.Good, StageColours.Ambiguous, StageColours.Wrong, StageColours.NotJudged };
+                Assert.That(Same(StageColours.NotJudged, StageColours.Good), Is.False, "not judged is told apart from good");
+                void Check(string look)
+                {
+                    Assert.That(layer.Tracks, Is.EqualTo(4), look);
+                    foreach (var v in Drawn(host))
+                        Assert.That(Same(v.Colour, expected[(int)(v.Time / 10f)]), look + ": track " + (int)(v.Time / 10f) + " is " + v.Colour);
+                }
+
+                EventQueue.Push(IntegrationTests.JudgedTracks());
+                Check("the style's");
+                TrackLayer.StyleOverride = OutreachDisplay.Style(new OutreachLook());
+                ParticleStyleTable.NotifyChanged();
+                Check("the outreach look");
+
+                // each colour of the legend has its own switch: the good off leaves what is not judged drawn
+                StageColours.Show(Reconstructed.Good, false);
+                Assert.That(layer.Tracks, Is.EqualTo(3));
+                Assert.That(layer.Hidden, Is.EqualTo(1));
+                StageColours.Show(Reconstructed.Unknown, false);
+                Assert.That(layer.Tracks, Is.EqualTo(2));
+                Assert.That(layer.Hidden, Is.EqualTo(2));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                StageColours.Show(Reconstructed.Good, goodWas);
+                StageColours.Show(Reconstructed.Unknown, notJudgedWas);
+                StageColours.On = stagesWere;
+                kept.Dispose();
+            }
+        }
+
+        [Test]
+        public void TracksOfAFileWithNoTrackLinksKeepThePlainColourAndAreNeverHiddenAsNotJudged()
+        {
+            var kept = new KeptSession();
+            bool stagesWere = StageColours.On, notJudgedWas = StageColours.Shows(Reconstructed.Unknown);
+            var host = new UnityEngine.GameObject("RootView test unlinked tracks") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
+            try
+            {
+                // hits held against the simulation, tracks linked to nothing: the hits are compared, the tracks are not
+                var b = new EventBuilder();
+                b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+                b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(10, 0, 0), Particle = 0 });
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(10.1, 0, 0), Particle = -1 });
+                for (int t = 0; t < 2; t++)
+                {
+                    b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Tracks", QOverP = 1, FirstPoint = -1 });
+                    for (int k = 0; k < 2; k++)
+                        b.Add(new TrackPoint { Stage = Stage.Reconstruction, Collection = "Tracks", Position = new Vec3(10 * t, 20 * k, 0), Time = 10 * t + k, PathLength = 20 * k, Owner = new ItemRef(ItemKind.Track, t) });
+                }
+                Event e = b.Build();
+                RecoQuality q = RecoQuality.Compare(e);
+                Assert.That((q.Compared, q.HitsCompared, q.TracksLinked), Is.EqualTo((true, true, false)));
+                Assert.That(q.NotJudged, Is.Zero, "nothing counted as not judged");
+
+                StageColours.On = true;
+                StageColours.Show(Reconstructed.Unknown, true);
+                var layer = host.AddComponent<TrackLayer>();
+                EventQueue.Push(e);
+                int drawn = layer.Tracks;
+                Assert.That(drawn, Is.GreaterThanOrEqualTo(2), "the two tracks");
+                foreach (var v in Drawn(host))
+                    if (v.Time >= 0f && v.Time < 20f && !Same(v.Colour, StageColours.Generated))
+                        Assert.That(Same(v.Colour, StageColours.Of(Reconstructed.Unknown, false)), "the reconstruction's plain colour, not that of what is not judged: " + v.Colour);
+                StageColours.Show(Reconstructed.Unknown, false);
+                Assert.That((layer.Tracks, layer.Hidden), Is.EqualTo((drawn, 0)), "not judged switched off: the tracks are not of it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                StageColours.Show(Reconstructed.Unknown, notJudgedWas);
+                StageColours.On = stagesWere;
+                kept.Dispose();
+            }
+        }
+
+        [Test]
         public void TheLayerDrawsWhatTheEventAndTheStyleSay()
         {
             var kept = new KeptSession();

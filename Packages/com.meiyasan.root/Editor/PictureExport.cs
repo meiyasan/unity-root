@@ -94,6 +94,7 @@ namespace RootView.EditorTools
             smoothing = EdgeSmoothing.On;
             gridNotFor = DetectorGrid.NotFor;
             // Tracks and hits are as wide in the picture as on the screen, whatever its size.
+            ViewScale.Picture = shot.Scale;
             Shader.SetGlobalFloat(PictureScaleId, shot.Scale);
             // A camera tab's own cut is found by its view's camera: the picture's stands for it.
             // (Through a camera of the scene it is found by where it stands, as that camera's own.)
@@ -106,6 +107,7 @@ namespace RootView.EditorTools
 
         private static void Taken(ScenePicture.Shot shot)
         {
+            ViewScale.Picture = 0f;
             Shader.SetGlobalFloat(PictureScaleId, 0f);
             DetectorGrid.NotFor = gridNotFor;
             EdgeSmoothing.On = smoothing;

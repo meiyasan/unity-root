@@ -105,6 +105,12 @@ namespace RootView.Physics
         public bool HasEndpoint;
         /// <summary>Index of the parent particle in the same event, or -1.</summary>
         public int Parent;
+        /// <summary>
+        /// Where the particle comes from: 0, the event itself; k, the k-th source merged into it
+        /// (background laid over the event: beam gas, synchrotron radiation, another collision), as
+        /// the reader was told to tell them apart.
+        /// </summary>
+        public byte Source;
     }
 
     public struct TrackPoint
@@ -195,6 +201,8 @@ namespace RootView.Physics
         public string Process;
         /// <summary>When the event was recorded or made, Unix seconds (UTC); 0 if not known.</summary>
         public long Timestamp;
+        /// <summary>The numbers its file holds beside what is drawn (a reconstruction's scores and labels); null or empty for most events.</summary>
+        public EventValues Values;
     }
 
     // ---- tables: the immutable, columnar form ------------------------------------------------
@@ -233,6 +241,7 @@ namespace RootView.Physics
         private Vec3[] endpoint = Array.Empty<Vec3>();
         private bool[] hasEndpoint = Array.Empty<bool>();
         private int[] parent = Array.Empty<int>();
+        private byte[] source = Array.Empty<byte>();
 
         public override ItemKind Kind => ItemKind.Particle;
         public ReadOnlySpan<int> Pdg => pdg;
@@ -245,6 +254,11 @@ namespace RootView.Physics
         public ReadOnlySpan<Vec3> Endpoint => endpoint;
         public ReadOnlySpan<bool> HasEndpoint => hasEndpoint;
         public ReadOnlySpan<int> Parent => parent;
+        /// <summary>Where each particle comes from (<see cref="Particle.Source"/>): 0, the event itself.</summary>
+        public ReadOnlySpan<byte> Source => source;
+
+        /// <summary>Whether particle <paramref name="i"/> was merged into the event from another source (background).</summary>
+        public bool IsBackground(int i) => i >= 0 && i < source.Length && source[i] > 0;
 
         internal static ParticleTable From(List<Particle> rows, CollectionNames names)
         {
@@ -261,6 +275,7 @@ namespace RootView.Physics
             t.endpoint = new Vec3[n];
             t.hasEndpoint = new bool[n];
             t.parent = new int[n];
+            t.source = new byte[n];
             for (int i = 0; i < n; i++)
             {
                 Particle r = rows[i];
@@ -277,6 +292,7 @@ namespace RootView.Physics
                 t.endpoint[i] = r.Endpoint;
                 t.hasEndpoint[i] = r.HasEndpoint;
                 t.parent[i] = r.Parent;
+                t.source[i] = r.Source;
             }
             return t;
         }
@@ -578,6 +594,11 @@ namespace RootView.Physics
         /// <summary>The clock runs over the whole event again.</summary>
         public void FreeClock() => windowed = false;
 
+        /// <summary>How many of its particles were merged into it from other sources (background).</summary>
+        public int BackgroundParticles { get; }
+        /// <summary>Whether anything was merged into the event from another source.</summary>
+        public bool HasBackground => BackgroundParticles > 0;
+
         public bool IsEmpty => ItemCount == 0;
         public int ItemCount => Particles.Count + TrackPoints.Count + Hits.Count + Clusters.Count + Tracks.Count + Links.Count;
 
@@ -592,6 +613,7 @@ namespace RootView.Physics
             Tracks = tracks;
             Links = links;
             Collections = collections;
+            foreach (byte from in particles.Source) if (from > 0) BackgroundParticles++;
 
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             Extend(trackPoints.Time, ref min, ref max);

@@ -225,13 +225,34 @@ namespace RootView.Rendering
     /// style draws solid, and <see cref="Known"/> says so.
     ///
     /// A length is in ROOT's own unit, which is a quarter of the line's width: "12 12" is three
-    /// widths drawn and three left out.
+    /// widths drawn and three left out. On a thin line that unit is held to a least length on screen
+    /// (<see cref="LeastDashPixels"/>), so that a dash still reads as a dash.
     /// </summary>
     public static class RootLineStyles
     {
         public const int Count = 11; // index 0 unused, so that a style is its own index
         private static readonly float[][] patterns = new float[Count][];
-        private static readonly int DashA = Shader.PropertyToID("_RVDashA"), DashB = Shader.PropertyToID("_RVDashB"), DashPeriod = Shader.PropertyToID("_RVDashPeriod");
+        private static readonly int DashA = Shader.PropertyToID("_RVDashA"), DashB = Shader.PropertyToID("_RVDashB"), DashPeriod = Shader.PropertyToID("_RVDashPeriod"), LeastUnit = Shader.PropertyToID("_RVDashLeastUnit");
+
+        /// <summary>
+        /// The least length on screen of a dash of the dashed style (2), pixels. A line too thin for it (1 or
+        /// 2 pixels wide, where ROOT's unit would make dashes of 3 to 6 pixels, read as dots) has its whole
+        /// pattern laid out longer, every style alike, so that dashes and gaps keep their proportions.
+        /// </summary>
+        public const float LeastDashPixels = 12f;
+
+        /// <summary>ROOT's unit on screen, pixels, at its least: what makes the dashed style's dash <see cref="LeastDashPixels"/> long.</summary>
+        public static float LeastUnitPixels
+        {
+            get
+            {
+                IReadOnlyList<float> dashed = Pattern(2);
+                return LeastDashPixels / (dashed.Count > 0 ? dashed[0] : 12f);
+            }
+        }
+
+        /// <summary>How long ROOT's unit is on screen for a line this wide, pixels: a quarter of its width, and at least <see cref="LeastUnitPixels"/>.</summary>
+        public static float UnitPixels(float width) => Mathf.Max(0.25f * Mathf.Max(width, 0.5f), LeastUnitPixels);
 
         /// <summary>True once the patterns have come from a ROOT installation.</summary>
         public static bool Known { get; private set; }
@@ -278,6 +299,7 @@ namespace RootView.Rendering
             Shader.SetGlobalVectorArray(DashA, a);
             Shader.SetGlobalVectorArray(DashB, b);
             Shader.SetGlobalFloatArray(DashPeriod, period);
+            Shader.SetGlobalFloat(LeastUnit, LeastUnitPixels);
             if (source != null)
             {
                 Known = true;

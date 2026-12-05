@@ -168,6 +168,19 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void InAnEventWithBackgroundTheImpactIsWhenItsOwnPrimariesStart()
+        {
+            var b = new EventBuilder();
+            // the background's primary first, then the event's own collision (generated, as a merged file has it)
+            b.Add(new Particle { Stage = Stage.Generator, Pdg = 11, Status = ParticleStatus.Primary, Time = 10, Parent = -1, Source = 1 });
+            b.Add(new Particle { Stage = Stage.Generator, Pdg = 211, Status = ParticleStatus.Primary, Time = 83.4, Parent = -1 });
+            // the background's hits densest, far from the collision
+            for (int i = 0; i < 30; i++) b.Add(new Hit { Collection = "A", Energy = 1, Time = 300 + i, Particle = 0 });
+            for (int i = 0; i < 5; i++) b.Add(new Hit { Collection = "A", Energy = 1, Time = 90 + i, Particle = 1 });
+            Assert.That(EventFilter.ImpactTime(b.Build()), Is.EqualTo(83.4).Within(1e-9));
+        }
+
+        [Test]
         public void ATimeWindowKeepsWhatHappensAboutTheImpactAndHoldsTheClock()
         {
             // A time frame: background hits over two microseconds, and a collision's burst at 450 ns.

@@ -21,7 +21,8 @@ namespace RootView.Tests
         private readonly double duration = EventPlayer.Duration, speed = EventPlayer.Speed, slowDown = EventPlayer.SecondsPerMicrosecond;
         private readonly int capacity = EventPlayer.Capacity;
         private readonly bool skipQuiet = EventPlayer.SkipQuiet;
-        private readonly EventFilter filter = EventFilter.Current;
+        // the user's own filter, and the one standing in for it (the outreach look's clean collision), each kept
+        private readonly EventFilter filter = EventFilter.Own, standIn = EventFilter.StandIn;
         private readonly ParticleStyleTable style = ParticleStyleTable.Current;
         // The outreach display, when on, stands its own style in for the user's (it hides neutrals):
         // a test's layers must see the default look, not the user's outreach.
@@ -42,7 +43,8 @@ namespace RootView.Tests
             EventPlayer.Clear();
             EventPlayer.KeepTime = false; // each event from its beginning unless a test asks otherwise
             EventPlayer.SkipQuiet = false; // the clock evenly through time unless a test asks otherwise
-            EventFilter.Current = new EventFilter();
+            EventFilter.StandIn = null;
+            EventFilter.Own = new EventFilter();
             ParticleStyleTable.Current = ParticleStyleTable.ByCharge();
             TrackLayer.StyleOverride = null;
             HitLayer.ColourOverride = UnityEngine.Color.clear;
@@ -61,7 +63,8 @@ namespace RootView.Tests
             EventPlayer.Duration = duration;
             EventPlayer.SecondsPerMicrosecond = slowDown;
             EventPlayer.Speed = speed;
-            EventFilter.Current = filter;
+            EventFilter.Own = filter;
+            EventFilter.StandIn = standIn;
             ParticleStyleTable.Current = style;
             TrackLayer.StyleOverride = styleOverride;
             EventDrawing.ShowTracks = showTracks;

@@ -130,6 +130,8 @@ namespace RootView.Physics
             Add(P, "vy", "cm", "v_{y}", (e, i) => e.Particles.Vertex[i].Y);
             Add(P, "vz", "cm", "v_{z}", (e, i) => e.Particles.Vertex[i].Z);
             Add(P, "vr", "cm", "v_{r}", (e, i) => e.Particles.Vertex[i].Perp);
+            // 0: the event's own; k: the k-th source merged into it (background)
+            Add(P, "source", "", "source", (e, i) => e.Particles.Source[i]);
 
             const ItemKind H = ItemKind.Hit;
             Add(H, "x", "cm", "x", (e, i) => e.Hits.Position[i].X);

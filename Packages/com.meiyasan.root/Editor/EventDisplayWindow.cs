@@ -37,7 +37,7 @@ namespace RootView.EditorTools
         [MenuItem("ROOT/Event Display", priority = 1)]
         public static void ShowWindow() => Open<EventDisplayWindow>();
 
-        /// <summary>Opens the Event Display on a tab.</summary>
+        /// <summary>Opens the Event Display on a section.</summary>
         public static EventDisplayWindow Open(Tab tab) => Open<EventDisplayWindow>((int)tab);
 
         private const string ShownOnceKey = "RootView.EventDisplayShownOnce";
@@ -67,13 +67,14 @@ namespace RootView.EditorTools
             return window;
         }
 
-        protected override void TopRows()
+        protected override bool TopRows()
         {
             Physics.Event current = EventQueue.Current;
             EventsWindow.PlayControls(current);
-            if (EventPlayer.Events.Count == 0) return;
+            if (EventPlayer.Events.Count == 0) return true;
             PanelStyle.Rule();
             EventsWindow.StageSwitches(current);
+            return true;
         }
 
         protected override void Page(int tab)
@@ -109,7 +110,7 @@ namespace RootView.EditorTools
                     GeometryWindow.OutreachRow(settingsButton: false);
                     PanelStyle.Rule();
                     if (OutreachTools.Current == null) EventsWindow.NoDetector("No detector is shown: the outreach look is a detector's.");
-                    else OutreachTools.Draw(OutreachTools.Current);
+                    else OutreachTools.Draw(OutreachTools.Current, withSwitch: false); // the row above switches it
                     break;
             }
         }
@@ -137,33 +138,25 @@ namespace RootView.EditorTools
                 EventDisplayEditor.DrawFiles(display, serialized);
                 serialized.ApplyModifiedProperties();
             }
-            FileDrop.FilesGUI(false);
+            // the scene's own event file told apart from the display's, which Show file reads
+            FileDrop.FilesGUI(false, display != null && !string.IsNullOrEmpty(display.EventFile));
 
+            // the rows of the files: the same name column, value and button of the one width at the right
             PanelStyle.Header("Generation and simulation", "The particle gun and Geant4, set in the Geant4 Viewer and kept in the setup.");
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Label(new GUIContent("Particle gun", "What Fire shoots: " + Where.Geant4Gun + "."), GUILayout.Width(PanelStyle.NameWidth));
-                GUILayout.Label(EventsWindow.GunSummary(), PanelStyle.Value, GUILayout.MinWidth(30), GUILayout.ExpandWidth(true));
-                if (PanelStyle.RowButton("Set…", Where.Geant4Gun)) Geant4Window.Open(Geant4Window.Tab.Gun);
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Label(new GUIContent("Geant4", "How what the gun fires is simulated: " + Where.Geant4Settings + "."), GUILayout.Width(PanelStyle.NameWidth));
-                GUILayout.Label(new GUIContent(EventsWindow.Geant4Summary(), "Whether the gun's events are simulated, and with which of Geant4's physics lists."), PanelStyle.Value, GUILayout.MinWidth(30), GUILayout.ExpandWidth(true));
-                if (PanelStyle.RowButton("Set…", Where.Geant4Settings)) Geant4Window.Open(Geant4Window.Tab.Geant4);
-            }
+            if (PanelStyle.ButtonRow(new GUIContent("Particle gun", "What Fire shoots: " + Where.Geant4Gun + "."),
+                    new GUIContent(EventsWindow.GunSummary()), "Set…", Where.Geant4Gun))
+                Geant4Window.Open(Geant4Window.Tab.Gun);
+            if (PanelStyle.ButtonRow(new GUIContent("Simulation", "How what the gun fires is simulated by Geant4: " + Where.Geant4Simulation + "."),
+                    new GUIContent(EventsWindow.Geant4Summary(), "Whether the gun's events are simulated, and with which of Geant4's physics lists."), "Set…", Where.Geant4Simulation))
+                Geant4Window.Open(Geant4Window.Tab.Simulation);
 
-            PanelStyle.Header("Reconstruction", "The experiment's own, run on the simulation file. A file is shown as it is: what it holds of each stage, never a new simulation over it.");
+            PanelStyle.Header("Reconstruction", EventDisplayEditor.ReconstructionSaid);
             if (display == null)
             {
-                PanelStyle.Note("This scene's experiment declares none: a component made from EventDisplay, beside the scene's ExperimentScene, says which files are read and how the reconstruction is run.");
+                PanelStyle.Note("This scene's experiment declares none: a component made from EventDisplay, beside the scene's ExperimentScene, says which files are read and the command of its reconstruction.");
                 return;
             }
-            serialized.Update();
-            EventDisplayEditor.DrawSettings(display, serialized);
-            serialized.ApplyModifiedProperties();
-            EventDisplayEditor.DrawMoves(display);
-            EventDisplayEditor.DrawLog();
+            EventDisplayEditor.DrawReconstruction(display, serialized);
         }
     }
 }

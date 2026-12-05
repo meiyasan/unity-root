@@ -143,7 +143,7 @@ namespace RootView.EditorTools
             string bridge = Geant4Tools.BridgePath;
             if (bridge == null || !File.Exists(bridge))
             {
-                problem = "No Geant4 bridge is built (" + Where.Geant4Settings + "): its Geant4 is what a vis.mac is read against.";
+                problem = "No Geant4 bridge is built (" + Where.Geant4Simulation + "): its Geant4 is what a vis.mac is read against.";
                 return null;
             }
             string stamp = File.GetLastWriteTimeUtc(bridge).Ticks.ToString(CultureInfo.InvariantCulture);

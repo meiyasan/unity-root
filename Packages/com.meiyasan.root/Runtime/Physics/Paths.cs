@@ -150,7 +150,8 @@ namespace RootView.Physics
         // nothing (no parent), and end where final-state particles begin — the collision. Each is
         // drawn as the gun's beams are: a straight line along its own momentum, arriving at the
         // collision as the event's particles leave it. Found from what the particles say, not from
-        // any generator's status codes or any experiment's beam energies.
+        // any generator's status codes or any experiment's beam energies. The beams are the event's own:
+        // what was merged into it from other sources (background) gives neither vertices nor beams.
         private static int FillBeams(Event e, bool[] hasPath, EventBuilder paths)
         {
             ParticleTable p = e.Particles;
@@ -158,7 +159,7 @@ namespace RootView.Physics
             var vertices = new List<(Vec3 At, double Time)>();
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary) continue;
+                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || p.Source[i] > 0) continue;
                 bool known = false;
                 foreach ((Vec3 At, double Time) v in vertices)
                     if ((v.At - p.Vertex[i]).Magnitude <= BeamEndsAtVertexCm) { known = true; break; }
@@ -169,7 +170,7 @@ namespace RootView.Physics
             int beams = 0;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Status[i] == ParticleStatus.Primary || p.Parent[i] >= 0 || !p.HasEndpoint[i] || hasPath[i]) continue;
+                if (p.Stage[i] != Stage.Generator || p.Status[i] == ParticleStatus.Primary || p.Parent[i] >= 0 || !p.HasEndpoint[i] || hasPath[i] || p.Source[i] > 0) continue;
                 double momentum = p.Momentum[i].Magnitude;
                 if (!(momentum > 0)) continue;
                 int at = -1;
@@ -288,6 +289,7 @@ namespace RootView.Physics
                 {
                     Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                     Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i], Parent = p.Parent[i],
+                    Source = p.Source[i],
                 });
             var pointMap = new int[tp.Count];
             int next = 0;

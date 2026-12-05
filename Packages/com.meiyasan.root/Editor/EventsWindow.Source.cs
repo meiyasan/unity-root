@@ -53,21 +53,89 @@ namespace RootView.EditorTools
         internal void GunEventsPage()
         {
             GunList();
+            WriteRow();
+            ReconstructionRow();
             EditorGUILayout.Space(4);
-            AgainRow();
+            AgainRow(Rows(true, out _).Count > 0);
             if (FireRun.FromFile) return;
             StepLog(FireRun.Generation, 0);
             StepLog(FireRun.Simulation, 1, false);
         }
 
-        /// <summary>Geant4: whether the gun's events are simulated, and how.</summary>
-        // Drawing it leaves Fire's source alone: Read and Fire each set theirs when pressed, and this
-        // page shows the gun's choice whatever was read last.
-        internal void Geant4Page() => SimulationPage();
+        // The gun's events written as an EDM4hep file: those picked in the list, else all; then how it went.
+        private void WriteRow()
+        {
+            List<int> rows = Rows(true, out IReadOnlyList<Physics.Event> kept);
+            if (rows.Count == 0) return;
+            var those = new List<Physics.Event>();
+            foreach (int i in rows)
+                if (gunList.Picked.Contains(kept[i])) those.Add(kept[i]);
+            bool picked = those.Count > 1;
+            if (!picked)
+            {
+                those.Clear();
+                foreach (int i in rows) those.Add(kept[i]);
+            }
+            string unavailable = PodioWriter.Unavailable();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(Busy || unavailable != null))
+                    if (PanelStyle.RowButton("Write…", unavailable ?? ((picked ? $"Write the {those.Count} events picked" : $"Write the {those.Count} event" + (those.Count == 1 ? "" : "s") + " of the list") +
+                            " as an EDM4hep file, for any EDM4hep reader. " + PodioWriter.NamesNote)))
+                    {
+                        PodioWriter.WriteAsked(those);
+                        GUIUtility.ExitGUI();
+                    }
+                if (PodioWriter.Writing) PanelStyle.InlineNote("Writing…", GUILayout.MinWidth(0));
+                else if (!string.IsNullOrEmpty(PodioWriter.Status) && !PodioWriter.LastFailed)
+                {
+                    PanelStyle.InlineNote(new GUIContent(PodioWriter.Status, PodioWriter.Status + "\n\nNot written: the paths (they are traced again on reading) and the background merged into an event.\n\n" + PodioWriter.NamesNote), GUILayout.MinWidth(0));
+                    using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(PodioWriter.LastFile)))
+                        if (PanelStyle.RowButton("Open", "Read it in " + Where.ViewerEvents + ".")) PodioWriter.Open();
+                }
+                else PanelStyle.InlineNote(picked ? $"{those.Count} picked" : "all listed", GUILayout.MinWidth(0));
+            }
+            if (unavailable != null) PanelStyle.Note(unavailable);
+            else if (PodioWriter.LastFailed && !string.IsNullOrEmpty(PodioWriter.Status)) PanelStyle.Warning(PodioWriter.Status);
+        }
 
-        // The gun: one kind of particle, aimed, through the field.
+        // A reconstruction of one of the gun's events (the R of its row): running, or how it ended.
+        private static void ReconstructionRow()
+        {
+            if (!EventDisplayRun.OfAnEvent) return;
+            if (EventDisplayRun.Running)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Rect bar = EditorGUILayout.GetControlRect(false, 16f);
+                    EditorGUI.ProgressBar(bar, (float)(EventDisplayRun.RunningFor % 4.0 / 4.0), $"Reconstructing… {EventDisplayRun.RunningFor:F0} s");
+                    if (PanelStyle.RowButton("Stop", "Stop the reconstruction: the event stays as it is.")) EventDisplayRun.Stop();
+                }
+                RootViewWindow.RepaintAll();
+                return;
+            }
+            if (string.IsNullOrEmpty(EventDisplayRun.Status)) return;
+            string more = string.IsNullOrEmpty(EventDisplayRun.StatusMore) ? null : EventDisplayRun.StatusMore;
+            if (EventDisplayRun.LastFailed) PanelStyle.Warning(EventDisplayRun.Status, more);
+            else PanelStyle.Note(EventDisplayRun.Status, more);
+        }
+
+        // The gun: one of the experiment's collisions, or one kind of particle, aimed, through the field.
         private void GunSection()
         {
+            if (Collisions.File != null)
+            {
+                int fires = EditorGUILayout.Popup(new GUIContent("Fires", "A collision: one of the experiment's generated collisions (" + System.IO.Path.GetFileName(Collisions.File) +
+                        "), the particles leaving the vertex and the beams arriving, simulated as the gun's particles are; each Fire another (with a seed, the seed's, which moves on with every run; with 0, any). Particles: what is set below."),
+                    Collisions.Chosen ? 0 : 1, new[] { "A collision", "Particles" });
+                Collisions.Chosen = fires == 0;
+                if (Collisions.Chosen)
+                {
+                    PanelStyle.Note(Collisions.Unavailable ?? "Each Fire: another collision of " + System.IO.Path.GetFileName(Collisions.File) + ", turned about the beam.",
+                        "Which of the file's collisions, and how far it is turned about the beam axis, follow the seed of " + Where.Geant4Simulation + ": with a seed the same Fire again gives the same collision, and Geant4 moves the seed on after every run; with 0, drawn afresh every time.");
+                    return;
+                }
+            }
             var names = new List<string>();
             var codes = new List<int>();
             foreach (int code in Common)
@@ -97,7 +165,7 @@ namespace RootView.EditorTools
             }
             else if (Toolchain.BridgeIsBuilt) PanelStyle.Warning("No particle has that PDG code.");
             else PanelStyle.Warning("Particles are not known until the bridge to ROOT is built.", "Built with " + Where.BuildBridge + ".");
-            momentum = EditorGUILayout.Slider("Momentum (GeV/c)", momentum, 0.05f, 20f);
+            momentum = EditorGUILayout.Slider(new GUIContent("Momentum (GeV)", "Of each particle fired, in GeV/c."), momentum, 0.05f, 20f);
             theta = EditorGUILayout.Slider(new GUIContent("Polar angle (°)", "From the +z axis. 90 is across the beam."), theta, 0f, 180f);
             phi = EditorGUILayout.Slider(new GUIContent("Azimuth (°)", "About the z axis, from +x toward +y."), phi, -180f, 180f);
             vertexCm = EditorGUILayout.Vector3Field("Vertex (cm)", vertexCm);
@@ -153,9 +221,9 @@ namespace RootView.EditorTools
             int on = 0;
             foreach (ScoringSurface surface in surfaces)
                 if (surface != null && surface.On) on++;
-            showScoring = EditorGUILayout.Foldout(showScoring, new GUIContent(surfaces.Count == 0 ? "Scoring surfaces: none" : $"Scoring surfaces: {on} of {surfaces.Count} on",
-                "Cylinders about the beam and disks across it that record where the gun's particles cross them. Each crossing is a hit: position and time, no energy (there is no material). Applies to what is fired next."), true, PanelStyle.SubFoldout);
-            if (!showScoring) return;
+            // the section is the surfaces: shown at once, no fold to open first
+            PanelStyle.Note(surfaces.Count == 0 ? "None yet: add a cylinder or a disk, or try the example." : $"{on} of {surfaces.Count} on.",
+                "Cylinders about the beam and disks across it that record where the gun's particles cross them. Each crossing is a hit: position and time, no energy (there is no material). Applies to what is fired next.");
             int remove = -1;
             for (int i = 0; i < surfaces.Count; i++)
             {
@@ -189,8 +257,8 @@ namespace RootView.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                if (PanelStyle.RowButton("+ Cylinder", "A cylinder about the beam.")) surfaces.Add(ScoringSurface.Cylinder("layer " + (surfaces.Count + 1), 50, 100));
-                if (PanelStyle.RowButton("+ Disk", "A disk across the beam.")) surfaces.Add(ScoringSurface.Disk("disk " + (surfaces.Count + 1), 120, 60));
+                if (PanelStyle.RowButton("Cylinder", "Adds a cylinder about the beam.")) surfaces.Add(ScoringSurface.Cylinder("layer " + (surfaces.Count + 1), 50, 100));
+                if (PanelStyle.RowButton("Disk", "Adds a disk across the beam.")) surfaces.Add(ScoringSurface.Disk("disk " + (surfaces.Count + 1), 120, 60));
                 if (PanelStyle.RowButton("Example", "In place of these: an example tracker, four barrel layers out to 70 cm and two disks each side, to try hits and plots on."))
                 {
                     surfaces.Clear();
@@ -200,7 +268,9 @@ namespace RootView.EditorTools
         }
 
 
-        /// <summary>Geant4 Viewer > Geant4: whether Geant4 takes the gun's particles through the detector, and how.</summary>
+        /// <summary>Geant4 Viewer > Simulation: whether Geant4 takes the gun's particles through the detector, and how.</summary>
+        // Drawing it leaves Fire's source alone: Read and Fire each set theirs when pressed, and this
+        // page shows the gun's choice whatever was read last.
         internal void SimulationPage()
         {
             {
@@ -260,11 +330,11 @@ namespace RootView.EditorTools
             List<string> lists = Geant4Tools.PhysicsLists;
             int list = Mathf.Max(0, lists.IndexOf(g4.PhysicsList));
             g4.PhysicsList = lists[EditorGUILayout.Popup(new GUIContent("Physics list", "Geant4's reference physics lists, as this Geant4 offers them."), list, lists.ToArray())];
-            g4.MinKineticMeV = EditorGUILayout.DoubleField(new GUIContent("Record above (MeV)", "Secondaries born with less kinetic energy than this are not kept as particles with tracks; what they deposit still is, under the particle they came from."), g4.MinKineticMeV);
+            g4.MinKineticMeV = EditorGUILayout.DoubleField(new GUIContent("Threshold (MeV)", "Secondaries born with less kinetic energy than this are not kept as particles with tracks; what they deposit still is, under the particle they came from."), g4.MinKineticMeV);
             g4.MaxTimeNs = EditorGUILayout.DoubleField(new GUIContent("Follow up to (ns)", "Nothing is followed beyond this time: a neutron wandering for microseconds would stretch the event's clock a thousandfold. 0: no end."), g4.MaxTimeNs);
             g4.Seed = Math.Max(0L, EditorGUILayout.LongField(new GUIContent("Seed", "0: random, a seed drawn afresh for every run (and for the gun's spread). Otherwise the next run's seed: it moves on by one with every run, so the same particles fired again give another event. Put a seed back to have its events again: the same seed, geometry, field and particles give the same events."), g4.Seed));
             g4.Threads = EditorGUILayout.IntSlider(new GUIContent("Threads", $"Events run in parallel on this many threads (0: one for each core, {UnityEngine.SystemInfo.processorCount} here). Several events go at once; one event stays on one thread. Another number starts Geant4 afresh."), g4.Threads, 0, Mathf.Max(1, UnityEngine.SystemInfo.processorCount));
-            g4.WithoutHidden = EditorGUILayout.Toggle(new GUIContent("Without hidden parts", "Parts hidden in the scene are left out of what is simulated: what you see is what is there."), g4.WithoutHidden);
+            g4.WithoutHidden = EditorGUILayout.Toggle(new GUIContent("Skip hidden parts", "Parts hidden in the scene are left out of what is simulated: what you see is what is there."), g4.WithoutHidden);
             if (EditorGUI.EndChangeCheck()) Geant4Tools.KeepSettings();
 
             if (!FireRun.FromFile) StepLog(FireRun.Simulation, 1);
@@ -275,25 +345,38 @@ namespace RootView.EditorTools
         private static bool GunSimulatesNot =>
             (FireRun.SimulationFrom)Mathf.Clamp(EventTools.FireSettings.Simulate, 0, 2) == FireRun.SimulationFrom.None;
 
-        // Simulating here what is already kept: the event shown, or every one that has no simulation.
-        private static void AgainRow()
+        // Simulating here what is already kept: the event shown, or every one that has no simulation
+        // (the buttons only once the gun has events); a run going on, and how the last one went.
+        private static void AgainRow(bool anyKept)
         {
             Physics.Event shown = EventQueue.Current;
             string cannot = FireRun.SimulationUnavailable, cannotThis = FireRun.CannotSimulate(shown);
-            using (new EditorGUILayout.HorizontalScope())
+            if (anyKept)
             {
-                bool had = PodioTools.HasStage(shown, Stage.Simulation);
-                using (new EditorGUI.DisabledScope(cannotThis != null || Geant4Tools.Running))
-                    if (GUILayout.Button(new GUIContent("Simulate shown", cannotThis ?? ("The gun's event shown, through Geant4 in the geometry and field shown. " +
-                            (had ? "The new simulation is put beside the one it has, to compare." : "The event then holds both, generation and simulation, drawn together."))), GUILayout.ExpandWidth(false)))
-                        Geant4Tools.Simulate(new[] { shown });
-                var generatorOnly = new List<Physics.Event>();
-                foreach (Physics.Event one in EventPlayer.Events)
-                    if (FireRun.OfTheGun(one) && one.Count(ItemKind.Particle, Stage.Simulation) == 0 && Geant4Tools.Primaries(one).Count > 0) generatorOnly.Add(one);
-                using (new EditorGUI.DisabledScope(cannot != null || Geant4Tools.Running || generatorOnly.Count == 0))
-                    if (GUILayout.Button(new GUIContent($"Simulate {generatorOnly.Count} unsimulated", cannot ?? "Every kept gun event not yet simulated, in one run."), GUILayout.ExpandWidth(false)))
-                        Geant4Tools.Simulate(generatorOnly);
-                GUILayout.FlexibleSpace();
+                // in a narrow window each button on a line of its own
+                bool narrow = PanelStyle.LineWidth < 360f;
+                EditorGUILayout.BeginHorizontal();
+                {
+                    bool had = PodioTools.HasStage(shown, Stage.Simulation);
+                    using (new EditorGUI.DisabledScope(cannotThis != null || Geant4Tools.Running))
+                        if (GUILayout.Button(new GUIContent(had ? "Simulate shown again" : "Simulate shown", cannotThis ?? ("The gun's event shown, through Geant4 in the geometry and field shown. " +
+                                (had ? "Its row is refreshed: the new simulation takes the place of the one it has." : "The event then holds both, generation and simulation, drawn together."))), GUILayout.ExpandWidth(false)))
+                            Geant4Tools.Simulate(new[] { shown });
+                    if (narrow)
+                    {
+                        GUILayout.FlexibleSpace();
+                        EditorGUILayout.EndHorizontal();
+                        EditorGUILayout.BeginHorizontal();
+                    }
+                    var generatorOnly = new List<Physics.Event>();
+                    foreach (Physics.Event one in EventPlayer.Events)
+                        if (FireRun.OfTheGun(one) && one.Count(ItemKind.Particle, Stage.Simulation) == 0 && Geant4Tools.Primaries(one).Count > 0) generatorOnly.Add(one);
+                    using (new EditorGUI.DisabledScope(cannot != null || Geant4Tools.Running || generatorOnly.Count == 0))
+                        if (GUILayout.Button(new GUIContent($"Simulate {generatorOnly.Count} unsimulated", cannot ?? "Every kept gun event not yet simulated, in one run."), GUILayout.ExpandWidth(false)))
+                            Geant4Tools.Simulate(generatorOnly);
+                    GUILayout.FlexibleSpace();
+                }
+                EditorGUILayout.EndHorizontal();
             }
             if (Geant4Tools.Running)
             {
@@ -369,7 +452,7 @@ namespace RootView.EditorTools
                 if (!byStage.TryGetValue(stage, out List<(string Name, string Type)> of)) continue;
                 PanelStyle.Group($"{stage} ({of.Count})");
                 // the names in a flowing line each, the type on pointing
-                float room = EditorGUIUtility.currentViewWidth - 40f, used = 0;
+                float room = PanelStyle.LineWidth - 16f, used = 0;
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.Space(12);
                 foreach ((string name, string type) in of)
@@ -467,7 +550,7 @@ namespace RootView.EditorTools
         internal string FireLabel => generateFrom == 1 ? (readEvents > 1 ? $"Read {readEvents}" : "Read") : (events > 1 ? $"Fire {events}" : "Fire");
 
         /// <summary>Whether Fire has something to generate from: the gun's particle, or an event file.</summary>
-        internal bool CanFire => generateFrom == 1 ? !string.IsNullOrEmpty(PodioTools.File) : EventTools.Particle(pdg) != null;
+        internal bool CanFire => generateFrom == 1 ? !string.IsNullOrEmpty(PodioTools.File) : Collisions.On ? Collisions.Unavailable == null : EventTools.Particle(pdg) != null;
 
         /// <summary>Why Fire cannot be pressed now, in a line for its tooltip; null when it can.</summary>
         internal string FireBlocked =>
@@ -475,7 +558,7 @@ namespace RootView.EditorTools
             PodioTools.Reading ? "An event file is being read." :
             CanFire ? null :
             !Toolchain.BridgeIsBuilt ? "The bridge to ROOT is not built yet (" + Where.BuildBridge + ")." :
-            generateFrom == 1 ? "No event file is chosen (" + Where.ViewerEvents + ")." : "The gun has no particle with that PDG code (" + Where.Geant4Gun + ").";
+            generateFrom == 1 ? "No event file is chosen (" + Where.ViewerEvents + ")." : Collisions.On ? Collisions.Unavailable : "The gun has no particle with that PDG code (" + Where.Geant4Gun + ").";
 
         // Fire's tooltip: what it does, or why it cannot be pressed.
         private GUIContent FireContent(string does) => new GUIContent(FireLabel, FireBlocked ?? does);
@@ -512,6 +595,24 @@ namespace RootView.EditorTools
                 });
                 return;
             }
+            if (Collisions.On)
+            {
+                // one of the experiment's collisions, simulated as the gun's particles are
+                int asked = events;
+                FireRun.Start(Collisions.What, () =>
+                {
+                    List<Physics.Event> collisions = Collisions.Next(asked, out string problem);
+                    if (collisions == null) return (null, problem);
+                    return Collect(() =>
+                    {
+                        int first = EventPlayer.Events.Count;
+                        foreach (Physics.Event one in collisions) EventPlayer.Add(one);
+                        EventPlayer.Show(Mathf.Min(first, EventPlayer.Events.Count - 1));
+                        EventTools.Play();
+                    }, replaceOnFire);
+                });
+                return;
+            }
             ParticleInfo info = EventTools.Particle(pdg);
             string what = $"Particle gun, {(count > 1 ? count + " × " : "")}{info?.Name ?? pdg.ToString()} at {momentum:G3} GeV/c";
             FireRun.Start(what, () => Collect(FireGun, replaceOnFire));
@@ -543,23 +644,26 @@ namespace RootView.EditorTools
         {
             if (FireRun.Generation.State == FireRun.State.Idle) return;
             EditorGUILayout.Space(4);
-            if (heading) PanelStyle.Group(FireRun.FromFile ? "The last read" : "The last Fire");
+            bool read = FireRun.FromFile;
+            if (heading) PanelStyle.Group(read ? "The last read" : "The last Fire");
             {
-                Color colour = StageColours.Key(step.Stage);
+                // a stage that did not come (not run, none in the file) is grey: only what was made has its colour
+                bool skipped = step.State == FireRun.State.Skipped;
+                Color colour = skipped ? PanelStyle.Grey : StageColours.Key(step.Stage);
                 Color text = PanelStyle.Readable(colour);
                 string mark, state;
                 switch (step.State)
                 {
-                    case FireRun.State.Running: mark = "…"; state = "running"; break;
-                    case FireRun.State.Done: mark = "✓"; state = "done"; break;
+                    case FireRun.State.Running: mark = "…"; state = read ? "reading" : "running"; break;
+                    case FireRun.State.Done: mark = "✓"; state = read ? "read" : "done"; break;
                     case FireRun.State.Failed: mark = "✗"; state = "failed"; break;
-                    case FireRun.State.Skipped: mark = "–"; state = "not run"; break;
+                    case FireRun.State.Skipped: mark = "–"; state = !read ? "not run" : FireRun.Generation.State == FireRun.State.Done ? "none in the file" : "not read"; break;
                     default: mark = "·"; state = "waiting"; break;
                 }
                 Rect box = EditorGUILayout.BeginVertical(EditorStyles.helpBox);
                 if (UnityEngine.Event.current.type == EventType.Repaint)
                 {
-                    EditorGUI.DrawRect(box, new Color(colour.r, colour.g, colour.b, step.Stage == Stage.Reconstruction ? 0.16f : 0.08f));
+                    EditorGUI.DrawRect(box, new Color(colour.r, colour.g, colour.b, step.Stage == Stage.Reconstruction && !skipped ? 0.16f : 0.08f));
                     EditorGUI.DrawRect(new Rect(box.x, box.y, 3f, box.height), colour);
                 }
                 using (new EditorGUILayout.HorizontalScope())
@@ -568,7 +672,8 @@ namespace RootView.EditorTools
                     if (stepTitle == null) stepTitle = new GUIStyle(EditorStyles.boldLabel);
                     stepTitle.normal.textColor = text;
                     GUILayout.Label($"{mark}  {step.Name}", stepTitle, GUILayout.ExpandWidth(false));
-                    string took = state + (step.Seconds > 0.05 ? $", {step.Seconds:F1} s" : "");
+                    // a read's time is the one its own line gives (the file's events read in so long): said once
+                    string took = state + (step.Seconds > 0.05 && !read ? $", {step.Seconds:F1} s" : "");
                     if (step.State == FireRun.State.Failed) PanelStyle.Status(took, PanelStyle.Red, null, GUILayout.ExpandWidth(false));
                     else PanelStyle.InlineNote(took, GUILayout.ExpandWidth(false));
                     GUILayout.FlexibleSpace();
@@ -587,7 +692,7 @@ namespace RootView.EditorTools
                     if (now)
                     {
                         if (logText == null) logText = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true, richText = false };
-                        float width = EditorGUIUtility.currentViewWidth - 60f;
+                        float width = PanelStyle.LineWidth - 30f;
                         float tall = logText.CalcHeight(new GUIContent(step.Log), width);
                         logScrolls[k] = EditorGUILayout.BeginScrollView(logScrolls[k], GUILayout.Height(Mathf.Min(tall + 6f, 180f)));
                         EditorGUILayout.SelectableLabel(step.Log, logText, GUILayout.Height(tall), GUILayout.Width(width));

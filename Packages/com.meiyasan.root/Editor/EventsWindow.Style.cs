@@ -35,11 +35,11 @@ namespace RootView.EditorTools
             table.WidthScale = EditorGUILayout.Slider(new GUIContent("Width scale", "Multiplies every width, as Geant4's globalLineWidthScale."), table.WidthScale, 0.25f, 5f);
             using (new EditorGUILayout.HorizontalScope())
             {
-                table.StepMarkers = EditorGUILayout.Toggle(new GUIContent("Step markers", "A dot at every point of a track, as Geant4's step points (setDrawStepPts)."), table.StepMarkers);
+                // the size in pixels and the colour are said in the tooltip, as the rules' widths are
+                table.StepMarkers = EditorGUILayout.Toggle(new GUIContent("Step markers", "A dot at every point of a track, as Geant4's step points (setDrawStepPts): its size in pixels, its colour."), table.StepMarkers);
                 using (new EditorGUI.DisabledScope(!table.StepMarkers))
                 {
-                    GUILayout.Label(new GUIContent("px", "The markers' size, in pixels; then their colour."), EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-                    table.StepMarkerSize = EditorGUILayout.Slider(table.StepMarkerSize, 0.5f, 12f, GUILayout.MinWidth(80));
+                    table.StepMarkerSize = EditorGUILayout.Slider(table.StepMarkerSize, 0.5f, 12f, GUILayout.MinWidth(50));
                     table.StepMarkerColour = EditorGUILayout.ColorField(GUIContent.none, table.StepMarkerColour, true, true, false, GUILayout.Width(50));
                 }
             }
@@ -276,7 +276,10 @@ namespace RootView.EditorTools
             if (rule.OneStage) parts.Add(rule.Stage.ToString().ToLowerInvariant());
             if (rule.Origin != ParticleOrigin.Any) parts.Add(rule.Origin == ParticleOrigin.Primary ? "primaries" : "secondaries");
             if (rule.MinP > 0 || rule.MaxP > 0) parts.Add(rule.MaxP > 0 ? $"p {rule.MinP:G3}–{rule.MaxP:G3} GeV" : $"p ≥ {rule.MinP:G3} GeV");
-            return rule.Name + (parts.Count > 0 ? "  (" + string.Join(", ", parts) + ")" : "  (every particle)");
+            if (parts.Count == 0) return rule.Name + "  (every particle)";
+            // a rule named after what it matches ("positive") is not followed by the same word again
+            string matches = string.Join(", ", parts);
+            return string.Equals(matches, rule.Name, System.StringComparison.OrdinalIgnoreCase) ? rule.Name : rule.Name + "  (" + matches + ")";
         }
 
         // What a rule matches, opened under its line.
@@ -324,9 +327,11 @@ namespace RootView.EditorTools
                 // the rule's name takes the fields' column, cut at its edge (whole in the tooltip): the looks line up
                 GUILayout.Label(new GUIContent(label, label), PanelStyle.Clipped, GUILayout.Width(Mathf.Max(60f, PanelStyle.NameWidth - 40f)));
                 rule.Colour = EditorGUILayout.ColorField(GUIContent.none, rule.Colour, false, false, false, GUILayout.Width(44));
-                // the width in pixels (said in the header's tooltip: a "px" here ran the line off a narrow window)
-                rule.Width = EditorGUILayout.Slider(rule.Width, 0.5f, 8f, GUILayout.MinWidth(60));
-                rule.LineStyle = EditorGUILayout.IntPopup(rule.LineStyle, StyleNames, StyleValues, GUILayout.Width(72));
+                // the width in pixels (said in the header's tooltip: a "px" here ran the line off a narrow window);
+                // the slider gives way to its number alone, and the line style's name is shortened, before the
+                // row runs off a narrow window
+                rule.Width = EditorGUILayout.Slider(rule.Width, 0.5f, 8f, GUILayout.MinWidth(40));
+                rule.LineStyle = EditorGUILayout.IntPopup(rule.LineStyle, StyleNames, StyleValues, GUILayout.Width(PanelStyle.LineWidth < 360f ? 56f : 72f));
             }
         }
 
@@ -358,7 +363,7 @@ namespace RootView.EditorTools
             if (macroOpen && macroReport.Length > 0)
             {
                 macroScroll = EditorGUILayout.BeginScrollView(macroScroll, GUILayout.MaxHeight(220));
-                EditorGUILayout.SelectableLabel(macroReport, PanelStyle.NoteStyle, GUILayout.MinHeight(PanelStyle.NoteStyle.CalcHeight(new GUIContent(macroReport), Mathf.Max(100f, EditorGUIUtility.currentViewWidth - 40f))));
+                EditorGUILayout.SelectableLabel(macroReport, PanelStyle.NoteStyle, GUILayout.MinHeight(PanelStyle.NoteStyle.CalcHeight(new GUIContent(macroReport), Mathf.Max(100f, PanelStyle.LineWidth - 16f))));
                 EditorGUILayout.EndScrollView();
             }
         }

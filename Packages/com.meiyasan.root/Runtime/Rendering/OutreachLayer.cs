@@ -58,6 +58,20 @@ namespace RootView.Rendering
         private string[] calorimeterDecisions = new string[0];
 
         public bool ShowTowers = true, ShowJets = true;
+
+        /// <summary>
+        /// The towers hold all that a calorimeter measured of the collision, whatever particle of a
+        /// shower made it; off, only what the filter's particles made. On where the filter keeps the
+        /// particles from the vertex alone (a clean collision): their showers are made of secondaries,
+        /// and without them the calorimeters would look empty.
+        /// </summary>
+        public bool TowersOfEveryParticle;
+
+        /// <summary>A small glowing point where the collision happens (<see cref="InteractionPoint"/>), lit when the clock reaches it.</summary>
+        public bool ShowVertex;
+        public Color VertexColour = new Color(1f, 0.9f, 0.6f, 1f);
+        /// <summary>The glow's diameter on screen, pixels; its white core is an eighth of it.</summary>
+        public float VertexPixels = 80f;
         public float JetRadius = 0.7f, JetMinimumGeV = 2f;
         /// <summary>The narrowest cone drawn (radians, about 1°): a jet of one particle would be a line.</summary>
         public const float NarrowestJet = 0.02f;
@@ -88,6 +102,10 @@ namespace RootView.Rendering
         private GameObject drawn;
         private Mesh mesh;
         private Material material;
+        private GameObject vertexDrawn;
+        private Mesh vertexMesh;
+        private Material vertexMaterial;
+        private const string VertexName = "Vertex point (generated)";
 
         private void OnEnable() => EventQueue.Register(this);
 
@@ -108,6 +126,7 @@ namespace RootView.Rendering
         {
             clock = timeNs;
             if (material != null) material.SetFloat(ClockId, (float)clock);
+            if (vertexMaterial != null) vertexMaterial.SetFloat(ClockId, (float)clock);
         }
 
         public void OnStyleChanged() => Rebuild();
@@ -126,8 +145,14 @@ namespace RootView.Rendering
             mesh = null;
             material = null;
             drawn = null;
+            if (vertexMesh != null) DestroyGenerated(vertexMesh);
+            if (vertexMaterial != null) DestroyGenerated(vertexMaterial);
+            if (vertexDrawn != null) DestroyGenerated(vertexDrawn);
+            vertexMesh = null;
+            vertexMaterial = null;
+            vertexDrawn = null;
             for (int i = transform.childCount - 1; i >= 0; i--)
-                if (transform.GetChild(i).name == DrawnName) DestroyGenerated(transform.GetChild(i).gameObject);
+                if (transform.GetChild(i).name == DrawnName || transform.GetChild(i).name == VertexName) DestroyGenerated(transform.GetChild(i).gameObject);
         }
 
         private static void DestroyGenerated(UnityEngine.Object target)
@@ -168,6 +193,7 @@ namespace RootView.Rendering
             foreach (TowerRecord tower in TowerRecords) appear.Add(tower.Time);
             foreach (ConeRecord cone in ConeRecords) appear.Add(cone.Jet.Time);
             EventPlayer.Drawn(this, current, appear);
+            BuildVertex();
             if (positions.Count == 0)
             {
                 if (drawn != null) drawn.SetActive(false);
@@ -195,6 +221,47 @@ namespace RootView.Rendering
             mesh.SetUVs(1, when);
             mesh.SetTriangles(indices, 0, true);
             material.SetFloat(ClockId, (float)clock);
+        }
+
+        // The collision's point: one quad the shader turns to face the view and sizes in pixels. Not a
+        // light and nothing with an icon: a light would draw its bulb over the point in the Scene view.
+        private void BuildVertex()
+        {
+            bool show = ShowVertex && !builtExploded && InteractionPoint.TryFind(current, out _);
+            if (!show)
+            {
+                if (vertexDrawn != null) vertexDrawn.SetActive(false);
+                return;
+            }
+            InteractionPoint.TryFind(current, out Vec3 point);
+            Shader shader = Resources.Load<Shader>("RootView/VertexGlow");
+            if (shader == null) return;
+            if (vertexDrawn == null)
+            {
+                vertexDrawn = new GameObject(VertexName) { hideFlags = HideFlags.DontSave | HideFlags.HideInHierarchy };
+                vertexDrawn.transform.SetParent(transform, false);
+                vertexMesh = new Mesh { name = "Vertex point", hideFlags = HideFlags.DontSave };
+                vertexMaterial = new Material(shader) { name = "Vertex point", hideFlags = HideFlags.DontSave };
+                vertexDrawn.AddComponent<MeshFilter>().sharedMesh = vertexMesh;
+                var meshRenderer = vertexDrawn.AddComponent<MeshRenderer>();
+                meshRenderer.sharedMaterial = vertexMaterial;
+                meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                meshRenderer.receiveShadows = false;
+            }
+            vertexDrawn.SetActive(true);
+            Vector3 at = DetectorFrame.Point(point);
+            float time = (float)EventFilter.ImpactTime(current);
+            vertexMesh.Clear();
+            vertexMesh.SetVertices(new List<Vector3> { at, at, at, at });
+            vertexMesh.SetUVs(0, new List<Vector2> { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(-1, 1), new Vector2(1, 1) });
+            vertexMesh.SetUVs(1, new List<Vector2> { new Vector2(time, VertexPixels), new Vector2(time, VertexPixels), new Vector2(time, VertexPixels), new Vector2(time, VertexPixels) });
+            vertexMesh.SetColors(new List<Color> { VertexColour, VertexColour, VertexColour, VertexColour });
+            vertexMesh.SetTriangles(new[] { 0, 1, 2, 1, 3, 2 }, 0, true);
+            // the quad has no size until the shader gives it one: a box with some room, so that it is not culled
+            Bounds local = vertexMesh.bounds;
+            local.Expand(0.5f);
+            vertexMesh.bounds = local;
+            vertexMaterial.SetFloat(ClockId, (float)clock);
         }
 
         private bool NamedCalorimeter(string collection)
@@ -344,7 +411,8 @@ namespace RootView.Rendering
             {
                 int collection = hits.Collection[i];
                 if (collection < 0 || collection >= isCalorimeter.Length || !isCalorimeter[collection]) continue;
-                if (!filter.PassesHit(current, i)) continue;
+                if (TowersOfEveryParticle ? !filter.Passes(hits.Stage[i]) || !filter.PassesCollection(current, ItemKind.Hit, i) || !filter.PassesTime(current, hits.Time[i])
+                                          : !filter.PassesHit(current, i)) continue;
                 double energy = hits.Energy[i];
                 if (!(energy > 0)) continue;
                 Vec3 from = hits.Position[i] - vertex;

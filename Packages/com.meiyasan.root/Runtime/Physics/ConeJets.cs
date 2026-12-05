@@ -76,7 +76,7 @@ namespace RootView.Physics
                 {
                     if (particles.Stage[i] != Stage.Reconstruction || !filter.PassesParticle(source, i)) continue;
                 }
-                else if (particles.Status[i] != ParticleStatus.Primary || particles.Stage[i] != Stage.Generator) continue;
+                else if (particles.Status[i] != ParticleStatus.Primary || particles.Stage[i] != Stage.Generator || particles.IsBackground(i)) continue;
                 int pdg = Math.Abs(particles.Pdg[i]);
                 if (pdg == 12 || pdg == 14 || pdg == 16) continue;
                 if (!withLeptons && (pdg == 11 || pdg == 13)) continue;

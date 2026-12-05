@@ -96,6 +96,7 @@ namespace RootView.EditorTools
         {
             foreach (ParticleInfo info in Particles)
                 if (info.Pdg == pdg) return info;
+            if (pdg == OpticalPhoton.Pdg) return OpticalPhoton;
             // Nuclei are not in ROOT's table; their code says what they are (NuclearCode).
             if (!NuclearCode.IsNucleus(pdg)) return null;
             if (!nuclei.TryGetValue(pdg, out ParticleInfo nucleus))
@@ -108,6 +109,10 @@ namespace RootView.EditorTools
         }
 
         private static readonly Dictionary<int, ParticleInfo> nuclei = new Dictionary<int, ParticleInfo>();
+
+        // Geant4's optical photon, which its simulations write with the code -22: in none of ROOT's tables,
+        // and hundreds of it in an event that follows Cherenkov or scintillation light.
+        private static readonly ParticleInfo OpticalPhoton = new ParticleInfo { Pdg = -22, Name = "opticalphoton", Charge = 0, Mass = 0, Class = "Optical photon" };
 
         /// <summary>Loads ROOT's line-style dash patterns into the shaders, once. Says where they came from.</summary>
         public static string EnsureLineStyles()
@@ -326,7 +331,7 @@ namespace RootView.EditorTools
                 }
                 var session = new Session
                 {
-                    Style = ParticleStyleTable.Current, Filter = EventFilter.Current, Index = EventPlayer.Index, Clock = EventQueue.Clock,
+                    Style = ParticleStyleTable.Current, Filter = EventFilter.Own, Index = EventPlayer.Index, Clock = EventQueue.Clock,
                     Playing = EventPlayer.Playing, Loop = EventPlayer.Loop, Continuous = EventPlayer.Continuous, KeepTime = EventPlayer.KeepTime, SkipQuiet = EventPlayer.SkipQuiet,
                     Duration = EventPlayer.Duration, Speed = EventPlayer.Speed, Pace = EventPlayer.Pace, SecondsPerMicrosecond = EventPlayer.SecondsPerMicrosecond,
                     Surfaces = gun.Surfaces, Beams = gun.Beams, Fire = FireSettings, OutsideDetector = EventDrawing.OutsideDetector, HideTracks = !EventDrawing.ShowTracks, HideHits = !EventDrawing.ShowHits, HidePassive = !EventDrawing.PassiveMaterial,
@@ -364,7 +369,7 @@ namespace RootView.EditorTools
                 Session session = JsonUtility.FromJson<Session>(System.IO.File.ReadAllText(SessionPath));
                 if (session == null) return;
                 if (session.Style != null && session.Style.Rules != null && session.Style.Default != null) ParticleStyleTable.Current = session.Style;
-                if (session.Filter != null) EventFilter.Current = session.Filter;
+                if (session.Filter != null) EventFilter.Own = session.Filter; // the user's own, under whatever stands in for it
                 EventPlayer.Loop = session.Loop;
                 EventPlayer.SkipQuiet = session.SkipQuiet;
                 EventPlayer.Continuous = session.Continuous;

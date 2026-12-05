@@ -356,7 +356,7 @@ namespace RootView.EditorTools
                     }
                 }
             }
-            view.OutlineRemoved = EditorGUILayout.Toggle(new GUIContent("Outline what is removed", "Dashed lines where the cut-away part of the detector had its edges: one still sees where it was. For every cut — the section, the camera's, the cut objects'."), view.OutlineRemoved);
+            view.OutlineRemoved = EditorGUILayout.Toggle(new GUIContent("Outline cuts", "Outline what is removed: dashed lines where the cut-away part of the detector had its edges: one still sees where it was. For every cut — the section, the camera's, the cut objects'."), view.OutlineRemoved);
             using (new EditorGUI.DisabledScope(!view.OutlineRemoved))
             {
                 view.OutlineInner = EditorGUILayout.Toggle(new GUIContent("Inner lines", "Each subsystem inside what was cut away outlined too, darker — also those behind others that were cut away — not only the outside of the whole."), view.OutlineInner);

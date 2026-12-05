@@ -7,9 +7,10 @@
 // one, as TAttLine's width and Geant4's line width are.
 //
 // Dashes follow ROOT's line-style strings (RootLineStyles): lengths drawn and left out, in units of
-// a quarter of the line's width. They are laid along the track's own length, turned into pixels by
-// how big a pixel is at the tracks for this camera (_RVTrackPixel), so they sit still on the track
-// while the view moves.
+// a quarter of the line's width, and at least _RVDashLeastUnit pixels (a thin line's dashes would
+// otherwise be a few pixels long, and read as dots). They are laid along the track's own length,
+// turned into pixels by how big a pixel is at the tracks for this camera (_RVTrackPixel), so they sit
+// still on the track while the view moves.
 //
 // Each vertex carries the time the particle was there; whatever is later than the clock is not
 // drawn. Two passes: the track where it is in view, and — fainter — where the detector hides it, for
@@ -35,6 +36,7 @@ Shader "RootView/Track"
         float4 _RVDashA[11];       // per line style: its first four lengths (drawn, gap, drawn, gap)
         float4 _RVDashB[11];       //                 and its next four
         float _RVDashPeriod[11];   //                 and their sum; 0 for a solid line
+        float _RVDashLeastUnit;    // ROOT's unit on screen at its least, pixels (RootLineStyles.LeastUnitPixels)
 
         float _RVGlassSolid; // the detector's Opacity above its half: 0 as see-through as the rest makes it, 1 solid (set for all by the detector)
 
@@ -101,8 +103,9 @@ Shader "RootView/Track"
             float halfWidth = input.across.y;
             if (lineStyle > 1 && lineStyle <= 10 && _RVDashPeriod[lineStyle] > 0)
             {
-                // ROOT's unit: a quarter of the line's width.
-                float unit = max(_RVTrackPixel * max(_RVPictureScale, 1.0), 1e-9) * (2.0 * halfWidth) * 0.25;
+                // ROOT's unit: a quarter of the line's width, and never shorter on screen than the least
+                // that keeps a dash a dash (RootLineStyles.UnitPixels).
+                float unit = max(_RVTrackPixel * max(_RVPictureScale, 1.0), 1e-9) * max((2.0 * halfWidth) * 0.25, _RVDashLeastUnit);
                 float at = fmod(input.along.x / unit, _RVDashPeriod[lineStyle]);
                 float4 a = _RVDashA[lineStyle], b = _RVDashB[lineStyle];
                 float lengths[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };

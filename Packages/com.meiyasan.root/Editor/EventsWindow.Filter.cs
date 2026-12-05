@@ -39,7 +39,7 @@ namespace RootView.EditorTools
             bool reset = false;
             // the legend's colours switched off leave things out too: "Show all" brings them back with the rest
             bool allShown = filter.IsOpen && !StageColours.AnyHidden;
-            PanelStyle.Header("Filter", "Which particles are shown: by charge, stage, kind, collection, a quantity's range or a written selection. One filter, for every event, the plots too.", () =>
+            PanelStyle.Header("Particles", "Which particles are shown: by charge, stage, kind, collection, a quantity's range or a written selection. One filter, for every event, the plots too.", () =>
             {
                 int passing = filter.CountPassing(current);
                 PanelStyle.InlineNote(current.Particles.Count == 0 ? "" : allShown ? $"all {current.Particles.Count:N0} shown" : $"{passing:N0} of {current.Particles.Count:N0} shown");
@@ -62,8 +62,8 @@ namespace RootView.EditorTools
                 PanelStyle.Pill.Switch("neutral", "Neutral particles.", filter.Neutral, () => filter.Neutral = !filter.Neutral),
             });
             // the stages are switched under the player, at the top of the Event Display
-            filter.PrimariesOnly = EditorGUILayout.Toggle(new GUIContent("Primaries only", "Only what the generator made: nothing produced in the detector."), filter.PrimariesOnly);
-            filter.GeneratorOnlyWhereNotSimulated = EditorGUILayout.Toggle(new GUIContent("Simulation takes over", "The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's beside Geant4's."), filter.GeneratorOnlyWhereNotSimulated);
+            filter.PrimariesOnly = EditorGUILayout.Toggle(new GUIContent("Primaries only", "Only what the generator made: nothing produced in the detector, and no background merged into the event."), filter.PrimariesOnly);
+            filter.GeneratorOnlyWhereNotSimulated = EditorGUILayout.Toggle(new GUIContent("One path each", "The simulation takes over from the generator. The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's dashed beside Geant4's."), filter.GeneratorOnlyWhereNotSimulated);
 
             // A window of time about the impact (or a time given): what is outside is not shown, and the clock runs over it alone.
             filter.TimeWindow = EditorGUILayout.Toggle(new GUIContent("Time window", "Only what happens within a window of time is shown — particles born in it, hits made in it — and the clock runs over that window alone. For a time frame, it keeps the collision and leaves out the background around it. A scene of an experiment keeps it too (its Experiment Scene component, in the Inspector)."), filter.TimeWindow);
@@ -104,7 +104,7 @@ namespace RootView.EditorTools
                         else filter.HiddenPdg.Remove(code);
                     }));
                 }
-                PanelStyle.Pills(new GUIContent("Particles", "The kinds in the event shown. Switch one off to hide it in every event."), switches);
+                PanelStyle.Pills(new GUIContent("Kinds", "The kinds of particle in the event shown. Switch one off to hide it in every event."), switches);
             }
 
             // The event's collections, grouped by the detector part their items lie in: each a switch, each
@@ -167,6 +167,11 @@ namespace RootView.EditorTools
             var names = new List<string>();
             foreach (Quantity quantity in Quantities.For(ItemKind.Particle)) names.Add(quantity.Name);
             string[] nameArray = names.ToArray();
+            // the units share the widest one's width, so that the lines' fields and bars line up
+            float unitWidth = PanelStyle.Value.CalcSize(GUIContent.none).x;
+            foreach (QuantityRange each in filter.Ranges)
+                if (each != null && Quantities.TryGet(ItemKind.Particle, each.Quantity, out Quantity of) && of != null)
+                    unitWidth = Mathf.Max(unitWidth, PanelStyle.Value.CalcSize(new GUIContent(of.Unit)).x);
             int remove = -1;
             for (int r = 0; r < filter.Ranges.Count; r++)
             {
@@ -195,7 +200,7 @@ namespace RootView.EditorTools
                     // drawing the window could trip and so switch lines on that nobody touched).
                     EditorGUI.BeginChangeCheck();
                     min = EditorGUILayout.FloatField(min, GUILayout.Width(48));
-                    EditorGUILayout.MinMaxSlider(ref min, ref max, (float)least, (float)most, GUILayout.MinWidth(40));
+                    EditorGUILayout.MinMaxSlider(ref min, ref max, (float)least, (float)most, GUILayout.MinWidth(0));
                     max = EditorGUILayout.FloatField(max, GUILayout.Width(48));
                     bool edited = EditorGUI.EndChangeCheck();
                     GUI.color = was;
@@ -206,11 +211,14 @@ namespace RootView.EditorTools
                         range.On = true;
                     }
                     Quantities.TryGet(ItemKind.Particle, range.Quantity, out Quantity described);
-                    // unit and count give way before the slider does: cut at their edge, whole in the tooltip
+                    // the unit whole, the slider giving way first; the count beside it where there is room,
+                    // always in the tooltip
                     string unit = described != null ? described.Unit : "";
                     string kept = range.On ? KeptBy(current, range, described) : "off";
-                    GUILayout.Label(new GUIContent(unit, unit), PanelStyle.Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(false));
-                    GUILayout.Label(new GUIContent(kept, kept + ": how many of the event's particles this line keeps on its own."), PanelStyle.Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(false));
+                    string keptSaid = kept + ": how many of the event's particles this line keeps on its own.";
+                    var unitShown = new GUIContent(unit, keptSaid);
+                    GUILayout.Label(unitShown, PanelStyle.Value, GUILayout.Width(unitWidth));
+                    if (PanelStyle.LineWidth >= 400f) GUILayout.Label(new GUIContent(kept, keptSaid), PanelStyle.Value, GUILayout.Width(76));
                     if (PanelStyle.IconButton(null, "×", "Remove this line.")) remove = r;
                 }
             }

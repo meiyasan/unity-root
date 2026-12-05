@@ -1,0 +1,66 @@
+{
+  "rootViewSetup": 1,
+  "experiment": "EIC",
+  "scene": {
+    "Experiment": "EIC",
+    "CaptionTitle": "",
+    "GeometryFile": "var/data/epic_craterlake_10x100.root",
+    "DetailDepth": 4,
+    "GeometryUnit": "",
+    "Field": 2,
+    "Tesla": 1.7,
+    "Limited": false,
+    "RadiusCm": 300.0,
+    "HalfLengthCm": 600.0,
+    "MapPath": "var/data/fields/MARCO_v.7.6.2.2.11_1.7T_Magnetic_Field_Map_2024_05_02_rad_coords_cm_T.BMap.txt",
+    "MagnetsFile": "var/data/fields/epic_craterlake_10x100.fields.json",
+    "MagnetsInField": false,
+    "EventFile": "var/data/podio/plain.eicrecon.root",
+    "EventsToRead": 1,
+    "TimeWindow": true,
+    "TimeWindowNs": 50.0
+  },
+  "generation": {
+    "Pdg": 211,
+    "Momentum": 1.0,
+    "Theta": 90.0,
+    "Phi": 0.0,
+    "VertexCm": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "Count": 1,
+    "Spread": 20.0,
+    "Seed": 1,
+    "Events": 1,
+    "ReadEvents": 1,
+    "ReadReplace": false,
+    "GenerateFrom": 0,
+    "Replace": true,
+    "Simulate": 2
+  },
+  "simulation": {
+    "physicsList": "FTFP_BERT",
+    "seed": 1,
+    "minKineticMeV": 10.0,
+    "maxTimeNs": 200.0,
+    "withoutHidden": true,
+    "simulator": "geant4",
+    "threads": 0,
+    "npsimSetup": "",
+    "npsimCompact": ""
+  },
+  "display": "EIC.EICEventDisplay",
+  "reconstruction": {
+    "command": "",
+    "variables": [],
+    "SimulationFile": "var/data/sim/pions.edm4hep.root",
+    "NoiseFile": "",
+    "NoiseEvents": 0,
+    "Frame": 200.0,
+    "Seed": 1,
+    "DetectorConfig": "",
+    "Parameters": ""
+  }
+}

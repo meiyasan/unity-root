@@ -33,6 +33,18 @@ namespace RootView.Rendering
 
         /// <summary>The colour of hits whose collection lies in no part of the detector shown (its alpha scales theirs).</summary>
         public static Color NoPartGrey = new Color(0.55f, 0.55f, 0.55f, 0.8f);
+        /// <summary>The colours of the collisions a reconstruction separated the hits into (<see cref="Verdict"/>): the first, the second, the third and later.</summary>
+        public static readonly Color[] SlotColours =
+        {
+            new Color(0.25f, 0.85f, 1f, 1f), new Color(1f, 0.6f, 0.15f, 1f), new Color(0.85f, 0.4f, 1f, 1f),
+        };
+
+        /// <summary>The colour of a hit the segmentation rejected.</summary>
+        public static Color UnsegmentedGrey = new Color(0.5f, 0.5f, 0.5f, 0.6f);
+
+        /// <summary>A hit's colour by its collision: 1, 2, 3 and later in their colours; 0 (rejected) grey (-1, not segmented, is not drawn by it).</summary>
+        public static Color SlotColour(int slot) => slot >= 1 ? SlotColours[Mathf.Min(slot, SlotColours.Length) - 1] : UnsegmentedGrey;
+
         /// <summary>How many hits lie in no part of the detector: left out, or drawn grey if what is outside is asked for (EventDrawing).</summary>
         public int InNoPart { get; private set; }
         /// <summary>How many hits lie in a part of the detector that holds no sensitive detector: passive material (drawn or not, as <see cref="EventDrawing.PassiveMaterial"/> says).</summary>
@@ -53,7 +65,7 @@ namespace RootView.Rendering
         [Tooltip("How strongly a hit shows where the detector is in front of it. 0: not at all.")]
         [SerializeField, Range(0f, 1f)] private float hiddenOpacity = 0.5f;
         [Tooltip("Show every hit, whatever the clock says.")]
-        [SerializeField, HideInInspector] private bool allHits; // the player's: set from ROOT > Viewer > Player
+        [SerializeField, HideInInspector] private bool allHits; // off while the player shows the hits as its clock reaches them (the whole event is its end, EventPlayer.End)
 
         public float Size { get => size; set { size = Mathf.Clamp(value, 2f, 24f); Rebuild(); } }
         public HitColour ColourBy { get => colourBy; set { colourBy = value; Rebuild(); } }
@@ -242,6 +254,10 @@ namespace RootView.Rendering
 
             // The stages told apart (StageColours): the reconstruction held against the simulation once per event.
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
+            // The reconstruction's own segmentation into collisions, when the file holds one: a colour
+            // per collision of the reconstructed hits, grey for what it rejected.
+            Verdict verdict = Verdict.Of(current);
+            if (verdict != null && !verdict.HasSegmentation) verdict = null;
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -267,15 +283,22 @@ namespace RootView.Rendering
                         break;
                 }
                 if (ColourOverride.a > 0) colour = ColourOverride;
+                // the collision a reconstructed hit was put in (rejected: grey); a hit the segmentation does not hold keeps its colour
+                int slot = verdict != null && table.Stage[i] == Stage.Reconstruction ? verdict.SlotOf(current, i) : -1;
                 bool missed = false;
                 if (quality != null)
                 {
                     // a colour of the legend switched off: what was reconstructed that well, or what was missed
-                    if (table.Stage[i] == Stage.Reconstruction && quality.Compared && !StageColours.Shows(quality.OfHit(i))) continue;
+                    if (table.Stage[i] == Stage.Reconstruction && quality.HitsCompared && !StageColours.Shows(quality.OfHit(i))) continue;
                     if (!StageColours.ShowMissed && quality.HitMissed(i)) continue;
-                    colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null);
+                    // a simulated hit of what was merged into the event from another source (background)
+                    bool background = owned && table.Stage[i] != Stage.Reconstruction && particles.IsBackground(particle);
+                    if (background && !StageColours.ShowBackground) continue;
+                    colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null, quality.HitsCompared, background);
                     missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
                 }
+                // the collision before how well the hit was reconstructed
+                if (slot >= 0) colour = SlotColour(slot);
                 int inPart = placing ? ExplodedPlaces.PartOfHit(current, detector, i) : -1;
                 bool inNoPart = placing && inPart < 0;
                 if (placing && inPart >= 0 && inPart < partCount && !measures[inPart])

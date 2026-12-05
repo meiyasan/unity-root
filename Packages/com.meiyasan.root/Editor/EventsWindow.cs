@@ -50,7 +50,7 @@ namespace RootView.EditorTools
         private int readEvents { get => Mathf.Max(1, Kept.ReadEvents); set => Kept.ReadEvents = value; }
         private bool replaceOnRead { get => Kept.ReadReplace; set => Kept.ReadReplace = value; }
         [SerializeField] private int preset;
-        [SerializeField] private bool showScoring, showBeams, showCollections = true;
+        [SerializeField] private bool showBeams, showCollections = true;
         private string geant4Config;
         private Vector2 scroll;
 

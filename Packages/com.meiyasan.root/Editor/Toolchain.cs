@@ -82,8 +82,6 @@ namespace RootView.EditorTools
                        Purpose = "produces reconstruction output to display (optional)" },
             new Spec { Key = "ddsim", Executable = "ddsim", Purpose = "produces simulation output to display (optional)" },
             new Spec { Key = "npsim", Executable = "npsim", Purpose = "produces simulation output to display (optional)" },
-            new Spec { Key = "docker", Executable = "docker", VersionArgs = new[] { "--version" },
-                       Purpose = "runs an experiment's software container (optional)" },
         };
 
         private static Dictionary<string, Tool> tools;
@@ -501,8 +499,8 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// The version number out of whatever a tool prints: "6.39.01", "cmake version 3.30.3",
-        /// "Docker version 29.7.2, build ...". ROOT writes patch levels with a slash on older
+        /// The version number out of whatever a tool prints: "6.39.01", "cmake version 3.30.3".
+        /// ROOT writes patch levels with a slash on older
         /// releases ("6.28/04"); that becomes a dot so the version can name a directory.
         /// </summary>
         private static string CleanVersion(string text)

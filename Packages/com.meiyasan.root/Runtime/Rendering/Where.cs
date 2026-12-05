@@ -3,7 +3,7 @@ namespace RootView.Rendering
     /// <summary>
     /// Where things are, as texts say it: every "see …" in a tooltip, a note or a message names its place
     /// with one of these, so a place that moves is renamed once and no text points at what is gone.
-    /// Four windows, each under the ROOT menu, each with its tabs; and the plots'.
+    /// Three windows under the ROOT menu, each made of sections; and the plots'.
     /// </summary>
     public static class Where
     {
@@ -27,7 +27,7 @@ namespace RootView.Rendering
         public const string Geant4Events = Geant4 + " > Events";
         public const string Geant4Gun = Geant4 + " > Gun";
         public const string Geant4Scoring = Geant4 + " > Scoring";
-        public const string Geant4Settings = Geant4 + " > Geant4";
+        public const string Geant4Simulation = Geant4 + " > Simulation";
 
         /// <summary>The experiment's own display: its files, its reconstruction.</summary>
         public const string EventDisplaySetup = EventDisplay + " > Setup";

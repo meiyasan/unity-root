@@ -75,7 +75,7 @@ namespace RootView.EditorTools
                 EditorPrefs.SetInt(IndexKey(was), EventPlayer.Index);
                 // the stages shown are the workspace's too: an experiment's file of reconstructed objects
                 // shows the reconstruction, and the user's own choice comes back with the user's events
-                EventFilter stages = EventFilter.Current;
+                EventFilter stages = EventFilter.Own;
                 EditorPrefs.SetString(StagesKey(was), $"{(stages.Generator ? 1 : 0)}{(stages.Simulation ? 1 : 0)}{(stages.Reconstruction ? 1 : 0)}");
             }
             catch (System.Exception failure)
@@ -111,9 +111,9 @@ namespace RootView.EditorTools
             string stagesShown = EditorPrefs.GetString(StagesKey(now), string.Empty);
             if (stagesShown.Length == 3)
             {
-                EventFilter.Current.Generator = stagesShown[0] == '1';
-                EventFilter.Current.Simulation = stagesShown[1] == '1';
-                EventFilter.Current.Reconstruction = stagesShown[2] == '1';
+                EventFilter.Own.Generator = stagesShown[0] == '1';
+                EventFilter.Own.Simulation = stagesShown[1] == '1';
+                EventFilter.Own.Reconstruction = stagesShown[2] == '1';
                 EventFilter.NotifyChanged();
             }
             else if (kept.Count > 0) PodioTools.ShowStagesHeld(kept);

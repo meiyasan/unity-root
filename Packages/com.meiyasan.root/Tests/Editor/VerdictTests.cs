@@ -1,0 +1,307 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using NUnit.Framework;
+using RootView.EditorTools;
+using RootView.Physics;
+using RootView.Rendering;
+using UnityEngine;
+using Event = RootView.Physics.Event;
+
+namespace RootView.Tests
+{
+    /// <summary>
+    /// What a reconstruction made of an event, as its file holds it beside the hits: the class of
+    /// physics it took the event for and the collision of each hit (a classifier's verdict), read
+    /// through a layout of names; the caption saying it; the hits coloured by collision. And which
+    /// collisions Fire chooses among: those that fill the detector.
+    /// </summary>
+    public sealed class VerdictTests
+    {
+        private static Particle Primary(int pdg, double charge, Vec3 momentum) => new Particle
+        {
+            Stage = Stage.Generator, Collection = "MCParticles", Pdg = pdg, Charge = charge, Mass = 0.13957, Status = ParticleStatus.Primary, Momentum = momentum, Parent = -1,
+        };
+
+        // An event with four reconstructed hits of one collection and two of another, and what a
+        // classifier wrote about it: its class (5, p = 0.87) and the collision of four of the hits.
+        private static Event Scored(EventValues values)
+        {
+            var b = new EventBuilder { Header = new EventHeader { Source = "builder.root", Entry = 4, Process = "DIS, Q² > 10 GeV²", Values = values } };
+            b.Add(Primary(211, 1, new Vec3(1, 0, 0)));
+            for (int i = 0; i < 4; i++)
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerHits", Id = i, Position = new Vec3(10 * (i + 1), 0, 0), Energy = 1e-4, Time = i, Particle = 0 });
+            for (int i = 0; i < 2; i++)
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloHits", Id = i, Position = new Vec3(100, 10 * i, 0), Energy = 0.1, Time = 5, Particle = 0 });
+            return b.Build();
+        }
+
+        private static EventValues Values() => new EventValues(new List<ValueColumn>
+        {
+            new ValueColumn { Collection = "Scores", Field = "physicsClass", Values = new double[] { 5 } },
+            new ValueColumn { Collection = "Scores", Field = "probability", Values = new double[] { 0.87 } },
+            new ValueColumn { Collection = "Scores", Field = "pFake", Values = new double[] { 0.02 } },
+            new ValueColumn
+            {
+                Collection = "Segmentation", Field = "slot", Values = new double[] { 1, 2, 0, 3 },
+                Of = new[]
+                {
+                    new ItemKey(ItemKind.Hit, "TrackerHits", 0), new ItemKey(ItemKind.Hit, "TrackerHits", 1),
+                    new ItemKey(ItemKind.Hit, "TrackerHits", 2), new ItemKey(ItemKind.Hit, "CaloHits", 1),
+                },
+            },
+        });
+
+        private static VerdictLayout Layout() => new VerdictLayout
+        {
+            ClassCollection = "Scores", ClassField = "physicsClass", ProbabilityField = "probability",
+            ClassNames = new[] { "c0", "c1", "c2", "c3", "c4", "DIS" },
+            SegmentationCollection = "Segmentation", SlotField = "slot",
+        };
+
+        [Test]
+        public void TheClassAndEachHitsCollisionAreReadThroughTheLayout()
+        {
+            Event e = Scored(Values());
+            Verdict v = Verdict.Of(e, Layout());
+            Assert.IsNotNull(v);
+            Assert.AreEqual("DIS", v.Class);
+            Assert.AreEqual(0.87, v.Probability, 1e-12);
+            Assert.AreEqual("Reconstructed as: DIS (p = 0.87)", v.Line);
+            CollectionAssert.AreEqual(new[] { 1, 2, 0, -1, -1, 3 }, new[] { v.SlotOf(e, 0), v.SlotOf(e, 1), v.SlotOf(e, 2), v.SlotOf(e, 3), v.SlotOf(e, 4), v.SlotOf(e, 5) },
+                "by the hit's collection and number; a hit the segmentation does not hold is -1");
+
+            // a class without a name is said by its number
+            VerdictLayout unnamed = Layout();
+            unnamed.ClassNames = new string[0];
+            Assert.AreEqual("class 5", Verdict.Of(e, unnamed).Class);
+
+            // nothing of it: no verdict, so no label anywhere
+            Assert.IsNull(Verdict.Of(e, null), "no layout");
+            Assert.IsNull(Verdict.Of(Scored(null), Layout()), "no numbers in the file");
+            Assert.IsNull(Verdict.Of(Scored(new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Other", Values = new double[] { 1 } } })), Layout()),
+                "none of the layout's collections");
+        }
+
+        [Test]
+        public void ScoresGiveTheHighestClassAndPlainNumbersFollowTheHitsOrder()
+        {
+            // probabilities summing to one: as they are
+            (int best, double p) = Verdict.Highest(new[] { 0.1, 0.7, 0.2 });
+            Assert.AreEqual(1, best);
+            Assert.AreEqual(0.7, p, 1e-12);
+            // raw scores: through a softmax
+            (best, p) = Verdict.Highest(new[] { 0.0, 2.0, 0.0 });
+            Assert.AreEqual(1, best);
+            Assert.AreEqual(Math.Exp(2) / (Math.Exp(2) + 2), p, 1e-12);
+
+            var values = new EventValues(new List<ValueColumn>
+            {
+                new ValueColumn { Collection = "ClassScores", Values = new[] { 0.05, 0.05, 0.9 } },
+                new ValueColumn { Collection = "Segmentation", Values = new double[] { 2, 2, 1, 0, 1 } }, // tracker hits 0-3, then calorimeter hit 0
+            });
+            Event e = Scored(values);
+            var layout = new VerdictLayout
+            {
+                ClassCollection = "ClassScores", ClassNames = new[] { "a", "b", "upsilon" },
+                SegmentationCollection = "Segmentation", SegmentationHits = new[] { "TrackerHits", "CaloHits" },
+            };
+            Verdict v = Verdict.Of(e, layout);
+            Assert.AreEqual("upsilon", v.Class);
+            Assert.AreEqual(0.9, v.Probability, 1e-12);
+            CollectionAssert.AreEqual(new[] { 2, 2, 1, 0, 1, -1 }, new[] { v.SlotOf(e, 0), v.SlotOf(e, 1), v.SlotOf(e, 2), v.SlotOf(e, 3), v.SlotOf(e, 4), v.SlotOf(e, 5) });
+        }
+
+        [Test]
+        public void TheNumbersAreKeptWithTheEvent()
+        {
+            var stream = new MemoryStream();
+            EventIO.Write(stream, new[] { Scored(Values()), Scored(null) });
+            stream.Position = 0;
+            List<Event> back = EventIO.Read(stream);
+            Verdict v = Verdict.Of(back[0], Layout());
+            Assert.AreEqual("Reconstructed as: DIS (p = 0.87)", v.Line);
+            Assert.AreEqual(3, v.SlotOf(back[0], 5));
+            Assert.AreEqual(4, back[0].Header.Values.Find("Segmentation", "slot").Of.Length);
+            Assert.IsNull(back[1].Header.Values, "an event without them has none");
+            // and through what keeps a stage of an event: the hits are found by their names, not their places
+            Event reconstruction = EventMerge.StageOnly(back[0], Stage.Reconstruction);
+            Assert.AreEqual(3, Verdict.Of(reconstruction, Layout()).SlotOf(reconstruction, reconstruction.Hits.Count - 1));
+        }
+
+        [Test]
+        public void TheCaptionSaysTheProcessAndWhatTheReconstructionTookItFor()
+        {
+            VerdictLayout users = Verdict.Layout;
+            EventFilter usersFilter = EventFilter.Current;
+            EventFilter.Current = new EventFilter();
+            try
+            {
+                string view = OutreachDisplay.ViewDescription();
+                List<string> Lines(OutreachLook look, Event e)
+                {
+                    // the view and the stages shown are the user's Scene view's: left out of the comparison
+                    List<string> lines = OutreachDisplay.CaptionLines(look, e, 0);
+                    string stage = OutreachDisplay.StageDescription(e);
+                    lines.RemoveAll(line => (view.Length > 0 && line.Contains(view)) || (stage.Length > 0 && line.Contains(stage)));
+                    return lines;
+                }
+                Verdict.Layout = Layout();
+                var old = new OutreachLook { Lines = "{process}\n{runevent}" }; // written before there was a verdict
+                CollectionAssert.AreEqual(new[] { "Process: DIS, Q² > 10 GeV²", "Reconstructed as: DIS (p = 0.87)", "Event 4" }, Lines(old, Scored(Values())));
+                CollectionAssert.AreEqual(new[] { "Process: DIS, Q² > 10 GeV²", "Reconstructed as: DIS (p = 0.87)", "Event 4", "builder.root" }, Lines(new OutreachLook(), Scored(Values())));
+                CollectionAssert.AreEqual(new[] { "Process: DIS, Q² > 10 GeV²", "Event 4", "builder.root" }, Lines(new OutreachLook(), Scored(null)),
+                    "no verdict in the file: no line for it, empty or not");
+                Verdict.Layout = null;
+                CollectionAssert.AreEqual(new[] { "Process: DIS, Q² > 10 GeV²", "Event 4", "builder.root" }, Lines(new OutreachLook(), Scored(Values())),
+                    "an experiment without a classifier: nothing said of one");
+            }
+            finally
+            {
+                Verdict.Layout = users;
+                EventFilter.Current = usersFilter;
+            }
+        }
+
+        [Test]
+        public void HitsAreColouredByTheirCollisionAndGreyWhenRejected()
+        {
+            Assert.AreEqual(HitLayer.SlotColours[0], HitLayer.SlotColour(1));
+            Assert.AreEqual(HitLayer.SlotColours[1], HitLayer.SlotColour(2));
+            Assert.AreEqual(HitLayer.SlotColours[2], HitLayer.SlotColour(3));
+            Assert.AreEqual(HitLayer.SlotColours[2], HitLayer.SlotColour(7), "the third and later share a colour");
+            Assert.AreEqual(HitLayer.UnsegmentedGrey, HitLayer.SlotColour(0), "rejected");
+
+            var host = new GameObject("RootView test verdict hits") { hideFlags = HideFlags.HideAndDontSave };
+            var kept = new KeptSession();
+            VerdictLayout users = Verdict.Layout;
+            bool stages = StageColours.On;
+            try
+            {
+                StageColours.On = false;
+                EventSelection.Particle = -1;
+                EventDrawing.ShowHits = true;
+                EventFilter.Current = new EventFilter();
+                Verdict.Layout = null;
+                var layer = host.AddComponent<HitLayer>();
+                layer.AllHits = true;
+                EventQueue.Push(Scored(Values()));
+                Assert.AreEqual(6, layer.Hits);
+                Color[] plain = Colours(host);
+                for (int hit = 0; hit < 6; hit++)
+                    Assert.AreNotEqual(HitLayer.UnsegmentedGrey, plain[4 * hit], "no grey without a segmentation");
+
+                Verdict.Layout = Layout();
+                layer.Rebuild();
+                Color[] colours = Colours(host);
+                var expected = new[] { HitLayer.SlotColour(1), HitLayer.SlotColour(2), HitLayer.SlotColour(0), plain[12], plain[16], HitLayer.SlotColour(3) };
+                for (int hit = 0; hit < 6; hit++)
+                    Assert.AreEqual(expected[hit], colours[4 * hit], "hit " + hit + " (four corners each); one the segmentation does not hold keeps its colour");
+            }
+            finally
+            {
+                Verdict.Layout = users;
+                StageColours.On = stages;
+                UnityEngine.Object.DestroyImmediate(host);
+                kept.Dispose();
+            }
+        }
+
+        [Test]
+        public void WithTheStagesToldApartTheCollisionStillColoursTheReconstructedHitsAndLeavesTheSimulatedAlone()
+        {
+            var host = new GameObject("RootView test verdict stages") { hideFlags = HideFlags.HideAndDontSave };
+            var kept = new KeptSession();
+            VerdictLayout users = Verdict.Layout;
+            bool stages = StageColours.On;
+            try
+            {
+                StageColours.On = true;
+                EventSelection.Particle = -1;
+                EventDrawing.ShowHits = true;
+                EventFilter.Current = new EventFilter();
+                var b = new EventBuilder { Header = new EventHeader { Source = "builder.root", Entry = 4, Values = Values() } };
+                b.Add(Primary(211, 1, new Vec3(1, 0, 0)));
+                for (int i = 0; i < 4; i++)
+                    b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerHits", Id = i, Position = new Vec3(10 * (i + 1), 0, 0), Energy = 1e-4, Time = i, Particle = 0 });
+                for (int i = 0; i < 2; i++)
+                    b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloHits", Id = i, Position = new Vec3(100, 10 * i, 0), Energy = 0.1, Time = 5, Particle = 0 });
+                // what was simulated where the first tracker hits are: they are good
+                for (int i = 0; i < 2; i++)
+                    b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerSimHits", Id = i, Position = new Vec3(10 * (i + 1), 0, 0), Energy = 1e-4, Time = i, Particle = 0 });
+                Event e = b.Build();
+
+                Verdict.Layout = null;
+                var layer = host.AddComponent<HitLayer>();
+                layer.AllHits = true;
+                EventQueue.Push(e);
+                Assert.AreEqual(8, layer.Hits);
+                Color[] plain = Colours(host);
+                Verdict.Layout = Layout();
+                layer.Rebuild();
+                Color[] colours = Colours(host);
+                Assert.AreEqual(HitLayer.SlotColour(1), colours[0], "a hit reconstructed well: its collision's colour over the quality's");
+                Assert.AreEqual(HitLayer.SlotColour(2), colours[4]);
+                Assert.AreEqual(HitLayer.SlotColour(0), colours[8], "rejected: grey");
+                Assert.AreEqual(plain[12], colours[12], "not segmented: as the stages have it");
+                Assert.AreEqual(HitLayer.SlotColour(3), colours[20]);
+                Assert.AreEqual(plain[24], colours[24], "a simulated hit is left alone");
+                Assert.AreEqual(plain[28], colours[28]);
+                Assert.AreNotEqual(HitLayer.UnsegmentedGrey, colours[24], "a simulated hit is not grey");
+            }
+            finally
+            {
+                Verdict.Layout = users;
+                StageColours.On = stages;
+                UnityEngine.Object.DestroyImmediate(host);
+                kept.Dispose();
+            }
+        }
+
+        private static Color[] Colours(GameObject host)
+        {
+            foreach (MeshFilter f in host.GetComponentsInChildren<MeshFilter>(true))
+                if (f.sharedMesh != null && f.sharedMesh.name == "Hits") return f.sharedMesh.colors;
+            Assert.Fail("no hits drawn");
+            return null;
+        }
+
+        [Test]
+        public void FireChoosesCollisionsThatFillTheDetector()
+        {
+            // pT 1 GeV each; along the beam (η 3) or across it (η 0)
+            Event With(int across, int along, int entry)
+            {
+                var b = new EventBuilder { Header = new EventHeader { Entry = entry } };
+                for (int i = 0; i < across; i++) b.Add(Primary(211, 1, new Vec3(Math.Cos(i), Math.Sin(i), 0)));
+                for (int i = 0; i < along; i++) b.Add(Primary(211, 1, new Vec3(Math.Cos(i), Math.Sin(i), Math.Sinh(3))));
+                b.Add(Primary(22, 0, new Vec3(1, 0, 0))); // neutral: not a track
+                return b.Build();
+            }
+            (int tracks, double pt) = Collisions.Wide(With(2, 5, 0));
+            Assert.AreEqual(2, tracks);
+            Assert.AreEqual(2.0, pt, 1e-9);
+            Assert.IsTrue(Collisions.Lively(With(Collisions.WideTracks, 0, 0)));
+            Assert.IsFalse(Collisions.Lively(With(Collisions.WideTracks - 1, 9, 0)), "many tracks, but along the beams");
+
+            // two that fill it: first, the widest first; then the best of the others up to the least choice
+            var all = new List<Event>();
+            for (int i = 0; i < 10; i++) all.Add(With(i == 3 ? 5 : i == 7 ? 4 : i % 3, 6, i));
+            List<Event> pool = Collisions.Choice(all);
+            Assert.AreEqual(Collisions.LeastChoice, pool.Count, "too few fill the detector: the best-ranked others join them");
+            Assert.AreEqual(3, pool[0].Header.Entry);
+            Assert.AreEqual(7, pool[1].Header.Entry);
+            CollectionAssert.AreEqual(new[] { 3, 7, 2, 5, 8, 1 }, pool.ConvertAll(one => (int)one.Header.Entry), "then those with most wide tracks, in the file's order");
+
+            // many that fill it: only those
+            var many = new List<Event>();
+            for (int i = 0; i < 12; i++) many.Add(With(i < 8 ? 3 + i % 2 : 0, 0, i));
+            Assert.AreEqual(8, Collisions.Choice(many).Count);
+
+            // one wide track at least to join; none anywhere: all of them rather than none
+            var narrow = new List<Event> { With(3, 0, 0), With(0, 4, 1), With(1, 0, 2) };
+            CollectionAssert.AreEqual(new[] { 0, 2 }, Collisions.Choice(narrow).ConvertAll(one => (int)one.Header.Entry));
+            Assert.AreEqual(2, Collisions.Choice(new List<Event> { With(0, 3, 0), With(0, 2, 1) }).Count);
+        }
+    }
+}

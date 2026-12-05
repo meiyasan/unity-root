@@ -26,8 +26,8 @@ namespace RootView.EditorTools
         protected abstract GUIContent[] TabNames { get; }
         /// <summary>Draws a section's page.</summary>
         protected abstract void Page(int tab);
-        /// <summary>What stays above the sections, whatever is open; nothing by default.</summary>
-        protected virtual void TopRows() { }
+        /// <summary>What stays above the sections, whatever is open; nothing by default. True when it drew something.</summary>
+        protected virtual bool TopRows() => false;
 
         // Which sections are open: the first one, until the user opens or folds others. Kept with the window.
         [SerializeField] private List<bool> open = new List<bool>();
@@ -67,7 +67,7 @@ namespace RootView.EditorTools
         }
 
         private static readonly List<RootViewWindow> shown = new List<RootViewWindow>();
-        private static GUIStyle top, body;
+        private static GUIStyle top;
 
         protected virtual void OnEnable()
         {
@@ -106,24 +106,29 @@ namespace RootView.EditorTools
 
         private void OnGUI()
         {
+            // the scrollbar's strip is always there: the sections reach it, and the rows above stop where theirs do
+            float bar = GUI.skin.verticalScrollbar.fixedWidth + GUI.skin.verticalScrollbar.margin.horizontal;
             if (top == null)
             {
-                top = new GUIStyle { padding = new RectOffset(8, 8, 6, 2) };
-                body = new GUIStyle { padding = new RectOffset(10, 8, 6, 12) };
+                top = new GUIStyle { padding = new RectOffset(PanelStyle.BodyStyle.padding.left, PanelStyle.BodyStyle.padding.right + Mathf.RoundToInt(bar), 6, 2) };
             }
             if (titleContent.text != Title) titleContent = new GUIContent(Title, Purpose);
             if (EventPlayer.Playing || FireRun.Running || PodioTools.Reading || EventDisplayRun.Running) Repaint();
-            float room = Mathf.Max(100f, position.width - 14f);
+            float room = Mathf.Max(100f, position.width - bar);
             (float labelWas, bool wideWas) = PanelStyle.FitLabels(room);
+            float lineWas = PanelStyle.lineWidth;
+            PanelStyle.lineWidth = room - PanelStyle.BodyStyle.padding.horizontal;
             try
             {
                 EditorGUILayout.BeginVertical(top);
-                TopRows();
+                bool above = TopRows();
                 EditorGUILayout.EndVertical();
+                // what scrolls passes under a line, not flush under the rows that stay
+                if (above) PanelStyle.Rule();
                 GUIContent[] names = TabNames;
                 int opened = 0;
                 for (int i = 0; i < names.Length; i++) if (IsOpen(i)) opened++;
-                scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
+                scroll = EditorGUILayout.BeginScrollView(scroll, false, true, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
                 scroll.x = 0f; // up and down only
                 EditorGUILayout.BeginVertical(GUILayout.Width(room));
                 try
@@ -156,7 +161,7 @@ namespace RootView.EditorTools
                         if (!now) continue;
                         // a list fills the window only when its section is the one open
                         pageHeight = opened == 1 ? position.height : 0f;
-                        EditorGUILayout.BeginVertical(body);
+                        EditorGUILayout.BeginVertical(PanelStyle.BodyStyle);
                         Page(i);
                         EditorGUILayout.EndVertical();
                     }
@@ -173,6 +178,7 @@ namespace RootView.EditorTools
             {
                 EditorGUIUtility.labelWidth = labelWas;
                 EditorGUIUtility.wideMode = wideWas;
+                PanelStyle.lineWidth = lineWas;
             }
         }
 
@@ -181,7 +187,7 @@ namespace RootView.EditorTools
         internal static readonly System.Reflection.FieldInfo ParentField = typeof(EditorWindow).GetField("m_Parent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
 
         /// <summary>
-        /// Opens a window of RootView on a tab (the one it was on, if none is given). The first time it is
+        /// Opens a window of RootView on a section (the one it was on, if none is given). The first time it is
         /// put beside another window of RootView that is shown, else beside the Inspector; from then on it
         /// stays where the user docks it.
         /// </summary>

@@ -20,7 +20,7 @@ namespace RootView.Tests
         {
             "ROOT > Detectors", "ROOT > Detector,", "ROOT > Physics", "ROOT > Plots", "Detectors window", "Detector window", "Physics window",
             "Events window", "Physics > Source", "Physics > Filter", "Physics > Style", "Gun tab", "Magnets tab", "Fields tab", "Detector view overlay", "Magnet section", "speed slider", "Window > ROOT > Viewer",
-            "ROOT > Viewer > Player", "ROOT > Viewer > Physics", "ROOT > Viewer > Display", "ROOT > Viewer > Camera", "ROOT > Viewer > Detector", "Window > ROOT > Plot", "Player's Stages row", "ROOT > Data Display", "Data Display",
+            "ROOT > Viewer > Player", "ROOT > Viewer > Physics", "ROOT > Viewer > Display", "ROOT > Viewer > Camera", "ROOT > Viewer > Detector", "Window > ROOT > Plot", "Player's Stages row", "ROOT > Data Display", "Data Display", "Geant4 Viewer > Geant4",
         };
 
         [Test]
@@ -257,6 +257,80 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void AReconstructedHitIsNotJudgedWhereNoHitOfItsCollectionStandsForAnythingSimulated()
+        {
+            var was = RecoQuality.NoiseIn;
+            try
+            {
+                RecoQuality.NoiseIn = name => name == "NoisyHits";
+                var b = new EventBuilder();
+                b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+                // the tracker's simulation is in the file; the calorimeter's is not (only its reconstruction was kept)
+                b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerSim", Position = new Vec3(10, 0, 0), Particle = 0, CellId = 7 });
+                int onTrack = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerRec", Position = new Vec3(10, 0, 0), Particle = -1 });
+                int ghost = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerRec", Position = new Vec3(-50, -50, -50), Particle = -1 });
+                int[] calorimeter =
+                {
+                    b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloRec", Position = new Vec3(200, 0, 0), Particle = -1, CellId = 8 }),
+                    b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloRec", Position = new Vec3(0, 200, 0), Particle = -1, CellId = 9 }),
+                };
+                int noise = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "NoisyHits", Position = new Vec3(-60, 60, 0), Particle = -1 });
+                RecoQuality q = RecoQuality.Compare(b.Build());
+
+                Assert.That(q.Compared, Is.True);
+                Assert.That(q.OfHit(onTrack), Is.EqualTo(Reconstructed.Good));
+                Assert.That(q.OfHit(ghost), Is.EqualTo(Reconstructed.Wrong), "its collection's other hit stands for something simulated");
+                foreach (int h in calorimeter)
+                    Assert.That(q.OfHit(h), Is.EqualTo(Reconstructed.Unknown), "nothing of its detector's simulation in the event to compare it with");
+                Assert.That(q.OfHit(noise), Is.EqualTo(Reconstructed.Noise), "a collection that holds noise keeps it");
+                Assert.That((q.Good, q.Ambiguous, q.Wrong, q.Noise, q.NotJudged), Is.EqualTo((1, 0, 1, 1, 2)), "what is not judged is counted apart");
+                Assert.That(q.Tracks(Reconstructed.Unknown), Is.Zero, "hits, not tracks");
+                UnityEngine.Color shown = RootView.Rendering.StageColours.Of(q.OfHit(calorimeter[0]), q.HitsCompared);
+                Assert.That(shown, Is.EqualTo(RootView.Rendering.StageColours.NotJudged), "drawn in the colour of what is not judged, not in the wrong one");
+            }
+            finally
+            {
+                RecoQuality.NoiseIn = was;
+            }
+        }
+
+        [Test]
+        public void AReconstructedTrackIsJudgedByItsLinksAndNotJudgedWhereItsCollectionHasNone()
+        {
+            RecoQuality q = RecoQuality.Compare(JudgedTracks());
+            Assert.That(q.Compared, Is.True);
+            Assert.That(q.OfTrack(0), Is.EqualTo(Reconstructed.Good), "linked to one particle");
+            Assert.That(q.OfTrack(1), Is.EqualTo(Reconstructed.Ambiguous), "linked to two");
+            Assert.That(q.OfTrack(2), Is.EqualTo(Reconstructed.Wrong), "linked to none, where its collection's other tracks are");
+            Assert.That(q.OfTrack(3), Is.EqualTo(Reconstructed.Unknown), "a collection the file links none of: nothing to compare it with");
+            Assert.That((q.Tracks(Reconstructed.Good), q.Tracks(Reconstructed.Ambiguous), q.Tracks(Reconstructed.Wrong), q.Tracks(Reconstructed.Unknown)), Is.EqualTo((1, 1, 1, 1)));
+            Assert.That((q.Good, q.Ambiguous, q.Wrong, q.NotJudged), Is.EqualTo((1, 1, 1, 1)), "what is not judged is counted apart");
+        }
+
+        /// <summary>
+        /// Two particles and four reconstructed tracks, each with a line of two points: one linked to a particle,
+        /// one to both, one to none in the same collection, and one in a collection with no links at all.
+        /// </summary>
+        internal static Event JudgedTracks()
+        {
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = -211, Charge = -1, Status = ParticleStatus.Primary, Momentum = new Vec3(0, 1, 0), Parent = -1 });
+            string[] collections = { "Tracks", "Tracks", "Tracks", "Projections" };
+            for (int t = 0; t < collections.Length; t++)
+            {
+                b.Add(new Track { Stage = Stage.Reconstruction, Collection = collections[t], QOverP = 1, FirstPoint = -1 });
+                for (int k = 0; k < 2; k++)
+                    b.Add(new TrackPoint { Stage = Stage.Reconstruction, Collection = collections[t], Position = new Vec3(10 * t, 20 * k, 0), Time = 10 * t + k, PathLength = 20 * k, Owner = new ItemRef(ItemKind.Track, t) });
+            }
+            void Link(int track, int particle) => b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackAssociations", From = new ItemRef(ItemKind.Track, track), To = new ItemRef(ItemKind.Particle, particle), Weight = 1 });
+            Link(0, 0);
+            Link(1, 0);
+            Link(1, 1);
+            return b.Build();
+        }
+
+        [Test]
         public void WithNoSimulationAReconstructionIsNotJudged()
         {
             var b = new EventBuilder();
@@ -282,10 +356,98 @@ namespace RootView.Tests
                 Assert.That(StageColours.Over(style, Stage.Reconstruction, Reconstructed.Wrong).r, Is.EqualTo(StageColours.Wrong.r));
                 Assert.That(StageColours.Over(style, Stage.Reconstruction, Reconstructed.Ambiguous).g, Is.EqualTo(StageColours.Ambiguous.g));
                 Assert.That(StageColours.Over(style, Stage.Reconstruction, Reconstructed.Good).g, Is.EqualTo(StageColours.Good.g));
+                Assert.That(StageColours.Over(style, Stage.Reconstruction, Reconstructed.Unknown, true, true).b, Is.EqualTo(StageColours.NotJudged.b), "not judged, in an event held against its simulation: its own colour, hits and tracks alike");
+                Assert.That(StageColours.Over(style, Stage.Reconstruction, Reconstructed.Unknown).g, Is.EqualTo(StageColours.Good.g), "with nothing to hold it against: the reconstruction's plain colour");
                 StageColours.On = false;
                 Assert.That(StageColours.Over(style, Stage.Generator), Is.EqualTo(style));
             }
             finally { StageColours.On = was; }
+        }
+
+        // ---- background merged into an event, apart from the event's own ----------------------------
+
+        [Test]
+        public void WhatStandsOnlyForBackgroundIsBackgroundNeitherGoodNorWrongNorMissed()
+        {
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 11, Charge = -1, Status = ParticleStatus.Primary, Momentum = new Vec3(0, 1, 0), Parent = -1, Source = 1 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = -211, Charge = -1, Status = ParticleStatus.Primary, Momentum = new Vec3(0, 0, 1), Parent = -1 });
+            b.Add(new Particle { Stage = Stage.Simulation, Collection = "MCParticles", Pdg = 11, Charge = -1, Status = ParticleStatus.Secondary, Momentum = new Vec3(0, 0, -1), Parent = 1, Source = 1 });
+            // simulated: the event's own, the background's, both together, and some of each nothing reconstructs
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(10, 0, 0), Particle = 0 });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 30, 0), Particle = 1 });
+            int backgroundUnseen = b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 60, 0), Particle = 1 });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 90, 0), Particle = 2 });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 90.2, 0), Particle = 1 });
+            int ownUnseen = b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 0, 120), Particle = 0 });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "CaloSim", Position = new Vec3(200, 0, 0), Particle = 1, CellId = 5 });
+            // a background particle with hits enough for a track, and none
+            for (int k = 0; k < 3; k++) b.Add(new Hit { Stage = Stage.Simulation, Collection = "Sim", Position = new Vec3(0, 0, -200 - 10 * k), Particle = 3 });
+            // reconstructed: on the event's own, on the background's, where both are, only near the background's, in the background's cell, and where nothing is
+            int good = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(10.1, 0, 0), Particle = -1 });
+            int onBackground = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(0, 30.1, 0), Particle = -1 });
+            int shared = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(0, 90.1, 0), Particle = -1 });
+            int nearBackground = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(0, 32, 0), Particle = -1 });
+            int inCell = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloRec", Position = new Vec3(205, 0, 0), Particle = -1, CellId = 5 });
+            int ghost = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "Rec", Position = new Vec3(-50, -50, -50), Particle = -1 });
+            // tracks: one of the background alone, one of the event's own, one of both
+            for (int t = 0; t < 3; t++) b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Tracks", QOverP = 1, FirstPoint = -1 });
+            void Link(int track, int particle) => b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackAssociations", From = new ItemRef(ItemKind.Track, track), To = new ItemRef(ItemKind.Particle, particle), Weight = 1 });
+            Link(0, 1);
+            Link(1, 0);
+            Link(2, 0);
+            Link(2, 1);
+            Event e = b.Build();
+            Assert.That((e.HasBackground, e.BackgroundParticles), Is.EqualTo((true, 2)));
+            RecoQuality q = RecoQuality.Compare(e);
+
+            Assert.That(q.OfHit(good), Is.EqualTo(Reconstructed.Good));
+            Assert.That(q.OfHit(onBackground), Is.EqualTo(Reconstructed.Background), "it stands only for the background");
+            Assert.That(q.OfHit(shared), Is.EqualTo(Reconstructed.Ambiguous), "the event's own is there too");
+            Assert.That(q.OfHit(nearBackground), Is.EqualTo(Reconstructed.Background), "only near the background's, and nothing of the event's own");
+            Assert.That(q.OfHit(inCell), Is.EqualTo(Reconstructed.Background), "the background's cell");
+            Assert.That(q.OfHit(ghost), Is.EqualTo(Reconstructed.Wrong), "nothing at all there: still a mistake");
+            Assert.That(q.HitMissed(backgroundUnseen), Is.False, "what the background left is never missed");
+            Assert.That(q.HitMissed(ownUnseen), Is.True);
+            Assert.That(q.ParticleMissed(3), Is.False, "a background particle without a track is not missed");
+            Assert.That(q.Missed, Is.EqualTo(1));
+            Assert.That((q.OfTrack(0), q.OfTrack(1), q.OfTrack(2)), Is.EqualTo((Reconstructed.Background, Reconstructed.Good, Reconstructed.Ambiguous)));
+            Assert.That(q.Tracks(Reconstructed.Background), Is.EqualTo(1));
+            Assert.That((q.Good, q.Ambiguous, q.Wrong, q.Background), Is.EqualTo((2, 2, 1, 4)), "hits and tracks together");
+            Assert.That((q.HasBackground, q.BackgroundParticles, q.BackgroundHits), Is.EqualTo((true, 2, 7)));
+        }
+
+        [Test]
+        public void TheBackgroundHasAColourOfItsOwnAtEveryStageAndOneSwitch()
+        {
+            bool was = StageColours.On;
+            try
+            {
+                var style = new UnityEngine.Color(0.2f, 0.4f, 0.9f, 0.5f);
+                StageColours.On = true;
+                foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+                {
+                    UnityEngine.Color c = StageColours.Over(style, stage, Reconstructed.Unknown, true, false, background: true);
+                    Assert.That((c.r, c.g, c.b, c.a), Is.EqualTo((StageColours.Background.r, StageColours.Background.g, StageColours.Background.b, style.a)), stage + ": the background's colour, the style's opacity");
+                }
+                Assert.That(StageColours.Of(Reconstructed.Background, true), Is.EqualTo(StageColours.Background));
+                Assert.That(StageColours.Over(style, Stage.Simulation), Is.EqualTo(style), "the event's own simulation keeps the style's");
+                StageColours.On = false;
+                Assert.That(StageColours.Over(style, Stage.Simulation, background: true), Is.EqualTo(style), "stages not told apart: the style's");
+
+                StageColours.ShowAll();
+                StageColours.ShowBackground = false;
+                Assert.That((StageColours.Shows(Reconstructed.Background), StageColours.AnyHidden), Is.EqualTo((false, true)));
+                Assert.That(StageColours.Shows(Reconstructed.Unknown), Is.True, "not judged stays");
+                StageColours.ShowAll();
+                Assert.That(StageColours.ShowBackground, Is.True);
+            }
+            finally
+            {
+                StageColours.On = was;
+                StageColours.ShowAll();
+            }
         }
     }
 }

@@ -264,6 +264,8 @@ namespace RootView.EditorTools
                 if (EditorApplication.isPlaying) return volume;
                 // the volume draws the isolines and the haze: with neither, it is not drawn (the field lines are their own)
                 bool volumeShown = s.Show && (s.Isolines || s.Look != (int)FieldLook.Isolines);
+                // the outreach look leaves the field out of its picture unless asked to show it (its Magnetic field switch)
+                if (renderer.GetComponent<OutreachDisplay>() is OutreachDisplay outreach && outreach.On && !outreach.Look.Field) volumeShown = false;
                 if (volume.Visible != volumeShown) volume.Visible = volumeShown;
                 if (!Mathf.Approximately(volume.Opacity, s.Opacity)) volume.Opacity = s.Opacity;
                 FieldLook wantedLook = !s.Isolines && s.Look == (int)FieldLook.Both ? FieldLook.Haze : (FieldLook)s.Look;

@@ -132,6 +132,48 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void EachParticlesSourceIsKeptAndALayoutWithoutItIsTheEventsOwn()
+        {
+            var builder = new EventBuilder();
+            builder.Add(Primary(211, 1, 0.13957, Along(1, 0, 0)));
+            Particle merged = Primary(11, -1, 0.000511, Along(0, 1, 0));
+            merged.Source = 3;
+            builder.Add(merged);
+            var stream = new MemoryStream();
+            EventIO.Write(stream, new[] { builder.Build() });
+            stream.Position = 0;
+            Event back = EventIO.Read(stream)[0];
+            Assert.That((back.Particles.Source[0], back.Particles.Source[1]), Is.EqualTo(((byte)0, (byte)3)));
+            Assert.That((back.HasBackground, back.BackgroundParticles), Is.EqualTo((true, 1)));
+
+            // Layout 3, as the bridge wrote it before: no source; every particle the event's own.
+            var old = new MemoryStream();
+            using (var w = new BinaryWriter(old, Encoding.UTF8, true))
+            {
+                w.Write(0x56455652u);
+                w.Write(3);
+                w.Write(1);
+                w.Write(3L); w.Write(4L); w.Write("old"); w.Write(5L); w.Write(0.0); w.Write("dis"); w.Write(6L);
+                w.Write(1); w.Write("MCParticles");
+                w.Write(1); // one particle
+                w.Write((byte)Stage.Generator); w.Write(0); w.Write(0L);
+                w.Write(1001); w.Write(-1.0); w.Write(0.000511); w.Write((byte)ParticleStatus.Primary);
+                for (int k = 0; k < 6; k++) w.Write(0.0); // vertex, momentum
+                w.Write(0.0); // time
+                for (int k = 0; k < 3; k++) w.Write(0.0); // endpoint
+                w.Write(false); w.Write(-1);
+                for (int table = 0; table < 5; table++) w.Write(0);
+                w.Write(0); // values
+            }
+            old.Position = 0;
+            Event read = EventIO.Read(old)[0];
+            Assert.That(read.Particles.Count, Is.EqualTo(1));
+            Assert.That(read.Particles.Pdg[0], Is.EqualTo(1001));
+            Assert.That(read.Particles.Source[0], Is.EqualTo(0));
+            Assert.That(read.HasBackground, Is.False);
+        }
+
+        [Test]
         public void TheCaptionSaysWhatIsKnownAndLeavesOutTheRest()
         {
             // The caption names the stage when the filter shows one alone; with every stage on (a fresh
@@ -152,12 +194,12 @@ namespace RootView.Tests
                 var look = new OutreachLook { Process = "DIS, Q² > 10 GeV²" };
                 var gun = new EventBuilder { Header = new EventHeader { Source = "Particle gun", Entry = 7 } };
                 gun.Add(Primary(211, 1, 0.13957, Along(1, 0, 0)));
-                CollectionAssert.AreEqual(new[] { "DIS, Q² > 10 GeV²", "Event 7", "Particle gun" }, Lines(look, gun.Build()),
+                CollectionAssert.AreEqual(new[] { "Process: DIS, Q² > 10 GeV²", "Event 7", "Particle gun" }, Lines(look, gun.Build()),
                     "the process from the panel, no run, no date: their lines are left out");
 
                 var file = new EventBuilder { Header = new EventHeader { Run = 12, Number = 345, Source = "/data/collider/dis_18x275.root", Entry = 2, Process = "J/ψ photoproduction", Timestamp = 1700000000 } };
                 file.Add(Primary(211, 1, 0.13957, Along(1, 0, 0)));
-                CollectionAssert.AreEqual(new[] { "J/ψ photoproduction", "Run 12  ·  Event 345", "2023-11-14  22:13:20 UTC", "dis_18x275.root" }, Lines(look, file.Build()),
+                CollectionAssert.AreEqual(new[] { "Process: J/ψ photoproduction", "Run 12  ·  Event 345", "2023-11-14  22:13:20 UTC", "dis_18x275.root" }, Lines(look, file.Build()),
                     "the event's own process wins; the file by its name");
 
                 CollectionAssert.IsEmpty(Lines(new OutreachLook(), Event.Empty), "nothing shown, nothing said");

@@ -190,7 +190,9 @@ namespace RootView.EditorTools
         }
 
         // The fixed columns of a part's row, kept narrow enough for a docked window.
-        private const float SystemWidth = 96f, FieldMaxWidth = 64f, WhatWidth = 140f;
+        private const float FieldMaxWidth = 64f, WhatWidth = 140f;
+        // narrower in a narrow window: the parts' names keep the room
+        private static float SystemWidth => PanelStyle.LineWidth < 340f ? 76f : 96f;
 
         private void DrawRest(DetectorRenderer renderer, DetectorBundle bundle, DetectorRenderer.Report report, bool hosted, bool first = false)
         {
@@ -312,7 +314,8 @@ namespace RootView.EditorTools
                     SceneView.RepaintAll();
                 }
                 bool nowOpen = volume.NodeCount > 0 ? GUILayout.Toggle(isOpen, GUIContent.none, EditorStyles.foldout, GUILayout.Width(14)) : isOpen;
-                if (volume.NodeCount == 0) GUILayout.Space(18);
+                // without daughters, the arrow's room as the arrow takes it (its margins too): every row as tall
+                if (volume.NodeCount == 0) GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.foldout, GUILayout.Width(14));
                 if (nowOpen != isOpen)
                 {
                     if (nowOpen) open.Add(path);
@@ -498,7 +501,7 @@ namespace RootView.EditorTools
                             else open.Remove(here);
                         }
                     }
-                    else GUILayout.Space(18);
+                    else GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.foldout, GUILayout.Width(14)); // the arrow's room: every row as tall
                     Swatch(daughter.Rgba);
                     string nodeName = bundle.Name(node.Name);
                     if (GUILayout.Button(new GUIContent(nodeName, nodeName), selectedPath == here ? rowSelected : row, GUILayout.MinWidth(40))) Select(here, (int)node.Volume, nodeIndex);
@@ -869,6 +872,9 @@ namespace RootView.EditorTools
         }
 
         // The outreach display: on, towers, cones, its settings.
+        /// <summary>What the outreach look's clean collision does, for its switches.</summary>
+        public const string MajesticTip = "The event as a clean collision: a bright point where it happens, the particles leaving it as clear, wider tracks with their hits, the towers and the beams; showers, curling low-momentum tracks, background and the reconstruction left out. Its own filter stands in for yours; off, yours is back as it was.";
+
         public static void OutreachRow(bool settingsButton = true)
         {
             OutreachDisplay display = OutreachTools.Current;
@@ -879,12 +885,13 @@ namespace RootView.EditorTools
             var pills = new List<PanelStyle.Pill>
             {
                 PanelStyle.Pill.Switch("On", "The events as experiments show them to the public: on black, the detector as glass, tracks in one colour, a logo and a caption. One stage at a time.", on, () => { OutreachTools.Switch(!on); SceneView.RepaintAll(); }),
+                PanelStyle.Pill.Switch("Majestic", MajesticTip, on && look.Majestic, () => { look.Majestic = !look.Majestic; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
                 PanelStyle.Pill.Switch(on && drawn != null && towers ? $"Towers ({drawn.Towers})" : "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", on && towers, () => { look.Towers = !look.Towers; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
                 PanelStyle.Pill.Switch(on && drawn != null && cones ? $"Cones ({drawn.Jets})" : "Cones", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", on && cones, () => { look.Jets = !look.Jets; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
                 PanelStyle.Pill.Switch("Attract", "Attract mode: the simulated events kept, played one after another in a random order, in the outreach look with towers and cones, each in the time given, then the next. The view is left as it is. A pause, End or a choice of what happens at the end ends it; off, everything is as it was.",
                     AttractMode.On, () => { AttractMode.Switch(!AttractMode.On); SceneView.RepaintAll(); }, RootView.Physics.EventPlayer.Events.Count > 0),
             };
-            // the look's settings in the Inspector (the ROOT window has them on a tab of its own)
+            // the look's settings in the Inspector (the Event Display has them in its Outreach section)
             if (settingsButton)
                 pills.Add(PanelStyle.Pill.MenuButton("Settings", "The outreach look: colours, logo, caption, towers and cones, in the Inspector.", () =>
                 {

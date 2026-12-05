@@ -98,7 +98,7 @@ namespace RootView.EditorTools
             keepTime.RegisterValueChangedCallback(e => EventPlayer.KeepTime = e.newValue);
             playRow.Add(keepTime);
             // The slow-down, in steps of ten: the coarse factor; the slider is the fine one.
-            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value at the top of " + Where.EventDisplay + ".";
+            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value in " + Where.EventDisplayStyle + ".";
             var slowDowns = new List<string>();
             foreach (double perNs in EventPlayer.SlowDownsPerNs) slowDowns.Add(EventPlayer.SlowDownText(perNs));
             var slow = new DropdownField(slowDowns, EventPlayer.SlowDownIndex) { tooltip = slowTip };

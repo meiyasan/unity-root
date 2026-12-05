@@ -70,7 +70,7 @@ namespace RootView.Physics
                     {
                         Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                         Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i],
-                        Parent = Index(particleMap, p.Parent[i]),
+                        Parent = Index(particleMap, p.Parent[i]), Source = p.Source[i],
                     });
             TrackPointTable tp = e.TrackPoints;
             for (int i = 0; i < tp.Count; i++)
@@ -118,6 +118,121 @@ namespace RootView.Physics
             return builder.Build();
         }
 
+        /// <summary>
+        /// An event of the gun simulated here with each primary once, as a file of the experiment's holds it:
+        /// after <see cref="Combine"/> the generator's primary (the event's own, of the stage Generator) and
+        /// the simulation's copy of it (stage Simulation, without a parent) are two particles. Each copy is
+        /// paired with its generator particle — in their order when the pdg and momentum of each pair agree,
+        /// else by pdg and the closest momentum (a simulation that left out a particle it did not know) — and
+        /// gives it where it ended; then it goes, and whatever referred to it (a secondary's parent, a hit, a
+        /// track point, a link) refers to the generator particle. A copy without a pair stays as it is. The
+        /// event is not changed; one without copies comes back as it is.
+        /// </summary>
+        public static Event FoldPrimaries(Event e)
+        {
+            ParticleTable p = e.Particles;
+            var generated = new System.Collections.Generic.List<int>();
+            var simulated = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < p.Count; i++)
+            {
+                if (p.Source[i] != 0 || p.Status[i] != ParticleStatus.Primary) continue;
+                if (p.Stage[i] == Stage.Generator) generated.Add(i);
+                else if (p.Stage[i] == Stage.Simulation && p.Parent[i] < 0) simulated.Add(i);
+            }
+            if (generated.Count == 0 || simulated.Count == 0) return e;
+
+            bool Close(Vec3 a, Vec3 b)
+            {
+                double scale = Math.Max(1e-12, Math.Max(a.Magnitude, b.Magnitude));
+                return (a - b).Magnitude <= 1e-6 * scale;
+            }
+            var copyOf = new int[p.Count]; // the generator particle a copy folds into, else -1
+            for (int i = 0; i < copyOf.Length; i++) copyOf[i] = -1;
+            bool inOrder = generated.Count == simulated.Count;
+            for (int k = 0; inOrder && k < simulated.Count; k++)
+                inOrder = p.Pdg[generated[k]] == p.Pdg[simulated[k]] && Close(p.Momentum[generated[k]], p.Momentum[simulated[k]]);
+            if (inOrder)
+                for (int k = 0; k < simulated.Count; k++) copyOf[simulated[k]] = generated[k];
+            else
+            {
+                var taken = new bool[p.Count];
+                foreach (int s in simulated)
+                {
+                    int best = -1;
+                    double nearest = double.MaxValue;
+                    foreach (int g in generated)
+                    {
+                        if (taken[g] || p.Pdg[g] != p.Pdg[s]) continue;
+                        double d = (p.Momentum[g] - p.Momentum[s]).Magnitude;
+                        if (d < nearest) { nearest = d; best = g; }
+                    }
+                    if (best < 0) continue;
+                    taken[best] = true;
+                    copyOf[s] = best;
+                }
+            }
+
+            // the particles kept, renumbered; a copy's references go to its generator particle
+            var map = new int[p.Count];
+            int next = 0;
+            for (int i = 0; i < p.Count; i++) map[i] = copyOf[i] >= 0 ? -1 : next++;
+            for (int i = 0; i < p.Count; i++) if (copyOf[i] >= 0) map[i] = map[copyOf[i]];
+            var endOf = new int[p.Count]; // the copy whose end a generator particle takes
+            for (int i = 0; i < endOf.Length; i++) endOf[i] = -1;
+            for (int i = 0; i < p.Count; i++) if (copyOf[i] >= 0) endOf[copyOf[i]] = i;
+            int Particle(int i) => i >= 0 && i < map.Length ? map[i] : -1;
+            ItemRef Ref(ItemRef r) => r.IsValid && r.Kind == ItemKind.Particle ? (Particle(r.Index) is int at && at >= 0 ? new ItemRef(ItemKind.Particle, at) : ItemRef.None) : r;
+
+            var builder = new EventBuilder { Header = e.Header };
+            for (int i = 0; i < p.Count; i++)
+            {
+                if (copyOf[i] >= 0) continue;
+                int end = endOf[i];
+                builder.Add(new Particle
+                {
+                    Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
+                    Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i],
+                    Endpoint = end >= 0 ? p.Endpoint[end] : p.Endpoint[i], HasEndpoint = end >= 0 ? p.HasEndpoint[end] : p.HasEndpoint[i],
+                    Parent = Particle(p.Parent[i]), Source = p.Source[i],
+                });
+            }
+            TrackPointTable tp = e.TrackPoints;
+            for (int i = 0; i < tp.Count; i++)
+                builder.Add(new TrackPoint
+                {
+                    Stage = tp.Stage[i], Collection = e.CollectionName(ItemKind.TrackPoint, i), Id = tp.Id[i], Position = tp.Position[i], Momentum = tp.Momentum[i],
+                    HasMomentum = tp.HasMomentum[i], Time = tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]),
+                });
+            HitTable h = e.Hits;
+            for (int i = 0; i < h.Count; i++)
+                builder.Add(new Hit
+                {
+                    Stage = h.Stage[i], Collection = e.CollectionName(ItemKind.Hit, i), Id = h.Id[i], Position = h.Position[i], Energy = h.Energy[i], Time = h.Time[i],
+                    CellId = h.CellId[i], Particle = Particle(h.Particle[i]),
+                });
+            ClusterTable c = e.Clusters;
+            for (int i = 0; i < c.Count; i++)
+                builder.Add(new Cluster
+                {
+                    Stage = c.Stage[i], Collection = e.CollectionName(ItemKind.Cluster, i), Id = c.Id[i], Position = c.Position[i], Energy = c.Energy[i], Time = c.Time[i], Size = c.Size[i],
+                });
+            TrackTable t = e.Tracks;
+            for (int i = 0; i < t.Count; i++)
+                builder.Add(new Track
+                {
+                    Stage = t.Stage[i], Collection = e.CollectionName(ItemKind.Track, i), Id = t.Id[i], QOverP = t.QOverP[i], Theta = t.Theta[i], Phi = t.Phi[i],
+                    D0 = t.D0[i], Z0 = t.Z0[i], Chi2 = t.Chi2[i], Ndf = t.Ndf[i], FirstPoint = t.FirstPoint[i], PointCount = t.PointCount[i],
+                });
+            LinkTable l = e.Links;
+            for (int i = 0; i < l.Count; i++)
+            {
+                ItemRef from = Ref(l.From[i]), to = Ref(l.To[i]);
+                if (!from.IsValid || !to.IsValid) continue;
+                builder.Add(new Link { Stage = l.Stage[i], Collection = e.CollectionName(ItemKind.Link, i), Id = l.Id[i], From = from, To = to, Weight = l.Weight[i] });
+            }
+            return builder.Build();
+        }
+
         private static ItemRef Moved(ItemRef reference, int particles, int points, int hits, int clusters, int tracks)
         {
             if (!reference.IsValid) return reference;
@@ -140,7 +255,7 @@ namespace RootView.Physics
                 {
                     Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                     Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i],
-                    Parent = p.Parent[i] >= 0 ? p.Parent[i] + particles : -1,
+                    Parent = p.Parent[i] >= 0 ? p.Parent[i] + particles : -1, Source = p.Source[i],
                 });
             TrackPointTable tp = e.TrackPoints;
             for (int i = 0; i < tp.Count; i++)

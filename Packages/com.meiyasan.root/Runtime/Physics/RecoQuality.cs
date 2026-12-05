@@ -19,6 +19,11 @@ namespace RootView.Physics
         /// noise (<see cref="RecoQuality.NoiseIn"/>): electronics noise the reconstruction adds, not a mistake of it.
         /// </summary>
         Noise = 4,
+        /// <summary>
+        /// It stands only for what was merged into the event from another source (<see cref="Particle.Source"/>):
+        /// background, reconstructed as it should be, neither the event's own nor a mistake.
+        /// </summary>
+        Background = 5,
     }
 
     /// <summary>
@@ -29,10 +34,17 @@ namespace RootView.Physics
     /// A reconstructed hit is compared with the simulated hits: by the file's own links where it has
     /// them, else by where it lies — good with the hits of one particle within <see cref="GoodCm"/>,
     /// ambiguous with several particles' there or with one only within <see cref="FarCm"/>, wrong with
-    /// none. A simulated hit with no reconstructed hit within <see cref="FarCm"/> was missed.
+    /// none where other hits of its collection stand for something simulated, and not judged in a
+    /// collection none of whose hits does (the event holds nothing of its detector's simulation to
+    /// compare it with). A simulated hit with no reconstructed hit within <see cref="FarCm"/> was missed.
     /// A reconstructed track is compared by the links to the particles: one particle, good; several,
-    /// ambiguous; none (in an event that has such links), wrong. A charged particle that left hits and
+    /// ambiguous; none, wrong where other tracks of its collection have links, and not judged in a
+    /// collection that has none (nothing to compare it with). A charged particle that left hits and
     /// has no track was missed.
+    ///
+    /// In an event with background merged into it (particles of another source), a reconstructed hit
+    /// or track that stands only for background is <see cref="Reconstructed.Background"/>, and what the
+    /// background simulated is never missed: the reconstruction is judged on the event's own.
     /// </summary>
     public sealed class RecoQuality
     {
@@ -50,11 +62,26 @@ namespace RootView.Physics
         public bool HasSimulation { get; private set; }
         /// <summary>Whether the event holds both a reconstruction and a simulation to hold it against.</summary>
         public bool Compared { get; private set; }
+        /// <summary>Whether the reconstructed hits are held against simulated ones: the event holds both.</summary>
+        public bool HitsCompared { get; private set; }
+        /// <summary>Whether the reconstructed tracks are held against the particles: the file links some of them to particles.</summary>
+        public bool TracksLinked { get; private set; }
         public int Good { get; private set; }
         public int Ambiguous { get; private set; }
         public int Wrong { get; private set; }
         /// <summary>Reconstructed hits with nothing simulated about them, in collections that hold noise.</summary>
         public int Noise { get; private set; }
+        /// <summary>Reconstructed hits and tracks not judged, in an event that is compared: their collection has nothing to hold them against.</summary>
+        /// <remarks>A hit: no hit of its collection stands for anything simulated. A track: no track of its collection is linked to a particle.</remarks>
+        public int NotJudged { get; private set; }
+        /// <summary>Reconstructed hits and tracks that stand only for background merged into the event.</summary>
+        public int Background { get; private set; }
+        /// <summary>Whether anything of the event was merged into it from another source.</summary>
+        public bool HasBackground { get; private set; }
+        /// <summary>The event's particles merged into it from other sources.</summary>
+        public int BackgroundParticles { get; private set; }
+        /// <summary>The simulated hits of those particles.</summary>
+        public int BackgroundHits { get; private set; }
 
         private static Func<string, bool> noiseIn;
 
@@ -74,6 +101,12 @@ namespace RootView.Physics
         }
         /// <summary>Simulated hits and particles the reconstruction has nothing for.</summary>
         public int Missed { get; private set; }
+
+        // The reconstructed tracks alone, by quality (the counts above hold hits and tracks together).
+        private readonly int[] tracksBy = new int[6];
+
+        /// <summary>How many reconstructed tracks are judged this well; <see cref="Reconstructed.Unknown"/>: those not judged.</summary>
+        public int Tracks(Reconstructed quality) => (int)quality < tracksBy.Length ? tracksBy[(int)quality] : 0;
 
         public Reconstructed OfHit(int i) => i >= 0 && i < hit.Length ? hit[i] : Reconstructed.Unknown;
         public Reconstructed OfTrack(int i) => i >= 0 && i < track.Length ? track[i] : Reconstructed.Unknown;
@@ -103,6 +136,8 @@ namespace RootView.Physics
             else if (q == Reconstructed.Ambiguous) Ambiguous++;
             else if (q == Reconstructed.Wrong) Wrong++;
             else if (q == Reconstructed.Noise) Noise++;
+            else if (q == Reconstructed.Background) Background++;
+            else NotJudged++;
         }
 
         private static long Cell(int x, int y, int z) => ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (long)(z & 0x1FFFFF);
@@ -128,7 +163,14 @@ namespace RootView.Physics
             }
             bool tracksLinked = TruthLinks.Matched(e, ItemKind.Track) > 0;
             q.HasSimulation = simulated.Count > 0 || e.Count(ItemKind.Particle, Stage.Simulation) > 0;
-            q.Compared = (simulated.Count > 0 && reconstructed.Count > 0) || tracksLinked;
+            q.HitsCompared = simulated.Count > 0 && reconstructed.Count > 0;
+            q.TracksLinked = tracksLinked;
+            q.Compared = q.HitsCompared || tracksLinked;
+            q.HasBackground = e.HasBackground;
+            q.BackgroundParticles = e.BackgroundParticles;
+            if (q.HasBackground)
+                foreach (int s in simulated)
+                    if (particles.IsBackground(hits.Particle[s])) q.BackgroundHits++;
 
             // ---- hits ----
             if (simulated.Count > 0 && reconstructed.Count > 0)
@@ -156,6 +198,10 @@ namespace RootView.Physics
                 }
                 var seen = new HashSet<int>();
                 var stoodFor = new bool[hits.Count];
+                // The collections with a hit that stands for something simulated: only there is a hit
+                // with nothing simulated about it a mistake. Elsewhere the event holds nothing of that
+                // detector's simulation (a file that kept only the reconstruction of it).
+                var comparedIn = new HashSet<int>();
                 foreach (int r in reconstructed)
                 {
                     // the file's own word first: links from this hit to simulated hits
@@ -163,32 +209,37 @@ namespace RootView.Physics
                     if (linked != null && linked.Count > 0)
                     {
                         seen.Clear();
+                        bool own = false;
                         foreach (int s in linked)
                         {
                             if (s < 0 || s >= hits.Count) continue;
                             stoodFor[s] = true;
                             seen.Add(hits.Particle[s]);
+                            own |= !particles.IsBackground(hits.Particle[s]);
                         }
-                        q.hit[r] = seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
-                        q.Count(q.hit[r]);
+                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                        comparedIn.Add(hits.Collection[r]);
                         continue;
                     }
                     if (hits.CellId[r] != 0 && byCell.TryGetValue(hits.CellId[r], out List<int> sameCell))
                     {
                         seen.Clear();
+                        bool own = false;
                         foreach (int s in sameCell)
                         {
                             stoodFor[s] = true;
                             seen.Add(hits.Particle[s]);
+                            own |= !particles.IsBackground(hits.Particle[s]);
                         }
-                        q.hit[r] = seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
-                        q.Count(q.hit[r]);
+                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                        comparedIn.Add(hits.Collection[r]);
                         continue;
                     }
                     Vec3 p = hits.Position[r];
                     int cx = At(p.X), cy = At(p.Y), cz = At(p.Z);
                     seen.Clear();
-                    bool near = false, anywhere = false, unowned = false;
+                    // ownNear, ownFar: a simulated hit of the event's own (not background) within reach
+                    bool near = false, anywhere = false, unowned = false, ownNear = false, ownFar = false;
                     for (int dx = -1; dx <= 1; dx++)
                         for (int dy = -1; dy <= 1; dy++)
                             for (int dz = -1; dz <= 1; dz++)
@@ -200,40 +251,59 @@ namespace RootView.Physics
                                     if (d > far) continue;
                                     anywhere = true;
                                     stoodFor[s] = true;
+                                    bool own = !particles.IsBackground(hits.Particle[s]);
+                                    ownFar |= own;
                                     if (d > good) continue;
                                     near = true;
+                                    ownNear |= own;
                                     if (hits.Particle[s] >= 0) seen.Add(hits.Particle[s]);
                                     else unowned = true;
                                 }
                             }
                     q.hit[r] = !anywhere ? (noiseIn != null && noiseIn(e.Collections[hits.Collection[r]]) ? Reconstructed.Noise : Reconstructed.Wrong)
-                        : !near ? Reconstructed.Ambiguous
+                        : !near ? (ownFar ? Reconstructed.Ambiguous : Reconstructed.Background)
+                        : !ownNear ? Reconstructed.Background
                         : seen.Count + (unowned && seen.Count == 0 ? 1 : 0) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                    if (anywhere) comparedIn.Add(hits.Collection[r]);
+                }
+                foreach (int r in reconstructed)
+                {
+                    if (q.hit[r] == Reconstructed.Wrong && !comparedIn.Contains(hits.Collection[r])) q.hit[r] = Reconstructed.Unknown;
                     q.Count(q.hit[r]);
                 }
                 foreach (int s in simulated)
-                    if (!stoodFor[s]) { q.hitMissed[s] = true; q.Missed++; }
+                    if (!stoodFor[s] && !particles.IsBackground(hits.Particle[s])) { q.hitMissed[s] = true; q.Missed++; }
             }
 
             // ---- tracks ----
             if (tracksLinked)
             {
                 var found = new bool[particles.Count];
+                var of = new HashSet<int>[tracks.Count];
+                // A collection the file links none of to a particle (a projection, a detector's own segments)
+                // has nothing to compare with: its tracks are not judged, not wrong.
+                var linkedIn = new HashSet<int>();
                 for (int t = 0; t < tracks.Count; t++)
                 {
-                    HashSet<int> of = TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Track, t), ItemKind.Particle);
-                    int n = of?.Count ?? 0;
-                    q.track[t] = n == 1 ? Reconstructed.Good : n > 1 ? Reconstructed.Ambiguous : Reconstructed.Wrong;
+                    of[t] = TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Track, t), ItemKind.Particle);
+                    if (of[t].Count > 0) linkedIn.Add(tracks.Collection[t]);
+                }
+                for (int t = 0; t < tracks.Count; t++)
+                {
+                    int n = of[t].Count;
+                    bool own = false;
+                    foreach (int p in of[t]) own |= !particles.IsBackground(p);
+                    q.track[t] = n > 0 && !own ? Reconstructed.Background : n == 1 ? Reconstructed.Good : n > 1 ? Reconstructed.Ambiguous : linkedIn.Contains(tracks.Collection[t]) ? Reconstructed.Wrong : Reconstructed.Unknown;
                     q.Count(q.track[t]);
-                    if (of != null)
-                        foreach (int p in of)
-                            if (p >= 0 && p < found.Length) found[p] = true;
+                    q.tracksBy[(int)q.track[t]]++;
+                    foreach (int p in of[t])
+                        if (p >= 0 && p < found.Length) found[p] = true;
                 }
                 var left = new int[particles.Count];
                 foreach (int s in simulated)
                     if (hits.Particle[s] >= 0 && hits.Particle[s] < left.Length) left[hits.Particle[s]]++;
                 for (int p = 0; p < particles.Count; p++)
-                    if (!found[p] && particles.Charge[p] != 0 && left[p] >= HitsForATrack) { q.particleMissed[p] = true; q.Missed++; }
+                    if (!found[p] && particles.Charge[p] != 0 && left[p] >= HitsForATrack && !particles.IsBackground(p)) { q.particleMissed[p] = true; q.Missed++; }
             }
             return q;
         }

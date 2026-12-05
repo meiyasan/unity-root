@@ -327,7 +327,7 @@ namespace RootView.EditorTools
         private static List<Physics.Event> sources; // the kept events simulated: each is replaced by its simulation
         private static string geometrySaid;
 
-        /// <summary>The generator's own particles of an event: what Geant4 is given to start from.</summary>
+        /// <summary>The generator's own particles of an event: what Geant4 is given to start from (not the background merged into it).</summary>
         // True if an event holds anything of a stage.
         private static bool HasStage(Physics.Event e, Stage stage) =>
             e.Count(ItemKind.Particle, stage) + e.Count(ItemKind.Hit, stage) + e.Count(ItemKind.Track, stage) + e.Count(ItemKind.Cluster, stage) > 0;
@@ -336,7 +336,7 @@ namespace RootView.EditorTools
         {
             var primaries = new List<int>();
             for (int i = 0; i < source.Particles.Count; i++)
-                if (source.Particles.Stage[i] == Stage.Generator && source.Particles.Status[i] == ParticleStatus.Primary) primaries.Add(i);
+                if (source.Particles.Stage[i] == Stage.Generator && source.Particles.Status[i] == ParticleStatus.Primary && !source.Particles.IsBackground(i)) primaries.Add(i);
             return primaries;
         }
 
@@ -544,13 +544,10 @@ namespace RootView.EditorTools
                     Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm;
                     Physics.Event made = Paths.Fill(EventMerge.Combine(generated[i], simulated[i], header), FieldTools.Current, out _);
                     Physics.Event original = i < sources.Count ? sources[i] : null;
-                    // A reconstruction the event held does not come with it: it was made from the event's
-                    // earlier simulation, and beside this one it would be taken for what these hits give.
-                    // The event it belongs to is still kept, the new one beside it (below).
-                    // an event that had a simulation keeps it, the new one beside it to compare;
-                    // one that had none (fired, or a file's generation) is replaced
-                    if (original != null && HasStage(original, Stage.Simulation)) { EventPlayer.InsertAfter(original, made); beside++; }
-                    else if (original != null && EventPlayer.Replace(original, made)) replaced++;
+                    // The event simulated is refreshed in its own row: simulated again, its earlier
+                    // simulation (and a reconstruction made from it, which no longer matches these hits)
+                    // gives way to the new one, instead of a second row that looks like a copy.
+                    if (original != null && EventPlayer.Replace(original, made)) { if (HasStage(original, Stage.Simulation)) beside++; else replaced++; }
                     else EventPlayer.Add(made); // no longer kept (forgotten meanwhile): added
                     if (firstMade == null) firstMade = made;
                 }
@@ -576,7 +573,7 @@ namespace RootView.EditorTools
                 Status = $"{source}: {simulated.Count} event" + (simulated.Count == 1 ? "" : "s") + $", {result.Json.Value<long>("particles"):N0} particles, {result.Json.Value<long>("hits"):N0} hits in " +
                          $"{result.Json.Value<int>("collections")} parts, {result.Json.Value<double>("depositedGeV"):F3} GeV deposited; {timing}; {geometrySaid}" +
                          (replaced > 0 ? $"; {replaced} event" + (replaced == 1 ? "" : "s") + " simulated in place" : "") +
-                         (beside > 0 ? $"; {beside} beside the simulation " + (beside == 1 ? "it" : "they") + " already had, to compare" : "") +
+                         (beside > 0 ? $"; {beside} event" + (beside == 1 ? "" : "s") + " simulated again, in place" : "") +
                          (result.Json.Value<long>("stoppedPastTime") > 0 ? $"; {result.Json.Value<long>("stoppedPastTime"):N0} tracks stopped at {Settings.MaxTimeNs:G4} ns" : "");
                 if (result.Json["warnings"] is JArray warnings && warnings.Count > 0) Debug.LogWarning("RootView: Geant4 warned:\n" + string.Join("\n", warnings));
                 SceneView.RepaintAll();

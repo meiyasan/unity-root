@@ -19,8 +19,42 @@ namespace RootView.EditorTools
     /// </summary>
     public sealed class EventBrowserWindow : EditorWindow
     {
-        private static readonly string[] Columns = { "#", "particle", "pdg", "q", "p", "pT", "eta", "phi", "t", "hits" };
+        // Words capitalised, symbols as physics writes them.
+        private static readonly string[] Columns = { "#", "Particle", "PDG", "q", "p", "pT", "eta", "phi", "t", "Hits" };
         private static readonly float[] Widths = { 28, 82, 52, 26, 56, 56, 52, 52, 50, 36 };
+
+        // The hits' columns: the collection's colour, its name, then the numbers.
+        private static readonly string[] HitColumns = { "", "Collection", "Hits", "From (ns)", "To (ns)", "Energy (GeV)" };
+        private static readonly float[] HitWidths = { 14, 136, 48, 64, 64, 80 };
+        // with background merged into the event: how many hits of each collection are of it
+        private static readonly string[] HitColumnsBackground = { "", "Collection", "Hits", "From (ns)", "To (ns)", "Energy (GeV)", "Background" };
+        private static readonly float[] HitWidthsBackground = { 14, 136, 48, 64, 64, 80, 80 };
+
+        private static float Sum(float[] widths)
+        {
+            float total = 0f;
+            foreach (float width in widths) total += width;
+            return total;
+        }
+
+        // The width of a list's vertical scrollbar: kept beside the titles over a list that has one, so
+        // that titles and columns end together.
+        private static float BarWidth => GUI.skin.verticalScrollbar.fixedWidth + GUI.skin.verticalScrollbar.margin.horizontal;
+
+        /// <summary>
+        /// Opens the titles' line over a list that scrolls sideways: as wide as the list less its scrollbar,
+        /// the titles cut at its edges and moved as far left as the rows are scrolled. Returns where the first
+        /// column starts, inside the line; <see cref="GUI.EndGroup"/> closes it.
+        /// </summary>
+        private float BeginTitles(bool listHasBar)
+        {
+            float tall = EditorStyles.toolbar.fixedHeight;
+            Rect line = GUILayoutUtility.GetRect(10f, tall, GUILayout.ExpandWidth(true));
+            if (listHasBar) line.width = Mathf.Max(10f, line.width - BarWidth);
+            GUI.BeginGroup(line);
+            if (UnityEngine.Event.current.type == EventType.Repaint) EditorStyles.toolbar.Draw(new Rect(0f, 0f, line.width, tall), false, false, false, false);
+            return -scroll.x;
+        }
 
         private Vector2 scroll, detailScroll;
         [SerializeField] private int sortBy;
@@ -134,27 +168,29 @@ namespace RootView.EditorTools
                 sortedDescending = descending;
             }
 
-            // The headings slide sideways with the rows and ask for no width of their own: in a line of
-            // fixed widths outside the list they made everything about them as wide as the table.
-            EditorGUILayout.BeginScrollView(new Vector2(scroll.x, 0f), false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none, GUILayout.Height(EditorStyles.toolbar.fixedHeight + 1f));
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-                for (int c = 0; c < Columns.Length; c++)
+            // The headings slide sideways with the rows (the list has its scrollbar always), a click on one sorts by it.
+            float at = BeginTitles(true);
+            for (int c = 0; c < Columns.Length; c++)
+            {
+                string heading = Columns[c] + (sortBy == c ? (descending ? " ▼" : " ▲") : "");
+                bool pressed = GUI.Button(new Rect(at, 0f, Widths[c], EditorStyles.toolbar.fixedHeight), heading, EditorStyles.toolbarButton);
+                at += Widths[c];
+                if (!pressed) continue;
+                if (sortBy == c) descending = !descending;
+                else
                 {
-                    string heading = Columns[c] + (sortBy == c ? (descending ? " ▼" : " ▲") : "");
-                    if (!GUILayout.Button(heading, EditorStyles.toolbarButton, GUILayout.Width(Widths[c]))) continue;
-                    if (sortBy == c) descending = !descending;
-                    else
-                    {
-                        sortBy = c;
-                        descending = false;
-                    }
+                    sortBy = c;
+                    descending = false;
                 }
-            EditorGUILayout.EndScrollView();
+            }
+            GUI.EndGroup();
 
             EventFilter filter = EventFilter.Current;
             bool filtering = !filter.IsOpen;
             ParticleStyleTable look = ParticleStyleTable.Current;
-            scroll = listHeight > 0 ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(scroll);
+            // the rows as wide as their columns: a window narrower than the table scrolls sideways to the last
+            float total = Sum(Widths);
+            scroll = listHeight > 0 ? EditorGUILayout.BeginScrollView(scroll, false, true, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(scroll, false, true);
             // Only the rows in view are drawn: an event of a hundred thousand particles is still a list.
             const float rowHeight = 18f;
             if (UnityEngine.Event.current.type == EventType.Layout)
@@ -167,9 +203,11 @@ namespace RootView.EditorTools
             for (int r = first; r < last; r++)
             {
                 int i = order[r];
-                bool passes = !filtering || filter.PassesParticle(current, i);
+                bool background = StageColours.On && particles.IsBackground(i);
+                // greyed when the filter leaves it out, or when the legend's background colour is off
+                bool passes = (!filtering || filter.PassesParticle(current, i)) && !(background && !StageColours.ShowBackground);
                 bool picked = EventSelection.Particle == i;
-                Rect line = EditorGUILayout.GetControlRect(false, rowHeight - 2f);
+                Rect line = EditorGUILayout.GetControlRect(false, rowHeight - 2f, GUILayout.MinWidth(total));
                 if (picked) EditorGUI.DrawRect(line, PanelStyle.SelectedRow);
                 Color was = GUI.color;
                 if (!passes) GUI.color = new Color(1f, 1f, 1f, 0.4f);
@@ -186,8 +224,8 @@ namespace RootView.EditorTools
                     var cell = new Rect(x + 2, line.y, Widths[c] - 4, line.height);
                     if (c == 1)
                     {
-                        // The colour its track is drawn in.
-                        Color colour = look.Resolve(current, i).Colour;
+                        // The colour its track is drawn in (background: the background's own).
+                        Color colour = background ? StageColours.Background : look.Resolve(current, i).Colour;
                         EditorGUI.DrawRect(new Rect(cell.x, cell.y + 4, 8, 8), new Color(colour.r, colour.g, colour.b, passes ? 1f : 0.4f));
                         cell.xMin += 12;
                     }
@@ -217,7 +255,8 @@ namespace RootView.EditorTools
             }
 
             int shown = filtering ? filter.CountPassing(current) : particles.Count;
-            PanelStyle.Note($"{particles.Count} particles" + (filtering ? $", {shown} shown by the filter" : "") + $"; {current.Hits.Count} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns.", "Units: GeV/c, rad, ns. Greyed: left out by the filter (" + Where.EventDisplayFilter + ").");
+            PanelStyle.Note($"{particles.Count} particles" + (current.HasBackground ? $" ({current.BackgroundParticles:N0} background)" : "") + (filtering ? $", {shown} shown by the filter" : "") + $"; {current.Hits.Count} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns.",
+                "Units: GeV/c, rad, ns. Greyed: left out by the filter (" + Where.EventDisplayFilter + ") or the legend." + (current.HasBackground ? " A square in the background's colour: merged into the event from another source." : ""));
             if (laidOutPick >= 0 && laidOutPick < particles.Count) Details(current, laidOutPick);
         }
 
@@ -232,6 +271,7 @@ namespace RootView.EditorTools
             PanelStyle.Header($"Particle {index}: {NameOf(p.Pdg[index])}" + (info != null && !string.IsNullOrEmpty(info.Class) ? $"  ({info.Class})" : ""), "The particle picked in the list or in the scene; a click on it again lets it go.");
             detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(150));
             string stage = $"{p.Stage[index]}, {p.Status[index]}; collection {current.CollectionName(ItemKind.Particle, index)}" + (p.Parent[index] >= 0 ? $"; parent {p.Parent[index]}" : "");
+            if (p.Source[index] > 0) stage += $"; background (source {p.Source[index]})";
             PanelStyle.ValueRow("Stage, status", stage);
             var values = new List<string>();
             foreach (Quantity quantity in Quantities.For(ItemKind.Particle))
@@ -256,7 +296,7 @@ namespace RootView.EditorTools
             HitTable hits = current.Hits;
             if (hits.Count == 0)
             {
-                // the one thing to do next: the gun's hits come from scoring surfaces, set on their own tab
+                // the one thing to do next: the gun's hits come from scoring surfaces, set in their own section
                 if (PanelStyle.Callout("This event has no hits. The particle gun leaves hits only on scoring surfaces.", "Scoring…",
                         "Add scoring surfaces in " + Where.Geant4Scoring + " (or press Example there for a tracker to try), then Fire again."))
                     Geant4Window.Open(Geant4Window.Tab.Scoring);
@@ -266,6 +306,11 @@ namespace RootView.EditorTools
             var energy = new double[count.Length];
             var earliest = new double[count.Length];
             var latest = new double[count.Length];
+            bool merged = current.HasBackground;
+            var background = new int[count.Length];
+            RecoQuality quality = merged ? RecoQuality.Of(current) : null;
+            string[] columns = merged ? HitColumnsBackground : HitColumns;
+            float[] widths = merged ? HitWidthsBackground : HitWidths;
             for (int c = 0; c < count.Length; c++)
             {
                 earliest[c] = double.PositiveInfinity;
@@ -278,36 +323,53 @@ namespace RootView.EditorTools
                 energy[c] += hits.Energy[h];
                 earliest[c] = Math.Min(earliest[c], hits.Time[h]);
                 latest[c] = Math.Max(latest[c], hits.Time[h]);
+                // of the background: a simulated hit of its particles, or a reconstructed one that stands only for it
+                if (merged && (current.Particles.IsBackground(hits.Particle[h]) || quality.OfHit(h) == Reconstructed.Background)) background[c]++;
             }
-            EditorGUILayout.BeginScrollView(new Vector2(scroll.x, 0f), false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none, GUILayout.Height(EditorStyles.toolbar.fixedHeight + 1f));
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            // As many lines as collections, up to the room given: a short list leaves no gap under it.
+            const float rowHeight = 18f;
+            int lines = 0;
+            for (int c = 0; c < count.Length; c++) if (count[c] > 0) lines++;
+            float total = Sum(widths);
+            bool across = total > PanelStyle.LineWidth;
+            float tall = lines * rowHeight + 4f + (across ? BarWidth : 0f);
+            float height = listHeight > 0 ? Mathf.Min(listHeight, tall) : 0f;
+            bool down = height > 0 && tall > height;
+
+            // the titles over the columns, the numbers' set right, sliding sideways with the rows
+            float at = BeginTitles(down);
+            for (int k = 0; k < columns.Length; k++)
             {
-                // the numbers' titles set right, over the numbers
-                GUILayout.Label("collection", PanelStyle.ColumnTitle, GUILayout.Width(160));
-                GUILayout.Label("hits", PanelStyle.ColumnTitleRight, GUILayout.Width(50));
-                GUILayout.Label("from (ns)", PanelStyle.ColumnTitleRight, GUILayout.Width(70));
-                GUILayout.Label("to (ns)", PanelStyle.ColumnTitleRight, GUILayout.Width(70));
-                GUILayout.Label("energy (GeV)", PanelStyle.ColumnTitleRight, GUILayout.Width(90));
+                GUI.Label(new Rect(at + 2f, 0f, widths[k] - 4f, EditorStyles.toolbar.fixedHeight), columns[k], k <= 1 ? PanelStyle.ColumnTitle : PanelStyle.ColumnTitleRight);
+                at += widths[k];
             }
-            EditorGUILayout.EndScrollView();
-            scroll = listHeight > 0 ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(scroll);
+            GUI.EndGroup();
+            scroll = height > 0 ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(height)) : EditorGUILayout.BeginScrollView(scroll);
             for (int c = 0; c < count.Length; c++)
             {
                 if (count[c] == 0) continue;
-                using (new EditorGUILayout.HorizontalScope())
+                Rect line = GUILayoutUtility.GetRect(total, rowHeight, GUILayout.ExpandWidth(true));
+                float x = line.x;
+                if (UnityEngine.Event.current.type == EventType.Repaint)
+                    EditorGUI.DrawRect(new Rect(x + 2f, line.y + 4f, 10f, 10f), HitLayer.CollectionColour(c, count.Length));
+                x += widths[0];
+                string[] cells = merged
+                    ? new[] { current.Collections[c], count[c].ToString(), earliest[c].ToString("F3"), latest[c].ToString("F3"), energy[c].ToString("G4"), background[c].ToString() }
+                    : new[] { current.Collections[c], count[c].ToString(), earliest[c].ToString("F3"), latest[c].ToString("F3"), energy[c].ToString("G4") };
+                for (int k = 0; k < cells.Length; k++)
                 {
-                    Rect swatch = GUILayoutUtility.GetRect(10, 10, GUILayout.Width(10), GUILayout.Height(10));
-                    swatch.y += 4;
-                    EditorGUI.DrawRect(swatch, HitLayer.CollectionColour(c, count.Length));
-                    GUILayout.Label(new GUIContent(current.Collections[c], current.Collections[c]), PanelStyle.Clipped, GUILayout.Width(146));
-                    GUILayout.Label(count[c].ToString(), RightAligned, GUILayout.Width(50));
-                    GUILayout.Label(earliest[c].ToString("F3"), RightAligned, GUILayout.Width(70));
-                    GUILayout.Label(latest[c].ToString("F3"), RightAligned, GUILayout.Width(70));
-                    GUILayout.Label(energy[c].ToString("G4"), RightAligned, GUILayout.Width(90));
+                    float width = widths[k + 1];
+                    var cell = new Rect(x + 2f, line.y, width - 4f, line.height);
+                    if (k == 0) GUI.Label(cell, new GUIContent(cells[k], cells[k]), PanelStyle.Clipped);
+                    else GUI.Label(cell, cells[k], RightAligned);
+                    x += width;
                 }
             }
             EditorGUILayout.EndScrollView();
-            PanelStyle.Note($"{hits.Count} hits in all.", "The swatch is a collection's colour when hits are coloured by collection.");
+            int inBackground = 0;
+            foreach (int b in background) inBackground += b;
+            PanelStyle.Note($"{hits.Count} hits in all" + (merged ? $", {inBackground:N0} of them background." : "."),
+                "The swatch is a collection's colour when hits are coloured by collection." + (merged ? " Background: simulated hits of what was merged into the event from other sources, and reconstructed hits that stand only for it." : ""));
         }
     }
 }

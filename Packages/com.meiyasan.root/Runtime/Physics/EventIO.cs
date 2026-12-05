@@ -14,13 +14,16 @@ namespace RootView.Physics
     /// The file says what it is and which version of this layout it has; a file that is neither is
     /// refused with a reason, never misread. Little-endian, doubles as doubles.
     ///
-    /// Layout 2 added the process name and the timestamp to each event's header; layout 1 (what
-    /// the Geant4 bridge writes) is still read, the two left unknown.
+    /// Layout 2 added the process name and the timestamp to each event's header; layout 3 the
+    /// numbers a file holds beside what is drawn (<see cref="EventValues"/>), after the links;
+    /// layout 4 each particle's source (<see cref="Particle.Source"/>: 0 the event's own, k the
+    /// k-th source merged into it), after its parent. Layouts 1 (what the Geant4 bridge writes) to 3
+    /// are still read, what they lack left unknown and every particle the event's own.
     /// </summary>
     public static class EventIO
     {
         private const uint Magic = 0x56455652; // "RVEV"
-        public const int Version = 2;
+        public const int Version = 4;
         private const int Oldest = 1;
 
         public static void Write(Stream stream, IReadOnlyList<Event> events)
@@ -118,6 +121,7 @@ namespace RootView.Physics
                 Write(w, p.Endpoint[i]);
                 w.Write(p.HasEndpoint[i]);
                 w.Write(p.Parent[i]);
+                w.Write(p.Source[i]);
             }
 
             TrackPointTable tp = e.TrackPoints;
@@ -181,6 +185,25 @@ namespace RootView.Physics
                 Write(w, l.To[i]);
                 w.Write(l.Weight[i]);
             }
+
+            IReadOnlyList<ValueColumn> columns = header.Values?.Columns ?? Array.Empty<ValueColumn>();
+            w.Write(columns.Count);
+            foreach (ValueColumn column in columns)
+            {
+                w.Write(column.Collection ?? string.Empty);
+                w.Write(column.Field ?? string.Empty);
+                double[] values = column.Values ?? Array.Empty<double>();
+                w.Write(values.Length);
+                foreach (double v in values) w.Write(v);
+                ItemKey[] of = column.Of ?? Array.Empty<ItemKey>();
+                w.Write(of.Length);
+                foreach (ItemKey key in of)
+                {
+                    w.Write(key.IsValid ? (byte)key.Kind : (byte)255);
+                    w.Write(key.Collection ?? string.Empty);
+                    w.Write(key.Id);
+                }
+            }
         }
 
         private static int Count(BinaryReader r)
@@ -220,6 +243,7 @@ namespace RootView.Physics
                 row.Endpoint = ReadVec3(r);
                 row.HasEndpoint = r.ReadBoolean();
                 row.Parent = r.ReadInt32();
+                if (version >= 4) row.Source = r.ReadByte();
                 builder.Add(row);
             }
             for (int i = 0, n = Count(r); i < n; i++)
@@ -273,6 +297,31 @@ namespace RootView.Physics
                 row.To = ReadRef(r);
                 row.Weight = r.ReadDouble();
                 builder.Add(row);
+            }
+            if (version >= 3)
+            {
+                int n = Count(r);
+                var columns = new List<ValueColumn>(n);
+                for (int c = 0; c < n; c++)
+                {
+                    var column = new ValueColumn { Collection = r.ReadString(), Field = r.ReadString() };
+                    column.Values = new double[Count(r)];
+                    for (int i = 0; i < column.Values.Length; i++) column.Values[i] = r.ReadDouble();
+                    column.Of = new ItemKey[Count(r)];
+                    for (int i = 0; i < column.Of.Length; i++)
+                    {
+                        byte kind = r.ReadByte();
+                        string collection = r.ReadString();
+                        long id = r.ReadInt64();
+                        column.Of[i] = kind == 255 ? ItemKey.None : new ItemKey((ItemKind)kind, collection, id);
+                    }
+                    columns.Add(column);
+                }
+                if (columns.Count > 0)
+                {
+                    header.Values = new EventValues(columns);
+                    builder.Header = header;
+                }
             }
             return builder.Build();
         }

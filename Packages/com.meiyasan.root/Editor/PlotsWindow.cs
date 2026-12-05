@@ -82,6 +82,14 @@ namespace RootView.EditorTools
         public void DrawContent(bool inInspector)
         {
             Toolbar();
+            // under the toolbar, the content as far in from the window's edges as the other windows' is
+            EditorGUILayout.BeginVertical(inInspector ? GUIStyle.none : PanelStyle.BodyStyle);
+            Content(inInspector);
+            EditorGUILayout.EndVertical();
+        }
+
+        private void Content(bool inInspector)
+        {
             if (setFailed) PanelStyle.Warning(setStatus);
             else PanelStyle.Note(setStatus);
             int before = PlotTools.Plots.Count + PlotTools.Spiders.Count;
@@ -482,7 +490,7 @@ namespace RootView.EditorTools
                         bool now = GUILayout.Toggle(was, GUIContent.none, GUILayout.Width(16));
                         if (now != was) Tick(kind, stage, quantity.Name, now);
                         string title = RootText.Plain(quantity.Title);
-                        string line = quantity.Name + (title != quantity.Name ? "   " + title : "") + (quantity.Unit.Length > 0 ? $"  [{quantity.Unit}]" : "");
+                        string line = quantity.Name + (title != quantity.Name ? "   " + title : "") + (quantity.Unit.Length > 0 ? $"  ({quantity.Unit})" : "");
                         // where else it is ticked: the stages it will be overlaid with
                         var elsewhere = new List<string>();
                         foreach (Stage other in ListStages) if (other != stage && Ticks(kind, other).Contains(quantity.Name)) elsewhere.Add(other.ToString().ToLowerInvariant());

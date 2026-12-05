@@ -130,7 +130,8 @@ namespace RootView.EditorTools
         public static void FilesGUI() => FilesGUI(true);
 
         /// <param name="headed">With the rows' own header; without, the rows go under the caller's.</param>
-        public static void FilesGUI(bool headed)
+        /// <param name="displayReads">The experiment's display has an event file of its own: the scene's is named apart from it.</param>
+        public static void FilesGUI(bool headed, bool displayReads = false)
         {
             ExperimentScene experiment = ExperimentScene.OfActiveScene();
             if (experiment == null)
@@ -149,11 +150,14 @@ namespace RootView.EditorTools
                     string full = ExperimentScene.Absolute(expected);
                     bool there = File.Exists(full);
                     anyMissing |= !there;
-                    if (PanelStyle.FileRow(new GUIContent(Said(role)), full, true, there, true) == PanelStyle.FileAsked.Choose) chosen = role;
+                    var name = role == Role.Events && displayReads
+                        ? new GUIContent("Scene events", "The events the scene reads when it opens. Show file reads the display's own, above.")
+                        : new GUIContent(Said(role));
+                    if (PanelStyle.FileRow(name, full, true, there, true) == PanelStyle.FileAsked.Choose) chosen = role;
                 }
                 PanelStyle.Note(anyMissing
-                    ? "Drop the missing ones on the Scene view, from the Finder."
-                    : "A file dropped on the Scene view, from the Finder, takes the place of the one it is.");
+                    ? "Drop the missing files from the Finder on the Scene view."
+                    : "Drop a file from the Finder on the Scene view to replace the matching one.");
                 if (chosen != Role.None)
                 {
                     Role role = chosen;

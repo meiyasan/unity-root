@@ -21,6 +21,10 @@ namespace RootView.Rendering
     public sealed class OutreachLook
     {
         public bool On;
+
+        [Tooltip("The event as a clean collision: a bright point where it happens, the particles that leave it as clear, wider tracks with their hits, the calorimeters' towers and the beams; what the detector made of them (showers, curling low-momentum tracks), background laid over the collision and the reconstruction left out. Its own filter stands in for yours while it is on; off, yours is back as it was.")]
+        public bool Majestic = true;
+
         public Color Background = new Color(0.015f, 0.02f, 0.045f, 1f);
 
         [Tooltip("How much of the detector shows, as glass: 0 none, 1 solid at its outline.")]
@@ -43,8 +47,8 @@ namespace RootView.Rendering
         public bool Neutrals;
         public Color NeutralColour = new Color(1f, 0.95f, 0.7f, 0.35f);
         public Color BeamColour = new Color(0.75f, 0.9f, 1f, 0.9f);
-        [Tooltip("The generator's own paths — what the theory says a particle does, drawn only where no simulation has taken it over — dashed, in this colour: never mistaken for a simulated track.")]
-        public Color GeneratorColour = new Color(0.45f, 1f, 0.85f, 0.9f);
+        [Tooltip("The generated particles' paths, drawn where no simulation has taken them over: solid, in this colour.")]
+        public Color GeneratedColour = Color.white;
         public Color HitColour = new Color(0.35f, 1f, 0.4f, 0.95f);
 
         public bool Towers = true;
@@ -78,8 +82,8 @@ namespace RootView.Rendering
 
         public bool Caption = true;
         public string Title = string.Empty;
-        [Tooltip("One line each. {process} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title.")]
-        [TextArea(2, 6)] public string Lines = "{process}\n{runevent}\n{date}\n{file}";
+        [Tooltip("One line each. {process} {reconstructed} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title; without {reconstructed}, what the reconstruction took the event for goes under the process.")]
+        [TextArea(2, 6)] public string Lines = "{process}\n{reconstructed}\n{runevent}\n{date}\n{file}";
         [Tooltip("The process named when the event does not name one.")]
         public string Process = string.Empty;
         public CaptionCorner Corner = CaptionCorner.TopLeft;
@@ -193,6 +197,13 @@ namespace RootView.Rendering
             Shader.SetGlobalVector(GlassTintId, look.GlassTint);
             Shader.SetGlobalFloat(GlassFaceId, look.FaceOpacity);
 
+            // the clean collision's filter in place of the user's (kept as it was, back when this is off)
+            if (look.Majestic)
+            {
+                // made once while it stands: what is changed in it meanwhile (the Filter page edits it) stays
+                if (clean == null || EventFilter.StandIn == null) EventFilter.StandIn = clean = CleanCollision();
+            }
+            else TakeFilterBack();
             TrackLayer.StyleOverride = Style(look);
             TrackLayer.Glow = true;
             TrackLayer.BeamColour = look.BeamColour;
@@ -217,10 +228,15 @@ namespace RootView.Rendering
                 layer.hideFlags = HideFlags.DontSave;
             }
             layer.ShowTowers = look.Towers;
+            layer.TowersOfEveryParticle = look.Majestic;
+            layer.ShowVertex = look.Majestic;
+            layer.VertexPixels = MajesticVertexPixels;
+            layer.VertexColour = Color.Lerp(look.TrackColour, Color.white, 0.35f);
             layer.TowersInside = look.TowersInside;
             layer.TowerColour = look.TowerColour;
             layer.TowerMetresPerGeV = look.TowerMetresPerGeV;
-            layer.TowerMinimumGeV = look.TowerMinimumGeV;
+            // a clean collision's towers hold every particle of its showers: only the cells with real energy in them, not a cloud of crumbs
+            layer.TowerMinimumGeV = look.Majestic ? Mathf.Max(look.TowerMinimumGeV, MajesticLeastTowerGeV) : look.TowerMinimumGeV;
             layer.Calorimeters = Names(look.Calorimeters);
             layer.ShowJets = look.Jets;
             layer.JetColour = look.JetColour;
@@ -258,6 +274,7 @@ namespace RootView.Rendering
             TrackLayer.BeamColour = Color.clear;
             HitLayer.ColourOverride = Color.clear;
             HitLayer.SkipCollections = new string[0];
+            TakeFilterBack();
             var stage = GetComponent<DetectorStage>();
             if (stage != null && stageTaken) stage.Background = stageBackground;
             stageTaken = false;
@@ -269,6 +286,46 @@ namespace RootView.Rendering
             fieldTaken = false;
             if (was) ParticleStyleTable.NotifyChanged();
         }
+
+        // The filter the clean collision stands in with, while it does.
+        private static EventFilter clean;
+
+        private static void TakeFilterBack()
+        {
+            // (what stands in may have been replaced meanwhile, "Show all" say: it goes all the same; nothing
+            // but this look stands a filter in)
+            EventFilter.StandIn = null;
+            clean = null;
+        }
+
+        /// <summary>
+        /// The filter of a clean collision: the particles from the vertex alone — no shower, no particle
+        /// the detector made — above a transverse momentum that keeps them from curling up in the field;
+        /// the generation and its simulation, not the reconstruction; and only what happens about the
+        /// collision's time, which leaves out the background a time frame lays over it. The beams stay.
+        /// </summary>
+        public static EventFilter CleanCollision()
+        {
+            var filter = new EventFilter { PrimariesOnly = true, TimeWindow = true, TimeAtImpact = true, TimeHalfWidth = 50 };
+            filter.ShowWhatHappened();
+            foreach (QuantityRange range in filter.Ranges)
+                if (range.Quantity == "pT")
+                {
+                    range.On = true;
+                    range.Min = MajesticLeastPt;
+                    range.Max = 1e6;
+                }
+            return filter;
+        }
+
+        /// <summary>GeV: a particle from the vertex with less transverse momentum curls up in a solenoid's field instead of reaching out; left out of a clean collision.</summary>
+        public const double MajesticLeastPt = 0.1;
+
+        /// <summary>The vertex point's glow across, in the view's pixels; its white core is an eighth of it.</summary>
+        public const float MajesticVertexPixels = 80f;
+
+        /// <summary>GeV: the least a tower of a clean collision holds.</summary>
+        public const float MajesticLeastTowerGeV = 0.3f;
 
         private void ShowFigure(bool show)
         {
@@ -287,17 +344,22 @@ namespace RootView.Rendering
         }
 
         /// <summary>The style tracks are drawn with in the outreach look: one colour for charged particles; neutral ones faint and dashed, or not at all.</summary>
-        public static ParticleStyleTable Style(OutreachLook look) => new ParticleStyleTable
+        public static ParticleStyleTable Style(OutreachLook look)
         {
-            Name = "Outreach",
-            Rules = new List<StyleRule>
+            // a clean collision's few tracks drawn wider, so that each reads on its own
+            float width = look.Majestic ? Mathf.Max(5f, 2.5f * look.TrackWidth) : look.TrackWidth;
+            return new ParticleStyleTable
             {
-                new StyleRule { Name = "neutral", Charge = ChargeSign.Neutral, Colour = look.NeutralColour, Width = Mathf.Max(0.5f, 0.7f * look.TrackWidth), LineStyle = 2, Visible = look.Neutrals },
-                // The generator's ideal paths: dashed and in a colour of their own, so that theory and simulation are told apart.
-                new StyleRule { Name = "generator", OneStage = true, Stage = Stage.Generator, Colour = look.GeneratorColour.a > 0 ? look.GeneratorColour : look.TrackColour, Width = look.TrackWidth, LineStyle = 2 },
-            },
-            Default = new StyleRule { Name = "charged", Colour = look.TrackColour, Width = look.TrackWidth },
-        };
+                Name = "Outreach",
+                Rules = new List<StyleRule>
+                {
+                    new StyleRule { Name = "neutral", Charge = ChargeSign.Neutral, Colour = look.NeutralColour, Width = Mathf.Max(0.5f, 0.7f * width), LineStyle = 2, Visible = look.Neutrals },
+                    // The generated particles' paths: solid, in a colour of their own (white), so that they read as tracks and are told from the simulated ones.
+                    new StyleRule { Name = "generator", OneStage = true, Stage = Stage.Generator, Colour = look.GeneratedColour.a > 0 ? look.GeneratedColour : look.TrackColour, Width = width },
+                },
+                Default = new StyleRule { Name = "charged", Colour = look.TrackColour, Width = width },
+            };
+        }
 
         // The Scene view's camera is cleared to the editor's own background colour; for this look it is the look's.
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
@@ -370,6 +432,9 @@ namespace RootView.Rendering
             EventHeader header = shown != null ? shown.Header : default;
             bool any = shown != null && !shown.IsEmpty;
             string process = any && !string.IsNullOrEmpty(header.Process) ? header.Process : look.Process ?? string.Empty;
+            if (process.Length > 0) process = "Process: " + process;
+            // what the experiment's reconstruction took it for, when its file says (a classifier's verdict)
+            string reconstructed = any ? Verdict.Of(shown)?.Line ?? string.Empty : string.Empty;
             string file = any ? header.Source ?? string.Empty : string.Empty;
             if (file.IndexOf('/') >= 0 || file.IndexOf('\\') >= 0) file = Path.GetFileName(file);
             long number = header.Number != 0 ? header.Number : header.Entry;
@@ -385,12 +450,19 @@ namespace RootView.Rendering
                 { "{process}", process }, { "{runevent}", runEvent }, { "{run}", any && header.Run != 0 ? header.Run.ToString() : string.Empty },
                 { "{event}", eventNumber }, { "{file}", file }, { "{date}", date }, { "{time}", time },
                 { "{particles}", any ? shown.Particles.Count + " particles" : string.Empty }, { "{hits}", any && shown.Hits.Count > 0 ? shown.Hits.Count + " hits" : string.Empty },
-                { "{view}", view },
+                { "{view}", view }, { "{reconstructed}", reconstructed },
             };
             string text = look.Lines ?? string.Empty;
             // How the detector is shown is said under the title unless the lines place it themselves:
             // a cut or taken-apart detector is never shown to the public as if it were whole.
             if (text.IndexOf("{view}", StringComparison.Ordinal) < 0 && view.Length > 0) lines.Add(view);
+            // Lines written before there was a verdict to say: it goes under the process.
+            if (text.IndexOf("{reconstructed}", StringComparison.Ordinal) < 0 && reconstructed.Length > 0)
+            {
+                int at = text.IndexOf("{process}", StringComparison.Ordinal);
+                int end = at < 0 ? -1 : text.IndexOf('\n', at);
+                text = at < 0 ? "{reconstructed}\n" + text : end < 0 ? text + "\n{reconstructed}" : text.Insert(end + 1, "{reconstructed}\n");
+            }
             foreach (string raw in text.Replace("\r", string.Empty).Split('\n'))
             {
                 string line = raw;

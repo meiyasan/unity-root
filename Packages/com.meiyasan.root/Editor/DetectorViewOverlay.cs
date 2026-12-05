@@ -9,7 +9,7 @@ using UnityEngine.UIElements;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// The Camera panel in the Scene view, as the Viewer's View tab has it: what is done to the detector's view — the
+    /// The Camera panel in the Scene view, as the Viewer's View section has it: what is done to the detector's view — the
     /// section, the camera's cut, every object that carries a cut (under that object's own name), the
     /// exploded view, the grids — and the camera itself: orbiting, standard views. One line each: a switch, a name, and the one setting that matters most — the
     /// section's opening, the cut's distance, a cut object's radius, the separation.
@@ -268,7 +268,7 @@ namespace RootView.EditorTools
                 style = { flexGrow = 1 },
             });
             // The detector's cameras (End, Side, Top, far forward and backward), each with its own cut: under
-            // the Grid, as the Viewer's View tab has them ("its grids, its cameras and the background").
+            // the Grid, as the Viewer's View section has them ("its grids, its cameras and the background").
             var camerasLine = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, marginLeft = 22, marginTop = 1, flexShrink = 0 } };
             camerasLine.Add(new Label("cameras") { style = { opacity = 0.55f, width = OverlayRows.SubWordWidth, unityTextAlign = TextAnchor.MiddleLeft } });
             Button cameras = null;
@@ -280,7 +280,7 @@ namespace RootView.EditorTools
             camerasLine.Add(cameras);
             camerasLine.schedule.Execute(() => cameras.text = ExtraViews.Showing(SceneView.lastActiveSceneView) + " ▾").Every(300);
 
-            // In the View tab's order: the orbit and the views first, then Section, Camera cut (with the
+            // In the View section's order: the orbit and the views first, then Section, Camera cut (with the
             // objects that carry a cut), Exploded, Grid (with the cameras).
             views.style.marginBottom = 6;
             controls.Insert(0, orbitRow);

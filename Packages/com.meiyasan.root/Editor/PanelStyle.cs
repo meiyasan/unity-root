@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
 
@@ -10,7 +12,10 @@ namespace RootView.EditorTools
     /// </summary>
     public static class PanelStyle
     {
-        private static GUIStyle header, note, subFoldout, tab;
+        private static GUIStyle header, note, subFoldout, tab, body;
+
+        /// <summary>A window's content, as far in from its edges as every window's (the controls' own margins fall within it).</summary>
+        public static GUIStyle BodyStyle => body ?? (body = new GUIStyle { padding = new RectOffset(10, 8, 6, 12) });
 
         /// <summary>Bold at the body's size.</summary>
         public static GUIStyle HeaderStyle => header ?? (header = new GUIStyle(EditorStyles.boldLabel) { fontSize = EditorStyles.label.fontSize, margin = new RectOffset(3, 3, 2, 0) });
@@ -44,6 +49,14 @@ namespace RootView.EditorTools
         public const float IconWidth = 24f;
         /// <summary>The width of a row's name where the row is not a field: the fields' own column, so that all line up.</summary>
         public static float NameWidth => Mathf.Max(60f, EditorGUIUtility.labelWidth - 2f);
+
+        /// <summary>
+        /// The width a row has in the panel being drawn, from its left edge to its right: what rows that
+        /// wrap fill. A window of RootView says it (<see cref="RootViewWindow"/>); drawn anywhere else
+        /// (the Inspector), the view's width less its margins and scrollbar.
+        /// </summary>
+        public static float LineWidth => lineWidth > 0f ? lineWidth : EditorGUIUtility.currentViewWidth - 44f;
+        internal static float lineWidth;
 
         /// <summary>Something missing or to look at: the one amber.</summary>
         public static Color Amber => EditorGUIUtility.isProSkin ? new Color(1f, 0.72f, 0.3f) : new Color(0.72f, 0.42f, 0f);
@@ -201,8 +214,9 @@ namespace RootView.EditorTools
         public enum FileAsked { Nothing, Choose, Clear }
 
         /// <summary>
-        /// A file a panel needs, as a row: what it is for, its name (amber when it is not there, its
-        /// place in the tooltip), and at the right "Choose…" — with "×" before it when it can be done without.
+        /// A file a panel needs, as a row: what it is for, its name (amber when it is not there, cut with
+        /// "…" when it is long, its place in the tooltip), and at the right "Choose…" — with "×" before it
+        /// when it can be done without. Choose… stays in the one column at the right with or without it.
         /// </summary>
         public static FileAsked FileRow(GUIContent name, string full, bool set, bool there, bool required, bool clearable = false)
         {
@@ -217,13 +231,321 @@ namespace RootView.EditorTools
                 Color was = GUI.contentColor;
                 if (wrong) GUI.contentColor = Amber;
                 else if (!set) GUI.contentColor = Grey;
-                GUILayout.Label(new GUIContent(shown, where), Value, GUILayout.MinWidth(30), GUILayout.ExpandWidth(true));
+                ElidedValue(new GUIContent(shown, where));
                 GUI.contentColor = was;
                 if (clearable && set && IconButton(null, "×", "Without it.")) asked = FileAsked.Clear;
                 if (RowButton("Choose…")) asked = FileAsked.Choose;
             }
             return asked;
         }
+
+        /// <summary>
+        /// The row file rows are made like, for what is set elsewhere: a name in the fields' column, a value
+        /// that is read (<see cref="ElidedValue"/>), and at the right a button of the one width, in the
+        /// column of the files' Choose…. True when the button is pressed.
+        /// </summary>
+        public static bool ButtonRow(GUIContent name, GUIContent value, string button, string buttonTooltip = null, bool enabled = true)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(name, GUILayout.Width(NameWidth));
+                ElidedValue(value);
+                using (new EditorGUI.DisabledScope(!enabled))
+                    return RowButton(button, buttonTooltip);
+            }
+        }
+
+        /// <summary>
+        /// A setting as a row of the files' columns: its name in the fields' column, its field beside it
+        /// where a file row's name is. A setting made of others is drawn as Unity draws it.
+        /// </summary>
+        public static void FieldRow(GUIContent name, SerializedProperty property)
+        {
+            if (property.hasVisibleChildren)
+            {
+                EditorGUILayout.PropertyField(property, name, true);
+                return;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(name, GUILayout.Width(NameWidth));
+                EditorGUILayout.PropertyField(property, GUIContent.none, GUILayout.MinWidth(0));
+            }
+        }
+
+        // ---- code: a command being written, a command that runs ------------------------------------
+
+        private static Font codeFont;
+        private static GUIStyle codeText, codeRich, codeHidden, codeEdit, codeEditRich, codeEditHidden, codeName, codeField, codeBar, codePrompt, unitStyle;
+
+        // Unity's own monospaced font (the Console's), else the body's
+        private static Font CodeFont => codeFont != null ? codeFont : (codeFont = EditorGUIUtility.Load("Fonts/RobotoMono/RobotoMono-Regular.ttf") as Font);
+        private static int CodeSize => EditorStyles.label.fontSize - 1;
+
+        /// <summary>Behind code, in either skin: darker than the panel, as a terminal is.</summary>
+        public static Color CodeBackground => EditorGUIUtility.isProSkin ? new Color(0.105f, 0.11f, 0.12f) : new Color(0.15f, 0.16f, 0.18f);
+        /// <summary>The bar at the top of a block of code.</summary>
+        public static Color CodeBar => EditorGUIUtility.isProSkin ? new Color(0.165f, 0.17f, 0.185f) : new Color(0.23f, 0.24f, 0.265f);
+        /// <summary>The frame around code.</summary>
+        public static Color CodeFrame => EditorGUIUtility.isProSkin ? new Color(0f, 0f, 0f, 0.6f) : new Color(0f, 0f, 0f, 0.5f);
+        /// <summary>Code's own text, light on <see cref="CodeBackground"/>.</summary>
+        public static readonly Color CodeInk = new Color(0.86f, 0.87f, 0.89f);
+        /// <summary>A variable in code: written {name} in a command, and what its value came to in the line that runs.</summary>
+        public static readonly Color CodeVariable = new Color(0.5f, 0.8f, 1f);
+        /// <summary>The prompt before a line that runs.</summary>
+        public static readonly Color CodePrompt = new Color(0.45f, 0.8f, 0.5f);
+        /// <summary>A variable's name on the panel, of the hue of <see cref="CodeVariable"/>, readable in either skin.</summary>
+        public static Color Variable => EditorGUIUtility.isProSkin ? new Color(0.5f, 0.8f, 1f) : new Color(0.08f, 0.36f, 0.64f);
+
+        private static GUIStyle Coloured(GUIStyle from, Color colour, bool rich)
+        {
+            var style = new GUIStyle(from) { richText = rich };
+            style.normal.textColor = style.hover.textColor = style.active.textColor = style.focused.textColor = colour;
+            style.onNormal.textColor = style.onHover.textColor = style.onActive.textColor = style.onFocused.textColor = colour;
+            return style;
+        }
+
+        // a style as another but without its ground: named anew, for the editor draws the ground of a style it knows by its name
+        private static GUIStyle Bare(GUIStyle from)
+        {
+            var style = new GUIStyle(from) { name = "RootView" + from.name + "Bare" };
+            style.normal.background = style.hover.background = style.active.background = style.focused.background = null;
+            style.onNormal.background = style.onHover.background = style.onActive.background = style.onFocused.background = null;
+            style.normal.scaledBackgrounds = style.hover.scaledBackgrounds = style.active.scaledBackgrounds = style.focused.scaledBackgrounds = new Texture2D[0];
+            style.onNormal.scaledBackgrounds = style.onHover.scaledBackgrounds = style.onActive.scaledBackgrounds = style.onFocused.scaledBackgrounds = new Texture2D[0];
+            return style;
+        }
+
+        // a line that runs: one line of text a line of the command, never wrapped
+        private static GUIStyle CodeText => codeText ?? (codeText = Coloured(new GUIStyle(EditorStyles.label) { font = CodeFont, fontSize = CodeSize, wordWrap = false, alignment = TextAnchor.UpperLeft, padding = new RectOffset(), margin = new RectOffset(), clipping = TextClipping.Overflow }, CodeInk, false));
+        private static GUIStyle CodeRich => codeRich ?? (codeRich = Coloured(CodeText, CodeInk, true));
+        // the same, its text not drawn: what selects, under the text drawn in colours
+        private static GUIStyle CodeHidden => codeHidden ?? (codeHidden = Coloured(CodeText, Color.clear, false));
+        // a command being written: the code's look, as a field, its lines never wrapped (they scroll sideways, see CodeArea)
+        private static GUIStyle CodeEdit => codeEdit ?? (codeEdit = Coloured(Bare(new GUIStyle(EditorStyles.textArea) { font = CodeFont, fontSize = CodeSize, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(8, 8, 6, 6), margin = new RectOffset(3, 3, 2, 2) }), CodeInk, false));
+        private static GUIStyle CodeEditRich => codeEditRich ?? (codeEditRich = Coloured(CodeEdit, CodeInk, true));
+        private static GUIStyle CodeEditHidden => codeEditHidden ?? (codeEditHidden = Coloured(CodeEdit, Color.clear, false));
+        private static GUIStyle CodePromptStyle => codePrompt ?? (codePrompt = Coloured(CodeText, CodePrompt, false));
+        private static GUIStyle CodeBarStyle => codeBar ?? (codeBar = Coloured(new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 4, 0, 0) }, new Color(0.68f, 0.7f, 0.73f), false));
+        private static GUIStyle UnitStyle => unitStyle ?? (unitStyle = new GUIStyle(InlineNoteStyle) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(), clipping = TextClipping.Overflow });
+
+        /// <summary>A variable's name as code writes it, monospaced, in the hue of <see cref="CodeVariable"/>: a row's name in a table of variables.</summary>
+        public static GUIStyle CodeName => codeName ?? (codeName = Coloured(new GUIStyle(EditorStyles.label) { font = CodeFont, fontSize = CodeSize, clipping = TextClipping.Clip }, Variable, false));
+        /// <summary>A field where a variable's name is written: monospaced as <see cref="CodeName"/>.</summary>
+        public static GUIStyle CodeField => codeField ?? (codeField = new GUIStyle(EditorStyles.textField) { font = CodeFont, fontSize = CodeSize });
+
+        /// <summary>
+        /// A text with the spans given in <paramref name="colour"/>, as rich text: the rest as it is. Null when the
+        /// text holds a "&lt;" (it could be read as a mark of rich text: such a text is shown plain).
+        /// </summary>
+        public static string Coloured(string text, IReadOnlyList<CommandSpan> spans, Color colour)
+        {
+            text = text ?? string.Empty;
+            if (text.IndexOf('<') >= 0) return null;
+            string open = "<color=#" + ColorUtility.ToHtmlStringRGB(colour) + ">";
+            var rich = new System.Text.StringBuilder(text.Length + 32 * (spans?.Count ?? 0));
+            int at = 0;
+            if (spans != null)
+                foreach (CommandSpan span in spans)
+                {
+                    if (span.Length <= 0 || span.Start < at || span.Start + span.Length > text.Length) continue;
+                    rich.Append(text, at, span.Start - at).Append(open).Append(text, span.Start, span.Length).Append("</color>");
+                    at = span.Start + span.Length;
+                }
+            return rich.Append(text, at, text.Length - at).ToString();
+        }
+
+        // the frame and the ground of code
+        private static void CodeGround(Rect at)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            EditorGUI.DrawRect(at, CodeFrame);
+            EditorGUI.DrawRect(new Rect(at.x + 1f, at.y + 1f, at.width - 2f, at.height - 2f), CodeBackground);
+        }
+
+        /// <summary>
+        /// A command being written, in the look of <see cref="CommandBlock"/> (monospaced, light on dark, framed)
+        /// but editable: as tall as its lines and never under <paramref name="lines"/>, each {variable} in
+        /// <see cref="CodeVariable"/>. Its lines are never wrapped: a line longer than the field scrolls sideways
+        /// (<paramref name="scroll"/>, kept by the caller), as the block's do, following the cursor.
+        /// </summary>
+        public static string CodeArea(string text, ref Vector2 scroll, int lines = 2)
+        {
+            text = text ?? string.Empty;
+            string sized = text;
+            for (int n = text.Split('\n').Length; n < lines; n++) sized += "\n";
+            // room after the longest line for the cursor and a few letters more: the field itself never scrolls
+            Vector2 size = CodeEdit.CalcSize(new GUIContent(sized));
+            size.x += 3f * CodeEdit.CalcSize(new GUIContent("m")).x;
+            float scrollbar = GUI.skin.horizontalScrollbar.fixedHeight > 0f ? GUI.skin.horizontalScrollbar.fixedHeight : 12f;
+            bool wide = size.x + 2f > LineWidth - 6f;
+            Rect at = GUILayoutUtility.GetRect(10f, size.y + (wide ? scrollbar : 0f) + 2f, GUILayout.ExpandWidth(true));
+            CodeGround(at);
+            var view = new Rect(at.x + 1f, at.y + 1f, at.width - 2f, at.height - 2f);
+            var inside = new Rect(0f, 0f, Mathf.Max(size.x, view.width), size.y);
+            scroll = GUI.BeginScrollView(view, scroll, inside, false, false, GUI.skin.horizontalScrollbar, GUIStyle.none);
+            string rich = Coloured(text, RootView.Rendering.CommandTemplate.Written(text), CodeVariable);
+            // the field draws its selection and its cursor (light, on the dark ground), the text in colours over it
+            GUISettings settings = GUI.skin.settings;
+            Color cursor = settings.cursorColor;
+            settings.cursorColor = CodeInk;
+            string written = EditorGUI.TextArea(inside, text, rich != null ? CodeEditHidden : CodeEdit);
+            settings.cursorColor = cursor;
+            if (rich != null && Event.current.type == EventType.Repaint && written == text)
+                CodeEditRich.Draw(inside, new GUIContent(rich), false, false, false, false);
+            float? cursorX = CursorX(inside);
+            GUI.EndScrollView();
+            // the cursor kept in sight as it moves along a long line
+            if (cursorX.HasValue)
+            {
+                float margin = 2f * CodeEdit.CalcSize(new GUIContent("m")).x;
+                float was = scroll.x;
+                if (cursorX.Value - margin < scroll.x) scroll.x = Mathf.Max(0f, cursorX.Value - margin);
+                else if (cursorX.Value + margin > scroll.x + view.width) scroll.x = Mathf.Min(inside.width - view.width, cursorX.Value + margin - view.width);
+                if (!Mathf.Approximately(was, scroll.x)) EditorWindow.focusedWindow?.Repaint();
+            }
+            return written;
+        }
+
+        private static System.Reflection.FieldInfo activeEditor;
+
+        // Where the cursor of the field being written at that place stands, across (null when that field is not being written in):
+        // the editor's own text editor, which keeps its line in view itself only in a field narrower than its text.
+        private static float? CursorX(Rect field)
+        {
+            if (activeEditor == null)
+                activeEditor = typeof(EditorGUI).GetField("activeEditor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            if (!(activeEditor?.GetValue(null) is TextEditor editor) || editor.controlID != GUIUtility.keyboardControl || editor.position != field) return null;
+            editor.scrollOffset = Vector2.zero;
+            return editor.graphicalCursorPos.x;
+        }
+
+        /// <summary>
+        /// A command line as it runs, as a terminal shows it: a framed block, light text on dark, a "$" before it,
+        /// and a bar on top saying what runs it (<paramref name="runsIn"/>, "Runs in bash") with Copy at the right.
+        /// Its lines are the line's own, each whole: a line longer than the block scrolls sideways
+        /// (<paramref name="scroll"/>, kept by the caller). What the variables came to (<paramref name="filled"/>) is
+        /// in <see cref="CodeVariable"/>. Selected and copied (Cmd+C), or by Copy, it is the line as it runs.
+        /// </summary>
+        public static void CommandBlock(string line, IReadOnlyList<CommandSpan> filled, GUIContent runsIn, ref Vector2 scroll)
+        {
+            line = line ?? string.Empty;
+            const float BarHeight = 20f, Pad = 7f;
+            var content = new GUIContent(line);
+            Vector2 size = CodeText.CalcSize(content);
+            float gutter = CodeText.CalcSize(new GUIContent("$ ")).x;
+            float scrollbar = GUI.skin.horizontalScrollbar.fixedHeight > 0f ? GUI.skin.horizontalScrollbar.fixedHeight : 12f;
+            // the room the text has, from the row's width: the scrollbar only when a line is longer than that
+            bool wide = size.x + gutter + 2f * Pad + 4f > LineWidth - 6f;
+            Rect block = GUILayoutUtility.GetRect(10f, BarHeight + size.y + 2f * Pad + (wide ? scrollbar : 0f), GUILayout.ExpandWidth(true));
+            CodeGround(block);
+            var bar = new Rect(block.x + 1f, block.y + 1f, block.width - 2f, BarHeight - 1f);
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(bar, CodeBar);
+                EditorGUI.DrawRect(new Rect(bar.x, bar.yMax, bar.width, 1f), CodeFrame);
+            }
+            GUI.Label(new Rect(bar.x, bar.y, bar.width - ButtonWidth - 6f, bar.height), runsIn, CodeBarStyle);
+            if (CodeButton(new Rect(bar.xMax - ButtonWidth - 3f, bar.y + 2f, ButtonWidth, bar.height - 4f), new GUIContent("Copy", "Copies the line, to run it in a terminal of yours.")))
+            {
+                EditorGUIUtility.systemCopyBuffer = line;
+                EditorWindow.focusedWindow?.ShowNotification(new GUIContent("Line copied"), 1.0);
+            }
+
+            var text = new Rect(block.x + Pad, bar.yMax + Pad, block.width - 2f * Pad, block.yMax - bar.yMax - 2f * Pad + (wide ? Pad : 0f));
+            if (Event.current.type == EventType.Repaint)
+                CodePromptStyle.Draw(new Rect(text.x, text.y, gutter, size.y), new GUIContent("$"), false, false, false, false);
+            var view = new Rect(text.x + gutter, text.y, text.width - gutter, text.height);
+            var inside = new Rect(0f, 0f, Mathf.Max(size.x + 4f, view.width), size.y);
+            scroll = GUI.BeginScrollView(view, scroll, inside, false, false, GUI.skin.horizontalScrollbar, GUIStyle.none);
+            string rich = Coloured(line, filled, CodeVariable);
+            // the line, selectable as it is, under it drawn in colours
+            EditorGUI.SelectableLabel(inside, line, rich != null ? CodeHidden : CodeText);
+            if (rich != null && Event.current.type == EventType.Repaint)
+                CodeRich.Draw(inside, new GUIContent(rich), false, false, false, false);
+            GUI.EndScrollView();
+        }
+
+        // A button on the bar of a block of code, of the block's own colours in either skin.
+        private static bool CodeButton(Rect at, GUIContent content)
+        {
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(at, CodeFrame);
+                EditorGUI.DrawRect(new Rect(at.x + 1f, at.y + 1f, at.width - 2f, at.height - 2f), CodeButtonGround);
+            }
+            return GUI.Button(at, content, CodeButtonStyle);
+        }
+
+        private static readonly Color CodeButtonGround = new Color(0.3f, 0.31f, 0.34f);
+        private static GUIStyle codeButton;
+        private static GUIStyle CodeButtonStyle => codeButton ?? (codeButton = Coloured(Bare(new GUIStyle(EditorStyles.miniButton) { padding = new RectOffset(4, 4, 0, 0), margin = new RectOffset(), alignment = TextAnchor.MiddleCenter, fixedHeight = 0f, contentOffset = Vector2.zero }), CodeInk, false));
+
+        /// <summary>A unit at the end of a row, in the column of its buttons that are one sign (<see cref="IconButton"/>, <see cref="IconSpace"/>).</summary>
+        public static void RowUnit(GUIContent unit) =>
+            GUILayout.Label(unit, UnitStyle, GUILayout.Width(IconWidth), GUILayout.Height(IconButtonStyle.fixedHeight));
+
+        /// <summary>A button that adds a row to a table: Unity's plus and a few words, as wide as they need.</summary>
+        public static bool AddButton(string text, string tooltip)
+        {
+            Texture plus = EditorGUIUtility.FindTexture("Toolbar Plus");
+            var content = plus != null ? new GUIContent(" " + text, plus, tooltip) : new GUIContent("+ " + text, tooltip);
+            return GUILayout.Button(content, AddStyle, GUILayout.ExpandWidth(false));
+        }
+
+        private static GUIStyle add;
+        private static GUIStyle AddStyle => add ?? (add = new GUIStyle(EditorStyles.miniButton) { fixedHeight = 18f, padding = new RectOffset(4, 6, 1, 1), imagePosition = ImagePosition.ImageLeft });
+
+        /// <summary>
+        /// A value that is read, not set, in the room its row leaves it (none, if the buttons after it need
+        /// it all): cut with "…" in its middle when it is longer (<see cref="Elided"/>), or before its end for
+        /// a path (<paramref name="keepEnd"/>: the file's name and the folders nearest it show), and then whole
+        /// in its tooltip, unless the tooltip has something else to say.
+        /// </summary>
+        public static void ElidedValue(GUIContent value, bool keepEnd = false)
+        {
+            Rect at = GUILayoutUtility.GetRect(GUIContent.none, Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Layout) return;
+            string text = value.text ?? string.Empty;
+            string shown = Elided(text, Value, at.width, keepEnd);
+            GUI.Label(at, new GUIContent(shown, !string.IsNullOrEmpty(value.tooltip) ? value.tooltip : shown == text ? string.Empty : text), Value);
+        }
+
+        private static readonly GUIContent measured = new GUIContent();
+
+        /// <summary>
+        /// A text cut to <paramref name="width"/> in <paramref name="style"/>, with "…" in its middle so that
+        /// both its ends show (a file's name keeps its extension), or at its start (<paramref name="keepEnd"/>);
+        /// as it is when it fits.
+        /// </summary>
+        public static string Elided(string text, GUIStyle style, float width, bool keepEnd = false)
+        {
+            if (string.IsNullOrEmpty(text) || Fits(text, style, width)) return text ?? string.Empty;
+            // the most characters kept that fit, about as many from each end, or all from the end
+            string best = "…";
+            int fewest = 1, most = text.Length - 1;
+            while (fewest <= most)
+            {
+                int kept = (fewest + most) / 2, head = keepEnd ? 0 : (kept + 1) / 2;
+                string tried = text.Substring(0, head) + "…" + text.Substring(text.Length - (kept - head));
+                if (Fits(tried, style, width))
+                {
+                    best = tried;
+                    fewest = kept + 1;
+                }
+                else most = kept - 1;
+            }
+            return best;
+        }
+
+        private static bool Fits(string text, GUIStyle style, float width)
+        {
+            measured.text = text;
+            return style.CalcSize(measured).x <= width;
+        }
+
+        /// <summary>The room of a button that is one sign or one icon (<see cref="IconButton"/>), left empty: rows with one and without end in one column.</summary>
+        public static void IconSpace() => GUILayoutUtility.GetRect(IconWidth, IconButtonStyle.fixedHeight, IconButtonStyle, GUILayout.Width(IconWidth));
 
         /// <summary>A section's header: space above, its name, a rule beneath. Anything drawn right of it goes in <paramref name="right"/>.</summary>
         public static void Header(string title, string tooltip = null, System.Action right = null, bool first = false)
@@ -300,7 +622,8 @@ namespace RootView.EditorTools
             var widths = new float[pills.Count];
             for (int i = 0; i < pills.Count; i++) widths[i] = (pills[i].Menu ? EditorStyles.miniPullDown : EditorStyles.miniButton).CalcSize(pills[i].Content).x + 8f;
             const float Gap = 6f, LineGap = 4f;
-            float lineRoom = EditorGUIUtility.currentViewWidth - 28f - nameWidth, used = 0;
+            // the name's column and the gaps about it taken off: what the switches have
+            float lineRoom = LineWidth - nameWidth - 8f, used = 0;
             Color was = GUI.backgroundColor;
             EditorGUILayout.Space(2);
             EditorGUILayout.BeginHorizontal();
@@ -344,7 +667,7 @@ namespace RootView.EditorTools
         public static int WrappingTabs(int chosen, System.Collections.Generic.IList<GUIContent> tabs)
         {
             const float Gap = 4f, LineGap = 3f;
-            float lineRoom = EditorGUIUtility.currentViewWidth - 24f, used = 0;
+            float lineRoom = LineWidth - 6f, used = 0;
             int now = chosen;
             Color was = GUI.backgroundColor;
             EditorGUILayout.Space(2);
@@ -378,7 +701,7 @@ namespace RootView.EditorTools
         /// </summary>
         public static int Segmented(int chosen, System.Collections.Generic.IList<GUIContent> items)
         {
-            float room = EditorGUIUtility.currentViewWidth - 24f;
+            float room = LineWidth - 6f;
             var widths = new float[items.Count];
             for (int i = 0; i < items.Count; i++) widths[i] = EditorStyles.miniButtonMid.CalcSize(items[i]).x + 12f;
             // the lines: as many items on each as fit

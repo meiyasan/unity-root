@@ -67,9 +67,10 @@ namespace RootView.EditorTools
             set => EventTools.FireSettings.Simulate = (int)value;
         }
 
-        /// <summary>Whether an event was made by the particle gun: the only events a simulation is run on here.</summary>
+        /// <summary>Whether an event was made by the particle gun (a collision it fired among them): the only events a simulation is run on here.</summary>
         public static bool OfTheGun(Physics.Event e) =>
-            e != null && !e.IsEmpty && (e.Header.Source ?? string.Empty).StartsWith("Particle gun", StringComparison.Ordinal);
+            e != null && !e.IsEmpty && ((e.Header.Source ?? string.Empty).StartsWith("Particle gun", StringComparison.Ordinal)
+                                        || (e.Header.Source ?? string.Empty).StartsWith(Collisions.SourcePrefix, StringComparison.Ordinal));
 
         /// <summary>Why an event cannot be simulated here, in a line; null if it can.</summary>
         public static string CannotSimulate(Physics.Event e) =>
@@ -108,7 +109,7 @@ namespace RootView.EditorTools
 
         /// <summary>Why the simulation step cannot run now, or null if it can.</summary>
         public static string SimulationUnavailable =>
-            Geant4Tools.UsesNpsim ? "npsim and ddsim are not run from RootView yet: choose Geant4 in " + RootView.Rendering.Where.Geant4Settings + "."
+            Geant4Tools.UsesNpsim ? "npsim and ddsim are not run from RootView yet: choose Geant4 in " + RootView.Rendering.Where.Geant4Simulation + "."
             : Geant4Tools.Unavailable;
 
         /// <summary>
@@ -155,7 +156,7 @@ namespace RootView.EditorTools
             if (SimulatedFrom == SimulationFrom.None)
             {
                 Simulation.State = State.Skipped;
-                Simulation.Summary = "Not asked for (" + RootView.Rendering.Where.Geant4Settings + "): the events are their generation alone.";
+                Simulation.Summary = "Not asked for (" + RootView.Rendering.Where.Geant4Simulation + "): the events are their generation alone.";
                 return;
             }
             string cannot = SimulationUnavailable;

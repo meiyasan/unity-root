@@ -107,7 +107,7 @@ namespace RootView.EditorTools
                 if (look.Isolines && look.Look != (int)FieldLook.Haze)
                 {
                     look.IsoWidth = EditorGUILayout.Slider(new GUIContent("Isoline width (px)"), look.IsoWidth, 0.5f, 6f);
-                    look.SliceWash = EditorGUILayout.Slider(new GUIContent("Wash between lines", "How strongly the slice is coloured by the field's strength between the lines. 0: lines only."), look.SliceWash, 0f, 1f);
+                    look.SliceWash = EditorGUILayout.Slider(new GUIContent("Wash", "Between the isolines: how strongly the slice is coloured by the field's strength between the lines. 0: lines only."), look.SliceWash, 0f, 1f);
                     look.SlicePlane = EditorGUILayout.Popup(new GUIContent("On the slice", "Facing the viewer: through the axis and turned toward whoever looks, which is where a section through the axis cuts."), look.SlicePlane,
                         new[] { "through the axis, facing the viewer", "horizontal: the plane of x and z", "vertical: the plane of y and z", "on the section's cut faces" });
                 }
@@ -128,8 +128,8 @@ namespace RootView.EditorTools
                 }
                 if (EditorGUI.EndChangeCheck()) FieldTools.ApplyLook();
                 EditorGUI.BeginChangeCheck();
-                float floor = EditorGUILayout.Slider(new GUIContent("Not drawn below (fraction)", "Field weaker than this fraction of the top of the scale is left out: 0.03 is 3 %."), volume.Floor, 0f, 0.5f);
-                float top = EditorGUILayout.FloatField(new GUIContent("Top of the scale (T)", "0: the field's own largest value."), volume.FullScale);
+                float floor = EditorGUILayout.Slider(new GUIContent("Floor (fraction)", "Not drawn below: field weaker than this fraction of the top of the scale is left out. 0.03 is 3 %."), volume.Floor, 0f, 0.5f);
+                float top = EditorGUILayout.FloatField(new GUIContent("Scale top (T)", "The top of the colour scale. 0: the field's own largest value."), volume.FullScale);
                 if (EditorGUI.EndChangeCheck())
                 {
                     volume.Floor = floor;
@@ -187,13 +187,14 @@ namespace RootView.EditorTools
                 PanelStyle.Pill.Switch("Haze", "A faint volume, brighter where the field is stronger.", on && haze, () => { f.Look = haze ? (int)FieldLook.Isolines : (int)FieldLook.Both; FieldTools.ApplyLook(); }, on),
                 PanelStyle.Pill.Switch("Magnets", hasMagnets ? "The beamline magnets of the detector description: in the field tracks follow, their regions drawn with their field in colour." : "No magnets file is chosen (" + Where.ViewerField + ").", hasMagnets && f.Magnets && f.ShowMagnets, () => { bool now = !(f.Magnets && f.ShowMagnets); f.Magnets = now; f.ShowMagnets = now; FieldTools.Apply(); }, hasMagnets),
             };
-            PanelStyle.Pills(new GUIContent("Field", "The magnetic field in the scene. Which field it is, its palette and the rest: " + Where.ViewerField + "."), pills);
+            // drawn in the Field section itself: what it points to is below it, not another place
+            PanelStyle.Pills(new GUIContent("Drawn", "What of the magnetic field is drawn in the scene. Which field it is, its palette and the rest: below."), pills);
             if (on && f.Isolines)
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     PanelStyle.PillIndent();
                     GUILayout.Label("isolines every", GUILayout.ExpandWidth(false));
-                    float step = EditorGUILayout.FloatField(f.IsoStep, GUILayout.Width(50));
+                    float step = EditorGUILayout.FloatField(f.IsoStep, GUILayout.Width(44)); // the row fits a narrow window
                     GUILayout.Label("T", GUILayout.ExpandWidth(false));
                     GUILayout.FlexibleSpace();
                     if (!Mathf.Approximately(step, f.IsoStep) && step > 0) { f.IsoStep = step; FieldTools.ApplyLook(); }
@@ -209,7 +210,7 @@ namespace RootView.EditorTools
             // first on its page: the Field row and its rule are above it
             PanelStyle.Header("Magnetic field", "Which field tracks follow: none, a uniform one, or a map file.", first: true);
             EditorGUI.BeginChangeCheck();
-            field.Source = (FieldSource)EditorGUILayout.Popup(new GUIContent("Field", "A geometry file carries no field: it is chosen here."), (int)field.Source, new[] { "None", "Uniform", "Map file" });
+            field.Source = (FieldSource)EditorGUILayout.Popup(new GUIContent("Source", "Which field: none, a uniform one, or a map file. A geometry file carries no field: it is chosen here."), (int)field.Source, new[] { "None", "Uniform", "Map file" });
             if (field.Source == FieldSource.Uniform)
             {
                 field.Tesla = EditorGUILayout.Slider(new GUIContent("Along +z (T)", "Negative: along −z (a solenoid wound the other way)."), (float)field.Tesla, -5f, 5f);

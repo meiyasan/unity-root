@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace RootView.Physics
 {
     /// <summary>
@@ -8,7 +11,8 @@ namespace RootView.Physics
     {
         /// <summary>
         /// The vertex of the earliest primary of an event, in the detector's frame (cm); of its
-        /// earliest particle of any kind if none is marked primary. False for an event without
+        /// earliest particle of any kind if none is marked primary. What was merged into the event
+        /// from another source (background) is not its primary. False for an event without
         /// particles, which has no such point.
         /// </summary>
         public static bool TryFind(Event source, out Vec3 point)
@@ -20,7 +24,7 @@ namespace RootView.Physics
             bool foundPrimary = false;
             for (int i = 0; i < particles.Count; i++)
             {
-                bool primary = particles.Status[i] == ParticleStatus.Primary;
+                bool primary = particles.Status[i] == ParticleStatus.Primary && !particles.IsBackground(i);
                 if (foundPrimary && !primary) continue;
                 if (found < 0 || (primary && !foundPrimary) || particles.Time[i] < particles.Time[found])
                 {
@@ -31,6 +35,49 @@ namespace RootView.Physics
             if (found < 0) return false;
             point = particles.Vertex[found];
             return true;
+        }
+
+        /// <summary>
+        /// The collision alone, as its generator made it: the final-state particles that leave the
+        /// interaction point and the beams that arrive there (particles without a parent that end at
+        /// it), turned by <paramref name="turnRadians"/> about the beam axis (z). Everything else is
+        /// left out: the generator's intermediate particles, and what a time frame laid over the
+        /// collision (other collisions, beam gas, synchrotron photons), which does not come from that
+        /// point. A primary's parent left out becomes none. Empty for an event without particles.
+        /// </summary>
+        public static Event Collision(Event source, double turnRadians = 0)
+        {
+            if (source == null || !TryFind(source, out Vec3 point)) return Event.Empty;
+            ParticleTable p = source.Particles;
+            // Only the generator's: a simulation of the event is made again from these.
+            var kept = new List<int>();
+            for (int i = 0; i < p.Count; i++)
+            {
+                if (p.Stage[i] != Stage.Generator || p.IsBackground(i)) continue;
+                bool leaves = p.Status[i] == ParticleStatus.Primary && (p.Vertex[i] - point).Magnitude <= Paths.BeamEndsAtVertexCm;
+                bool arrives = p.Status[i] != ParticleStatus.Primary && p.Parent[i] < 0 && p.HasEndpoint[i] && (p.Endpoint[i] - point).Magnitude <= Paths.BeamEndsAtVertexCm;
+                if (leaves || arrives) kept.Add(i);
+            }
+            var index = new Dictionary<int, int>();
+            for (int k = 0; k < kept.Count; k++) index[kept[k]] = k;
+            double cos = Math.Cos(turnRadians), sin = Math.Sin(turnRadians);
+            Vec3 Turn(Vec3 v) => new Vec3(cos * v.X - sin * v.Y, sin * v.X + cos * v.Y, v.Z);
+            var builder = new EventBuilder { Header = source.Header };
+            foreach (int i in kept)
+            {
+                bool primary = p.Status[i] == ParticleStatus.Primary;
+                builder.Add(new Particle
+                {
+                    Stage = Stage.Generator, Collection = source.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
+                    Status = p.Status[i], Time = p.Time[i], HasEndpoint = p.HasEndpoint[i],
+                    // the beams stay as they came (along the beamline, with its crossing angle); what leaves the point is turned about it
+                    Vertex = primary ? point + Turn(p.Vertex[i] - point) : p.Vertex[i],
+                    Momentum = primary ? Turn(p.Momentum[i]) : p.Momentum[i],
+                    Endpoint = primary ? point + Turn(p.Endpoint[i] - point) : p.Endpoint[i],
+                    Parent = index.TryGetValue(p.Parent[i], out int parent) ? parent : -1, Source = p.Source[i],
+                });
+            }
+            return builder.Build();
         }
     }
 }

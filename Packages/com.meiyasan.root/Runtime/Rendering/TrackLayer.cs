@@ -69,7 +69,7 @@ namespace RootView.Rendering
         [SerializeField, Range(0f, 1f)] private float hiddenOpacity = 0.6f;
 
         [Tooltip("Draw every track whole, whatever the clock says.")]
-        [SerializeField, HideInInspector] private bool wholeTracks; // the player's: set from ROOT > Viewer > Player
+        [SerializeField, HideInInspector] private bool wholeTracks; // off while the player draws the tracks as its clock goes (the whole event is its end, EventPlayer.End)
 
         [Tooltip("Only the last part of each track is drawn, fading toward its tail: this fraction of the event's length in time. 0: the whole track stays.")]
         [SerializeField, Range(0f, 1f)] private float tail;
@@ -313,18 +313,23 @@ namespace RootView.Rendering
                         : look.Resolve(pdg, charge, table.Stage[start]);
                     if (filtering && !filter.Passes(current, owner, table.Stage[start])) Filtered++;
                     else if (!rule.Visible) Hidden++;
-                    // a colour of the legend switched off: a track reconstructed that well, or a particle that was missed
-                    else if (quality != null && ((owner.Kind == ItemKind.Track && quality.Compared && quality.OfTrack(owner.Index) != Reconstructed.Unknown && !StageColours.Shows(quality.OfTrack(owner.Index)))
-                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index)))) Hidden++;
+                    // a colour of the legend switched off: a track reconstructed that well (or not judged), or a particle that was missed
+                    else if (quality != null && ((owner.Kind == ItemKind.Track && quality.TracksLinked && !StageColours.Shows(quality.OfTrack(owner.Index)))
+                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index))
+                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowBackground && particles.IsBackground(owner.Index)))) Hidden++;
                     else
                     {
                         float width = rule.Width * look.WidthScale;
-                        float lineStyle = rule.LineStyle;
+                        // a generated particle's path: solid where it is the particle's only line, dashed beside its simulated track
+                        float lineStyle = owner.Kind == ItemKind.Particle ? StageColours.LineStyleOf(current, owner.Index, rule.LineStyle, filter) : rule.LineStyle;
                         Color colour = owner.Kind == ItemKind.Particle ? look.ColourOf(current, owner.Index, rule, colourBy, colourLow, colourHigh) : rule.Colour;
                         if (quality != null)
                         {
-                            // generated grey, simulated as the style has it, reconstructed by how it stands against the simulation
-                            colour = StageColours.Over(colour, table.Stage[start], owner.Kind == ItemKind.Track ? quality.OfTrack(owner.Index) : Reconstructed.Unknown, quality.HasSimulation && colourBy == null);
+                            // generated white, simulated as the style has it, reconstructed by how it stands against the
+                            // simulation (a track not judged: a quiet colour of its own); what was merged into the event from
+                            // another source in the background's colour
+                            colour = StageColours.Over(colour, table.Stage[start], owner.Kind == ItemKind.Track ? quality.OfTrack(owner.Index) : Reconstructed.Unknown, quality.HasSimulation && colourBy == null, quality.TracksLinked,
+                                owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index));
                             // a particle that left hits and has no track: its path dashed
                             if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index)) lineStyle = StageColours.MissedLineStyle;
                         }
@@ -336,7 +341,6 @@ namespace RootView.Rendering
                             lineStyle = 1f; // solid, whatever the generator's own paths are drawn with
                             if (StyleOverride != null && BeamColour.a > 0) colour = BeamColour;
                         }
-                        // A particle picked out is drawn heavier, and the rest fainter.
                         // A particle picked out is drawn heavier, and the rest fainter; so is the track
                         // reconstructed from it.
                         if (picked >= 0)
