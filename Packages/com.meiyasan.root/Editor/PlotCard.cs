@@ -8,9 +8,9 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// One plot as the editor draws it — its line (name, what it holds, ROOT check, reset, a tab of
-    /// its own, remove), its settings when opened, and the plot itself — the same in the Plots window's
-    /// Plots window (<see cref="PlotsWindow"/>), which shows one at a time. Each place that draws plots keeps one
+    /// One plot as the editor draws it — its line (what it holds, log, Settings, and the rest under
+    /// More), its settings when opened, and the plot itself — in each pad of the Plot window's canvas
+    /// (<see cref="PlotsWindow"/>). Each place that draws plots keeps one
     /// card: what is open for editing and how each plot is painted belong to that place.
     /// </summary>
     internal sealed class PlotCard
@@ -52,9 +52,16 @@ namespace RootView.EditorTools
             return StageChoices[chosen];
         }
 
-        /// <summary>A stage's colour wherever stages are drawn against one another in a plot.</summary>
-        public static Color StageColour(Stage stage) =>
-            stage == Stage.Generator ? new Color(0.10f, 0.25f, 0.80f) : stage == Stage.Simulation ? new Color(0.85f, 0.35f, 0.05f) : new Color(0.05f, 0.55f, 0.25f);
+        /// <summary>
+        /// A stage's colour wherever stages are drawn against one another in a plot: the stage's one
+        /// colour (<see cref="StageColours.Key"/>, as the legend and the badges have it), darkened,
+        /// for a plot's paper is white whatever the editor's skin.
+        /// </summary>
+        public static Color StageColour(Stage stage)
+        {
+            Color key = StageColours.Key(stage);
+            return new Color(key.r * 0.6f, key.g * 0.6f, key.b * 0.6f, 1f);
+        }
 
         // The histograms of each stage, for the painter, when the plot compares the stages.
         private static List<PlotPainter.Series> SeriesOf(LiveHistogram plot)
@@ -126,22 +133,21 @@ namespace RootView.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (lead > 0) GUILayout.Space(lead);
-                GUILayout.Label(new GUIContent(holds, holds), EditorStyles.miniLabel, GUILayout.MinWidth(0));
+                GUILayout.Label(new GUIContent(holds, holds), PanelStyle.Value, GUILayout.MinWidth(0));
                 GUILayout.FlexibleSpace();
                 // the contents on a log scale, at once: y in one dimension, the colours in two
                 if (d.Dimensions <= 2)
                 {
-                    bool log = GUILayout.Toggle(d.Log, new GUIContent("log", d.Dimensions == 2 ? "The colours on a logarithmic scale: a few crowded bins no longer hide the rest." : "The y axis on a logarithmic scale."), EditorStyles.miniButton, GUILayout.Width(34));
-                    if (log != d.Log) d.Log = log;
+                    if (PanelStyle.Switch(d.Log, new GUIContent("log", d.Dimensions == 2 ? "The colours on a logarithmic scale: a few crowded bins no longer hide the rest." : "The y axis on a logarithmic scale."), GUILayout.Width(34)))
+                        d.Log = !d.Log;
                 }
                 bool open = editing.Contains(plot);
-                bool now = GUILayout.Toggle(open, new GUIContent("Settings", "What this plot is of: its name, quantities, ranges and bins, selection, weight."), EditorStyles.miniButton, GUILayout.Width(62));
-                if (now != open)
+                if (PanelStyle.Switch(open, new GUIContent("Settings", "What this plot is of: its name, quantities, ranges and bins, selection, weight."), GUILayout.Width(PanelStyle.ButtonWidth)))
                 {
-                    if (now) editing.Add(plot);
-                    else editing.Remove(plot);
+                    if (open) editing.Remove(plot);
+                    else editing.Add(plot);
                 }
-                if (GUILayout.Button(new GUIContent("More ▾", "Range, how it is drawn, fit, compare with ROOT, empty, remove… The same menu as a right-click on the plot."), EditorStyles.miniButton, GUILayout.Width(62)))
+                if (PanelStyle.RowButton("More ▾", "Range, how it is drawn, fit, compare with ROOT, empty, remove… The same menu as a right-click on the plot."))
                     Menu(plot, headPainter, headPainter.LastFrame, Vector2.zero).ShowAsContext();
             }
             if (editing.Contains(plot))
@@ -155,10 +161,13 @@ namespace RootView.EditorTools
                 }
             }
             if (checks.TryGetValue(plot, out RootCheck check))
-                EditorGUILayout.HelpBox("Against ROOT: " + check, check.Identical ? MessageType.Info : MessageType.Warning);
+            {
+                if (check.Identical) PanelStyle.Note("Against ROOT: " + check);
+                else PanelStyle.Warning("Against ROOT: " + check);
+            }
             if (fits.TryGetValue(d.Id, out PlotTools.FitResult fitted) && fitted.Problem != null)
-                EditorGUILayout.HelpBox("The fit: " + fitted.Problem, MessageType.Warning);
-            if (plot.Problem != null) EditorGUILayout.HelpBox(plot.Problem, MessageType.Warning);
+                PanelStyle.Warning("The fit: " + fitted.Problem);
+            if (plot.Problem != null) PanelStyle.Warning(plot.Problem);
             else
             {
                 // LEGO, SURF and the TH3 options are things in the scene: where they stand is said here.
@@ -170,7 +179,7 @@ namespace RootView.EditorTools
                         bool inFrame = GUILayout.Toggle(d.InDetectorFrame, new GUIContent(" in the detector's frame", "The axes are the detector's x, y, z in cm: a histogram of hit positions lights up where the hits are, and the detector's cuts open it."), GUILayout.Width(170));
                         if (inFrame != d.InDetectorFrame) { d.InDetectorFrame = inFrame; GUI.changed = true; }
                         if (PlotObjects.Shown.TryGetValue(d.Id, out PlotObject obj) && obj != null)
-                            GUILayout.Label($"{obj.BinsDrawn:N0} bins, {obj.Triangles:N0} triangles", EditorStyles.miniLabel);
+                            PanelStyle.InlineNote($"{obj.BinsDrawn:N0} bins, {obj.Triangles:N0} triangles", GUILayout.MinWidth(0));
                         GUILayout.FlexibleSpace();
                     }
                 if (!painters.TryGetValue(plot, out PlotPainter painter)) painters[plot] = painter = new PlotPainter();
@@ -178,7 +187,7 @@ namespace RootView.EditorTools
                 painter.LogZ = d.Dimensions == 2 && d.Log;
                 if (rootPictures.TryGetValue(plot, out Texture2D picture))
                 {
-                    if (picture == null) EditorGUILayout.HelpBox(rootProblems.TryGetValue(plot, out string why) ? why : "ROOT drew nothing.", MessageType.Warning);
+                    if (picture == null) PanelStyle.Warning(rootProblems.TryGetValue(plot, out string why) ? why : "ROOT drew nothing.");
                     else
                     {
                         // RootView's and ROOT's side by side, the same height.
@@ -515,12 +524,12 @@ namespace RootView.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (lead > 0) GUILayout.Space(lead);
-                GUILayout.Label(new GUIContent(holds, "A spider plot: one axis for each quantity, every item a line through its values, their average heavier."), EditorStyles.miniLabel, GUILayout.MinWidth(0));
+                GUILayout.Label(new GUIContent(holds, "A spider plot: one axis for each quantity, every item a line through its values, their average heavier."), PanelStyle.Value, GUILayout.MinWidth(0));
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(new GUIContent("More ▾", "To a window of its own, remove. The same menu as a right-click on the plot."), EditorStyles.miniButton, GUILayout.Width(62)))
+                if (PanelStyle.RowButton("More ▾", "Show alone, remove. The same menu as a right-click on the plot."))
                     SpiderMenu(spider).ShowAsContext();
             }
-            if (spider.Problem != null) EditorGUILayout.HelpBox(spider.Problem, MessageType.Warning);
+            if (spider.Problem != null) PanelStyle.Warning(spider.Problem);
             else
             {
                 if (!spiderPainters.TryGetValue(spider, out PlotPainter painter)) spiderPainters[spider] = painter = new PlotPainter();
@@ -628,35 +637,36 @@ namespace RootView.EditorTools
             collection = EditorGUILayout.Popup(new GUIContent("Collection", "Only items of one collection: one layer, one detector."), collection, collections.ToArray());
             d.Collection = collection == 0 ? string.Empty : collections[collection];
             d.Stage = StageSwitches(d.Stage, d.Kind, EditorGUIUtility.labelWidth - 15f * EditorGUI.indentLevel);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                d.FillWithClock = EditorGUILayout.ToggleLeft(new GUIContent("fills with the clock", "An item is counted when the clock reaches its time. Off: the whole event at once."), d.FillWithClock, GUILayout.Width(140));
-                d.Accumulate = EditorGUILayout.ToggleLeft(new GUIContent("adds up over events", "Off: each event starts it from nothing."), d.Accumulate, GUILayout.Width(140));
-                d.FollowFilter = EditorGUILayout.ToggleLeft(new GUIContent("follows the filter", "What the filter leaves out (" + RootView.Rendering.Where.PhysicsFilter + ") is left out here too."), d.FollowFilter, GUILayout.Width(130));
-            }
+            // one to a line: side by side they were wider than a docked window
+            d.FillWithClock = EditorGUILayout.Toggle(new GUIContent("Fills with the clock", "An item is counted when the clock reaches its time. Off: the whole event at once."), d.FillWithClock);
+            d.Accumulate = EditorGUILayout.Toggle(new GUIContent("Adds up over events", "Off: each event starts it from nothing."), d.Accumulate);
+            d.FollowFilter = EditorGUILayout.Toggle(new GUIContent("Follows the filter", "What the filter leaves out (" + RootView.Rendering.Where.EventDisplayFilter + ") is left out here too."), d.FollowFilter);
             EditorGUI.indentLevel--;
             return EditorGUI.EndChangeCheck() ? PlotTools.Redefine(plot) : plot;
         }
 
-        // One axis: its quantity, its bins and range, and a button that sets the range from the event shown.
+        // One axis: its quantity, and under it its bins and range, and a button that sets the range from
+        // the event shown (on one line they were wider than a docked window).
         private static void Axis(GUIContent label, ref string quantity, ref Binning bins, string[] names, ItemKind kind, bool optional)
         {
+            int at = Mathf.Max(0, System.Array.IndexOf(names, string.IsNullOrEmpty(quantity) ? "—" : quantity));
+            at = EditorGUILayout.Popup(label, at, names);
+            string chosen = optional && at == 0 ? string.Empty : names.Length > 0 ? names[at] : string.Empty;
+            bool changed = chosen != quantity;
+            quantity = chosen;
             using (new EditorGUILayout.HorizontalScope())
             {
-                int at = Mathf.Max(0, System.Array.IndexOf(names, string.IsNullOrEmpty(quantity) ? "—" : quantity));
-                at = EditorGUILayout.Popup(label, at, names, GUILayout.MinWidth(170));
-                string chosen = optional && at == 0 ? string.Empty : names.Length > 0 ? names[at] : string.Empty;
-                bool changed = chosen != quantity;
-                quantity = chosen;
+                // one indent under the axis' name, not the whole name column: the row fits a narrow pad
+                GUILayout.Space(15f * (EditorGUI.indentLevel + 1));
                 using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(quantity)))
                 {
                     int was = EditorGUI.indentLevel;
                     EditorGUI.indentLevel = 0;
                     bins.Bins = Mathf.Clamp(EditorGUILayout.DelayedIntField(bins.Bins, GUILayout.Width(40)), 1, 2000);
-                    GUILayout.Label("bins", EditorStyles.miniLabel, GUILayout.Width(26));
-                    bins.Low = EditorGUILayout.DelayedDoubleField(bins.Low, GUILayout.Width(56));
-                    GUILayout.Label("to", EditorStyles.miniLabel, GUILayout.Width(14));
-                    bins.High = EditorGUILayout.DelayedDoubleField(bins.High, GUILayout.Width(56));
+                    PanelStyle.InlineNote("bins", GUILayout.Width(26));
+                    bins.Low = EditorGUILayout.DelayedDoubleField(bins.Low, GUILayout.MinWidth(36));
+                    PanelStyle.InlineNote("to", GUILayout.Width(14));
+                    bins.High = EditorGUILayout.DelayedDoubleField(bins.High, GUILayout.MinWidth(36));
                     bool fit = GUILayout.Button(new GUIContent("Fit", "Set the range from the event shown."), EditorStyles.miniButton, GUILayout.Width(30));
                     EditorGUI.indentLevel = was;
                     if ((fit || changed) && !string.IsNullOrEmpty(quantity) && PlotTools.FitRange(kind, quantity, out double low, out double high))

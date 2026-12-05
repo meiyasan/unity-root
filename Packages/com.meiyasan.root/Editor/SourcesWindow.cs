@@ -6,16 +6,15 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// What used to be the "RootView" (Sources) window: now the Detectors window, wherever a tab of it
-    /// was docked — the same content (<see cref="GeometryWindow"/>) under the same name. Also holds the
-    /// choice of the geometry file, which the Detectors window's Geometry tab shows at its top.
+    /// What used to be the "RootView" (Sources) window. Kept so that a layout saved with it still loads:
+    /// it opens the ROOT Viewer on its Geometry tab, where its content now is, and closes.
     /// </summary>
     public sealed class SourcesWindow : EditorWindow
     {
-        /// <summary>The ROOT Viewer's Detector section, on its Geometry page.</summary>
+        /// <summary>Opens the ROOT Viewer on its Geometry section.</summary>
         public static void ShowWindow() => GeometryWindow.ShowWindow(GeometryWindow.GeometryTab);
 
-        private void OnEnable() => titleContent = new GUIContent("Detectors", "The detector: its geometry, its fields, the maps scored on it.");
+        private void OnEnable() => titleContent = new GUIContent("ROOT Viewer", "Opens the ROOT Viewer on its Geometry section.");
 
         // One brought back by an old layout opens the viewer on the detector and closes.
         private void OnGUI()

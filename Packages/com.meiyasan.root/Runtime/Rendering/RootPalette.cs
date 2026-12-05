@@ -61,6 +61,13 @@ namespace RootView.Rendering
             Shader.SetGlobalTexture(PaletteId, ramp);
         }
 
+        /// <summary>The scale's texture given back; it is made again when next asked for.</summary>
+        internal static void Release()
+        {
+            if (ramp != null) Object.DestroyImmediate(ramp);
+            ramp = null;
+        }
+
         /// <summary>Hands the scale to the shaders again: globals do not survive everything the editor does.</summary>
         public static void Publish() => Shader.SetGlobalTexture(PaletteId, Ramp);
     }

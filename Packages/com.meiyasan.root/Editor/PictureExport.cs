@@ -56,6 +56,9 @@ namespace RootView.EditorTools
                 return tracks;
             });
             HierarchyCameras.Pictured.Add(line => line.TryGetComponent(out DetectorRenderer _));
+            // What that picture before the name is, said to the pointer resting on it.
+            EditorApplication.hierarchyWindowItemOnGUI -= IconTip;
+            EditorApplication.hierarchyWindowItemOnGUI += IconTip;
             // A double click on a camera: the detector's own with its cut, and "Main" in the Cameras menu brings the view back.
             HierarchyCameras.Looks.Add((camera, view) =>
             {
@@ -63,6 +66,21 @@ namespace RootView.EditorTools
                 ExtraViews.LookThrough(camera, view);
                 return true;
             });
+        }
+
+        private static readonly GUIContent DetectorTip = new GUIContent(string.Empty, "A detector of RootView: its geometry, drawn from a GDML or ROOT file. Its settings are in " + Where.Viewer + ".");
+
+        private static void IconTip(int id, Rect row)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var icon = new Rect(row.x, row.y, 16f, row.height);
+            if (!icon.Contains(Event.current.mousePosition)) return;
+#if UNITY_6000_3_OR_NEWER // InstanceIDToObject is obsolete there
+            Object found = EditorUtility.EntityIdToObject(id);
+#else
+            Object found = EditorUtility.InstanceIDToObject(id);
+#endif
+            if (found is GameObject line && line.TryGetComponent(out DetectorRenderer _)) GUI.Label(icon, DetectorTip);
         }
 
         // What a picture changes for its drawing, to put back after.

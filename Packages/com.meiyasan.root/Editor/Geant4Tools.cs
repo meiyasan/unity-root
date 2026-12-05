@@ -263,7 +263,18 @@ namespace RootView.EditorTools
 
         // ---- the settings of a run ---------------------------------------------------------------
 
-        public static ToolchainSettings.SavedGeant4 Settings => settings ?? (settings = ToolchainSettings.Load().Geant4 ?? new ToolchainSettings.SavedGeant4());
+        public static ToolchainSettings.SavedGeant4 Settings
+        {
+            get
+            {
+                if (settings != null) return settings;
+                settings = ToolchainSettings.Load().Geant4 ?? new ToolchainSettings.SavedGeant4();
+                // an experiment's own simulation is its event display's business now (a file, read as it is):
+                // a choice of it kept from before would only stop the gun's events being simulated
+                if (settings.Simulator != "geant4") settings.Simulator = "geant4";
+                return settings;
+            }
+        }
         private static ToolchainSettings.SavedGeant4 settings;
 
         public static void KeepSettings()
@@ -533,10 +544,9 @@ namespace RootView.EditorTools
                     Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm;
                     Physics.Event made = Paths.Fill(EventMerge.Combine(generated[i], simulated[i], header), FieldTools.Current, out _);
                     Physics.Event original = i < sources.Count ? sources[i] : null;
-                    // a reconstruction the event held comes with it, for the drawing and the outreach
-                    // look (it was made from the event's earlier simulation, not this one: its truth links stay behind)
-                    if (original != null && HasStage(original, Stage.Reconstruction))
-                        made = EventMerge.Combine(made, EventMerge.StageOnly(original, Stage.Reconstruction), header);
+                    // A reconstruction the event held does not come with it: it was made from the event's
+                    // earlier simulation, and beside this one it would be taken for what these hits give.
+                    // The event it belongs to is still kept, the new one beside it (below).
                     // an event that had a simulation keeps it, the new one beside it to compare;
                     // one that had none (fired, or a file's generation) is replaced
                     if (original != null && HasStage(original, Stage.Simulation)) { EventPlayer.InsertAfter(original, made); beside++; }

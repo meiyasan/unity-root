@@ -8,508 +8,203 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// RootView in one window, laid out as the Inspector lays out components: Player, Physics, Camera,
-    /// Display, Detector, one under another. Each folds: folded, its header says in a line what it
-    /// holds; unfolded, it shows its most used switches and, where it has more than one page, tabs.
+    /// The ROOT Viewer: what ROOT reads, shown as it is. One of RootView's windows, each its own to dock:
     ///
-    ///   Player   — the event shown, playing it; Fire, and the events kept
-    ///   Physics  — where events come from (file, gun, generation, simulation) and the events kept again;
-    ///              their particles and hits, the filter, the particle style
-    ///   Camera   — orbiting, the detector's cameras; the section, the camera's cut, the exploded view, grids
-    ///   Display  — what of the event is drawn (stages, tracks, hits), the field drawn, the outreach look
-    ///   Detector — the geometry and its parts, which field, scored maps
+    ///   ROOT Viewer    — the detector's geometry, the magnetic field, an event file and the events read
+    ///                    from it, scored maps, and how the detector is looked at and cut (this window)
+    ///   Event Display  — the event shown: playing it, what of it is drawn and in which colours
+    ///   Geant4 Viewer  — the particle gun and the simulation run here, with their own events
+    ///   ROOT Plot      — the plots
     ///
-    /// The plots are a window of their own (ROOT Plot). What each page draws is the code the separate
-    /// windows had (Physics, Detectors, Field), hosted here unseen.
+    /// What each page draws is the code of windows that are never shown themselves (<see cref="HostedPages"/>).
     /// </summary>
-    public sealed class RootWindow : EditorWindow
+    public sealed class RootWindow : RootViewWindow
     {
+        public enum Tab { Geometry, Field, Events, Maps, View }
+
+        /// <summary>The places the one window of before had, for those who still ask for them: each opens where it now is.</summary>
         public enum Section { Player, Camera, Display, Physics, Detector }
 
         public const int CameraSectionTab = 0, CameraCutTab = 1, ExplodedTab = 2, GridTab = 3;
-        public const int DisplayEventTab = 0, DisplayFieldTab = 1, DisplayOutreachTab = 2;
-        public const int SourceTab = 0, ParticlesTab = 1, HitsTab = 2, FilterTab = 3, StyleTab = 4;
+        public const int DisplayParticlesTab = 0, DisplayHitsTab = 1, DisplayFilterTab = 2, DisplayStyleTab = 3, DisplayFieldTab = 4, DisplayOutreachTab = 5;
+        public const int GenerationTab = 0, SimulationTab = 1, ReconstructionTab = 2;
+        public const int ParticlesTab = 3, HitsTab = 4;
+        public const int SourceTab = GenerationTab;
         public const int GeometryTab = 0, FieldsTab = 1, ScoredTab = 2;
 
-        // the order they are drawn in
-        private static readonly Section[] Order = { Section.Player, Section.Physics, Section.Camera, Section.Display, Section.Detector };
-
-        private static readonly string[] Titles = { "Player", "Camera", "Display", "Physics", "Detector" };
-
-        private static readonly string[] Tips =
+        private static readonly GUIContent[] Names =
         {
-            "The event shown and playing it; Fire for new events, and the events kept.",
-            "The Scene view's camera — orbiting, the detector's cameras — and the ways the detector is opened: section, camera cut, exploded view; grids and background.",
-            "What is drawn: the event's stages, tracks and hits, the magnetic field, the outreach look and attract mode.",
-            "Where events come from — an event file, the particle gun, generation and simulation — and the events kept; the event's particles and hits, the filter, how particles are styled.",
-            "The detector: its geometry and parts, which magnetic field, the maps scored on it.",
+            new GUIContent("Geometry", "The geometry file, its parts and systems, the volume tree, materials, changes and export."),
+            new GUIContent("Field", "Which magnetic field — none, uniform or a map — and how it is drawn."),
+            new GUIContent("Events", "An event file, what it holds, and the events read from it as they are."),
+            new GUIContent("Maps", "Dose, fluence and the like scored on a grid over the detector."),
+            new GUIContent("View", "How the detector is looked at: the camera, the section, the camera's cut, the exploded view, grids."),
         };
 
-        private static readonly GUIContent[][] Tabs =
+        private static readonly GUIContent[] ViewKinds =
         {
-            null,
-            new[]
-            {
-                new GUIContent("Section", "A wedge or a plane removed about an axis, following the camera or fixed."),
-                new GUIContent("Camera cut", "Everything nearer than a plane in front of the camera removed."),
-                new GUIContent("Exploded", "The subsystems moved apart along the beam."),
-                new GUIContent("Grid", "The detector's grids, its cameras and the background."),
-            },
-            new[]
-            {
-                new GUIContent("Event", "The tail behind particles, tracks seen through the detector, how hits are drawn, and where every hit went."),
-                new GUIContent("Field", "How the field drawn looks: isolines, wash, slice, opacity, field lines, palette, range."),
-                new GUIContent("Outreach", "The outreach look: colours, logo, caption, towers and cones."),
-            },
-            new[]
-            {
-                new GUIContent("Source", "An event file, the particle gun, generation and simulation; the events kept."),
-                new GUIContent("Particles", "The particles of the event shown."),
-                new GUIContent("Hits", "The hits of the event shown, by collection."),
-                new GUIContent("Filter", "What of the event is left out: charges, particles, ranges, a selection, collections."),
-                new GUIContent("Style", "How particles are coloured and drawn: presets, rules, a Geant4 vis.mac."),
-            },
-            new[]
-            {
-                new GUIContent("Geometry", "The geometry file, its parts and systems, the volume tree, materials, changes and export."),
-                new GUIContent("Field", "Which magnetic field: none, uniform or a map, further maps, a probe."),
-                new GUIContent("Scored maps", "Dose, fluence and the like scored on a grid over the detector."),
-            },
+            new GUIContent("Section", "A wedge or a plane removed about an axis, following the camera or fixed."),
+            new GUIContent("Camera cut", "Everything nearer than a plane in front of the camera removed."),
+            new GUIContent("Exploded", "The subsystems moved apart along the beam."),
+            new GUIContent("Grid", "The detector's grids, its cameras and the background."),
         };
 
-        [SerializeField] private int[] tabs = new int[5];
-        [SerializeField] private Vector2 scroll;
-        [NonSerialized] private Section? scrollTo;
+        [SerializeField] private int viewKind;
 
-        // the separate windows' code, hosted unseen
-        [NonSerialized] private EventsWindow physics;
-        [NonSerialized] private GeometryWindow detector;
-        [NonSerialized] private FieldWindow field;
+        protected override string Title => "ROOT Viewer";
+        protected override string Purpose => "What ROOT reads, as it is: the detector's geometry, the field, an event file, scored maps, and how the detector is looked at.";
+        protected override GUIContent[] TabNames => Names;
 
-        private static GUIStyle headerTitle, headerSummary, body;
-
-        [MenuItem("Window/ROOT/Viewer", priority = 3000)]
-        public static void ShowWindow() => Open(Section.Player);
-
-        // the same from the ROOT menu, where the texts send to: "ROOT > Viewer > …"
         [MenuItem("ROOT/Viewer", priority = 0)]
-        private static void ShowFromRootMenu() => ShowWindow();
+        public static void ShowWindow() => Open(NoGeometry ? Tab.Geometry : (Tab)(-1));
 
-        /// <summary>Opens the window with a section unfolded (and on a tab, if one is given), scrolled to it.</summary>
-        public static RootWindow Open(Section section, int onTab = -1)
-        {
-            bool existed = HasOpenInstances<RootWindow>();
-            object dock = existed ? null : DockToJoin();
-            var window = GetWindow<RootWindow>("ROOT Viewer", true);
-            if (!existed) Join(window, dock);
-            SetOpen(section, true);
-            if (onTab >= 0) window.tabs[(int)section] = onTab;
-            window.scrollTo = section;
-            window.Show();
-            window.Repaint();
-            CloseReplacedWindows();
-            return window;
-        }
-
-        private static readonly System.Reflection.FieldInfo ParentField = typeof(EditorWindow).GetField("m_Parent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-
-        // Where the window goes the first time: beside a window it replaces that is still shown, else
-        // beside the Inspector. (GetWindow's "dock next to" can find one of the hidden hosted windows
-        // and leave this one floating.)
-        private static object DockToJoin()
-        {
-            if (ParentField == null) return null;
-            object inspectorDock = null;
-            foreach (EditorWindow one in Resources.FindObjectsOfTypeAll<EditorWindow>())
-            {
-                if (one == null) continue;
-                object dock = ParentField.GetValue(one);
-                if (dock == null) continue;
-                if (one is EventsWindow || one is GeometryWindow || one is SourcesWindow) return dock;
-                if (inspectorDock == null && one.GetType().Name == "InspectorWindow") inspectorDock = dock;
-            }
-            return inspectorDock;
-        }
-
-        private static void Join(EditorWindow window, object dock)
-        {
-            if (dock == null || ParentField == null) return;
-            try
-            {
-                object mine = ParentField.GetValue(window);
-                if (mine == null || ReferenceEquals(mine, dock)) return;
-                var remove = mine.GetType().GetMethod("RemoveTab", new[] { typeof(EditorWindow), typeof(bool), typeof(bool) });
-                var add = dock.GetType().GetMethod("AddTab", new[] { typeof(EditorWindow), typeof(bool) });
-                if (remove == null || add == null) return;
-                remove.Invoke(mine, new object[] { window, true, false });
-                add.Invoke(dock, new object[] { window, true });
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning("RootView: the ROOT window could not join a dock and stays where it is: " + e.Message);
-            }
-        }
-
-        /// <summary>The windows this one replaces, if any is still open (docked in a saved layout): closed.</summary>
-        public static void CloseReplacedWindows()
-        {
-            var parent = ParentField;
-            foreach (EditorWindow one in Resources.FindObjectsOfTypeAll<EditorWindow>())
-            {
-                if (one == null) continue;
-                if (!(one is EventsWindow || one is GeometryWindow || one is FieldWindow || one is EventBrowserWindow || one is SourcesWindow)) continue;
-                // only those shown: the hidden ones are the pages hosted here and in the Inspector
-                if (parent == null || parent.GetValue(one) == null) continue;
-                one.Close();
-            }
-        }
-
-        private static string OpenKey(Section section) => "RootView.Root.Open." + section;
-        private static bool IsOpen(Section section) => EditorPrefs.GetBool(OpenKey(section), section == Section.Player);
-        private static void SetOpen(Section section, bool open) => EditorPrefs.SetBool(OpenKey(section), open);
-
-        private void OnEnable()
-        {
-            titleContent = new GUIContent("ROOT Viewer", "RootView: the player, the camera, what is drawn, physics and the detector.");
-            if (!shownWindows.Contains(this)) shownWindows.Add(this);
-            wantsMouseMove = true; // the events table lights the row under the pointer
-            if (tabs == null || tabs.Length != 5) tabs = new int[5];
-        }
-
-        // what the pages show moves with the clock and with work done elsewhere
-        private void OnInspectorUpdate() => Repaint();
-
-        // The viewers open: the pages they show are drawn by windows that are never shown themselves, whose own
-        // Repaint does nothing — a row lit under the pointer or a run's progress waited for the next tenth of a second.
-        private static readonly List<RootWindow> shownWindows = new List<RootWindow>();
-
-        /// <summary>Asks every ROOT Viewer open to draw itself again (for the pages hosted in it).</summary>
-        public static void RepaintShown()
-        {
-            for (int i = shownWindows.Count - 1; i >= 0; i--)
-            {
-                if (shownWindows[i] == null) shownWindows.RemoveAt(i);
-                else shownWindows[i].Repaint();
-            }
-        }
-
-        private void OnDisable() => shownWindows.Remove(this);
-
-        private T Hosted<T>(ref T kept) where T : EditorWindow
-        {
-            if (kept == null) kept = HostedInstance<T>();
-            return kept;
-        }
+        /// <summary>Opens the ROOT Viewer on a tab.</summary>
+        public static RootWindow Open(Tab tab) => Open<RootWindow>((int)tab);
 
         /// <summary>
-        /// The one hidden instance of a window whose pages are drawn elsewhere (here, in the Inspector):
-        /// the one already made, or a new one. Hidden instances outlive a script reload while the
-        /// references to them do not; making one each time had them pile up.
+        /// Opens what a section of the former single window is now: the Player and Display are the Event
+        /// Display's, Physics the Geant4 Viewer's (an event file, the ROOT Viewer's Events), Camera and
+        /// Detector tabs of the ROOT Viewer.
         /// </summary>
-        public static T HostedInstance<T>() where T : EditorWindow
-        {
-            T found = null;
-            foreach (T one in Resources.FindObjectsOfTypeAll<T>())
-            {
-                if (one == null || (one.hideFlags & HideFlags.HideAndDontSave) != HideFlags.HideAndDontSave) continue;
-                if (ParentField != null && ParentField.GetValue(one) != null) continue; // shown: not one of the hidden ones
-                if (found == null) found = one;
-                else DestroyImmediate(one); // a duplicate left by an earlier reload
-            }
-            if (found == null)
-            {
-                found = CreateInstance<T>();
-                found.hideFlags = HideFlags.HideAndDontSave;
-            }
-            return found;
-        }
-
-        private void OnGUI()
-        {
-            if (headerTitle == null)
-            {
-                headerTitle = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleLeft };
-                headerSummary = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip };
-                body = new GUIStyle { padding = new RectOffset(10, 8, 6, 10) };
-            }
-            if (EventPlayer.Playing || FireRun.Running || PodioTools.Reading) Repaint();
-            scroll = EditorGUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-            scroll.x = 0f; // up and down only: a line wider than a narrow window slid the whole window sideways
-            // Held to the window's width, less the scroll bar: what is wider is cut at the edge, not scrolled to.
-            // (A width of its own, not a largest one: one row too wide no longer widens every other row with it.)
-            float room = Mathf.Max(100f, position.width - 14f);
-            float labelWas = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = Mathf.Clamp(room * 0.42f, 96f, 170f); // a narrow window's fields keep some room
-            EditorGUILayout.BeginVertical(GUILayout.Width(room));
-            NextStep();
-            foreach (Section section in Order)
-            {
-                bool open = Header(section);
-                if (!open) continue;
-                EditorGUILayout.BeginVertical(body);
-                try { Body(section); }
-                finally { EditorGUILayout.EndVertical(); }
-            }
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.EndVertical();
-            EditorGUIUtility.labelWidth = labelWas;
-            EditorGUILayout.EndScrollView();
-        }
-
-        // What is missing before anything can be shown, one thing at a time, with the button that does it:
-        // ROOT itself, then the bridge to it, then a geometry. Nothing is drawn once all three are there.
-        private void NextStep()
-        {
-            string said, does = null;
-            Action step = null;
-            Tool root = Toolchain.Get("root");
-            if (root == null || !root.Found)
-            {
-                said = "ROOT was not found on this computer. RootView reads geometry and events through it.";
-                does = "Report";
-                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Report To Console");
-            }
-            else if (BridgeBuild.Running)
-            {
-                PanelStyle.Note("Building " + BridgeBuild.What + "… (the editor stays usable)");
-                return;
-            }
-            else if (!Toolchain.BridgeIsBuilt)
-            {
-                said = "First, build the bridge to ROOT: it reads geometry and events. Once, a minute or two.";
-                does = "Build bridge";
-                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
-            }
-            else if (Shown == null && DetectorRenderer.All.Count == 0)
-            {
-                said = "Next, open a detector geometry: a GDML file, or a ROOT file holding one.";
-                does = "Open…";
-                step = () => EditorApplication.ExecuteMenuItem("ROOT/Geometry/Open GDML Or ROOT File…");
-            }
-            else if (Toolchain.BridgeIsStale && !BridgeBuild.Running)
-            {
-                said = "The bridge to ROOT is older than the package: build it again.";
-                does = "Rebuild";
-                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
-            }
-            else return;
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
-            {
-                GUILayout.Label(said, EditorStyles.wordWrappedLabel);
-                if (GUILayout.Button(does, GUILayout.ExpandWidth(false))) EditorApplication.delayCall += () => step();
-            }
-        }
-
-        // A section's header, the width of the window: fold arrow, title, what it holds; a click folds it.
-        private bool Header(Section section)
-        {
-            bool open = IsOpen(section);
-            Rect bar = GUILayoutUtility.GetRect(0, 24, GUILayout.ExpandWidth(true));
-            bar.xMin = 0;
-            bar.xMax = position.width;
-            UnityEngine.Event e = UnityEngine.Event.current;
-            if (e.type == EventType.Repaint)
-            {
-                bool dark = EditorGUIUtility.isProSkin;
-                EditorGUI.DrawRect(bar, dark ? new Color(0.24f, 0.24f, 0.24f) : new Color(0.80f, 0.80f, 0.80f));
-                EditorGUI.DrawRect(new Rect(bar.x, bar.y, bar.width, 1), dark ? new Color(0.10f, 0.10f, 0.10f) : new Color(0.60f, 0.60f, 0.60f));
-                if (bar.Contains(e.mousePosition)) EditorGUI.DrawRect(bar, new Color(1f, 1f, 1f, dark ? 0.04f : 0.15f));
-                EditorStyles.foldout.Draw(new Rect(bar.x + 6, bar.y + 4, 14, 16), GUIContent.none, false, false, open, false);
-                if (scrollTo == section)
-                {
-                    scroll.y = bar.y;
-                    scrollTo = null;
-                    Repaint();
-                }
-            }
-            var title = new GUIContent(Titles[(int)section], Tips[(int)section]);
-            float titleWidth = headerTitle.CalcSize(title).x;
-            GUI.Label(new Rect(bar.x + 22, bar.y, titleWidth + 4, bar.height), title, headerTitle);
-            string summary = Summary(section);
-            GUI.Label(new Rect(bar.x + 30 + titleWidth, bar.y, bar.width - titleWidth - 40, bar.height), new GUIContent(summary, summary), headerSummary);
-            if (e.type == EventType.MouseDown && e.button == 0 && bar.Contains(e.mousePosition))
-            {
-                SetOpen(section, !open);
-                e.Use();
-                Repaint();
-            }
-            // folded or unfolded from the next frame: this one's passes must all lay out the same
-            return open;
-        }
-
-        // ---- what each section's header says while folded or not ------------------------------------
-
-        private static string Summary(Section section)
+        public static EditorWindow Open(Section section, int onTab = -1)
         {
             switch (section)
             {
                 case Section.Player:
-                {
-                    int kept = EventPlayer.Events.Count;
-                    if (kept == 0) return "no event";
-                    if (EventPlayer.Index < 0) return "none shown";
-                    return $"{EventPlayer.Index + 1} / {kept} · " + (EventPlayer.Playing ? "playing" : EventPlayer.AtEnd ? "at its end" : "paused") + (AttractMode.On ? " · attract" : "");
-                }
+                    return EventDisplayWindow.Open(EventDisplayWindow.Tab.Event);
+                case Section.Display:
+                    if (onTab == DisplayFieldTab) return Open(Tab.Field);
+                    // the particles or the hits asked for: that table, not the one chosen last
+                    if (onTab == DisplayParticlesTab || onTab == DisplayHitsTab) return EventDisplayWindow.OpenTable(onTab == DisplayHitsTab);
+                    return EventDisplayWindow.Open(onTab == DisplayFilterTab ? EventDisplayWindow.Tab.Filter : onTab == DisplayStyleTab ? EventDisplayWindow.Tab.Style
+                        : onTab == DisplayOutreachTab ? EventDisplayWindow.Tab.Outreach : EventDisplayWindow.Tab.Event);
+                case Section.Physics:
+                    if (onTab >= ParticlesTab) return EventDisplayWindow.OpenTable(onTab == HitsTab);
+                    if (onTab == SimulationTab) return Geant4Window.Open(Geant4Window.Tab.Geant4);
+                    if (onTab == ReconstructionTab) return EventDisplayWindow.Open(EventDisplayWindow.Tab.Setup);
+                    return FireRun.FromFile ? (EditorWindow)Open(Tab.Events) : Geant4Window.Open(Geant4Window.Tab.Gun);
                 case Section.Camera:
                 {
-                    var parts = new List<string> { !OrbitCamera.Locked ? "Unity's camera" : !OrbitCamera.Orbiting ? "orbit on selection" : "orbit " + (OrbitCamera.Axis < 0 ? "free" : "about " + "xyz"[OrbitCamera.Axis]) };
-                    string looking = ExtraViews.Showing(SceneView.lastActiveSceneView);
-                    if (looking != "Main") parts.Add(looking);
-                    DetectorView view = View;
-                    if (view != null)
-                    {
-                        if (view.Sectional) parts.Add($"section {view.OpeningDegrees:0}°");
-                        if (view.CameraCut) parts.Add("camera cut");
-                        if (view.Exploded) parts.Add("exploded");
-                    }
-                    return string.Join(" · ", parts);
-                }
-                case Section.Display:
-                {
-                    EventFilter f = EventFilter.Current;
-                    var stages = new List<string>();
-                    if (f.Generator) stages.Add("Gen");
-                    if (f.Simulation) stages.Add("Sim");
-                    if (f.Reconstruction) stages.Add("Reco");
-                    var parts = new List<string> { stages.Count == 0 ? "no stage" : string.Join("+", stages) };
-                    var shown = new List<string>();
-                    if (EventDrawing.ShowTracks) shown.Add("tracks");
-                    if (EventDrawing.ShowHits) shown.Add("hits");
-                    if (shown.Count > 0) parts.Add(string.Join(", ", shown));
-                    if (FieldTools.Settings.Source != FieldSource.None && FieldTools.Settings.Show) parts.Add("field");
-                    OutreachDisplay display = OutreachTools.Current;
-                    if (display != null && display.On) parts.Add("outreach");
-                    return string.Join(" · ", parts);
-                }
-                case Section.Physics:
-                {
-                    // how many events are kept (the one shown is the Player's)
-                    int kept = EventPlayer.Events.Count;
-                    return kept == 0 ? "no events" : kept == 1 ? "1 event" : $"{kept} events";
+                    RootWindow window = Open(Tab.View);
+                    if (onTab >= 0) window.viewKind = Mathf.Clamp(onTab, 0, ViewKinds.Length - 1);
+                    return window;
                 }
                 default:
+                    return Open(onTab == FieldsTab ? Tab.Field : onTab == ScoredTab ? Tab.Maps : Tab.Geometry);
+            }
+        }
+
+
+
+        /// <summary>The windows RootView's replace, if any is still open: closed.</summary>
+        public static void CloseReplacedWindows() => HostedPages.CloseReplacedWindows();
+
+        protected override void TopRows() => NextStep();
+
+        protected override void Page(int tab)
+        {
+            switch ((Tab)tab)
+            {
+                case Tab.Geometry:
+                    HostedPages.Instance<GeometryWindow>().DrawContent(true, withFile: true);
+                    break;
+                case Tab.Field:
                 {
-                    DetectorRenderer shown = Shown;
-                    if (shown == null || shown.Bundle == null) return "no geometry";
-                    string field = FieldTools.Settings.Source == FieldSource.Map ? System.IO.Path.GetFileNameWithoutExtension(FieldTools.Settings.MapPath)
-                        : FieldTools.Settings.Source == FieldSource.Uniform ? $"{FieldTools.Settings.Tesla:G3} T" : "no field";
-                    if (field != null && field.Length > 24) field = field.Substring(0, 24) + "…";
-                    return $"{System.IO.Path.GetFileNameWithoutExtension(shown.Bundle.Source)} · {shown.Subsystems.Count} parts · {field}";
+                    FieldWindow field = HostedPages.Instance<FieldWindow>();
+                    FieldWindow.FieldRow();
+                    PanelStyle.Rule();
+                    field.DrawField();
+                    // no detector shown, nothing is drawn: no header over an empty section
+                    if (FieldTools.Settings.Source != FieldSource.None && FieldTools.Settings.Show && FieldTools.VolumeOnDetector() != null)
+                    {
+                        PanelStyle.Header("How it is drawn", "Isolines, wash, slice, opacity, field lines, palette, range.");
+                        field.DrawLook();
+                    }
+                    break;
                 }
+                case Tab.Events:
+                    HostedPages.Instance<EventsWindow>().EventFilePage();
+                    break;
+                case Tab.Maps:
+                    ScoredMapsPanel.Draw();
+                    break;
+                default:
+                    GeometryWindow.CameraRow("Scene view");
+                    PanelStyle.Rule();
+                    viewKind = PanelStyle.Segmented(Mathf.Clamp(viewKind, 0, ViewKinds.Length - 1), ViewKinds);
+                    DetectorViewPanelEditor.DrawView(ShownView, viewKind == CameraSectionTab ? ViewPanelKind.Section : viewKind == CameraCutTab ? ViewPanelKind.CameraCut : viewKind == ExplodedTab ? ViewPanelKind.Exploded : ViewPanelKind.Grid);
+                    break;
             }
         }
 
         private static DetectorRenderer Shown => DetectorImport.Shown;
 
-        private static DetectorView View => Shown != null ? DetectorImport.ViewOf(Shown) : null;
+        private static DetectorView ShownView => Shown != null ? DetectorImport.ViewOf(Shown) : null;
 
-        // ---- each section unfolded: its quick switches, then its tabs -------------------------------
-
-        private void Body(Section section)
+        // Nothing to show and nothing on its way: not the moment after a reload or a scene's opening, when the
+        // scene's detector is there but has not come back yet (asking for a geometry then was wrong, and flickered).
+        private static bool NoGeometry
         {
-            switch (section)
+            get
             {
-                case Section.Player:
-                    // the event shown and playing it; Fire, and the events kept (as under Physics > Simulation)
-                    EventsWindow.PlayControls(EventQueue.Current);
-                    Hosted(ref physics).EventList();
-                    return;
-
-                case Section.Camera:
-                    GeometryWindow.CameraRow("Scene view");
-                    if (!Tabbed(section)) return;
-                    DetectorViewPanelEditor.DrawView(View, CameraKind(tabs[(int)section]));
-                    return;
-
-                case Section.Display:
-                    EventsWindow.StagesAndShow();
-                    FieldWindow.FieldRow();
-                    GeometryWindow.OutreachRow(settingsButton: false);
-                    if (!Tabbed(section)) return;
-                    switch (tabs[(int)section])
-                    {
-                        case DisplayEventTab:
-                            EventsWindow.DrawingMore();
-                            break;
-                        case DisplayFieldTab:
-                            if (FieldTools.Settings.Source == FieldSource.None) PanelStyle.Note("No field is chosen: " + Where.DetectorField + ".");
-                            else if (!FieldTools.Settings.Show) PanelStyle.Note("The field is not drawn: switch Field ▸ Shown on above.");
-                            else Hosted(ref field).DrawLook();
-                            break;
-                        default:
-                            if (OutreachTools.Current == null) PanelStyle.Note("No detector is shown.");
-                            else OutreachTools.Draw(OutreachTools.Current);
-                            break;
-                    }
-                    return;
-
-                case Section.Physics:
-                {
-                    if (!Tabbed(section)) return;
-                    EventsWindow events = Hosted(ref physics);
-                    switch (tabs[(int)section])
-                    {
-                        case SourceTab:
-                            // where events come from, how they are simulated, then Fire, which uses all three
-                            events.GunSection();
-                            events.EventFileSection();
-                            events.Geant4Section();
-                            events.FireSection();
-                            events.EventList(titled: true);
-                            break;
-                        case ParticlesTab:
-                            events.Browser.DrawContent(EventBrowserWindow.Table.Particles, 340f);
-                            break;
-                        case HitsTab:
-                            events.Browser.DrawContent(EventBrowserWindow.Table.Hits, 340f);
-                            break;
-                        case FilterTab:
-                            events.Filter(EventQueue.Current, EventTools.LayerOnDetector());
-                            break;
-                        default:
-                            events.StyleContent();
-                            break;
-                    }
-                    return;
-                }
-
-                default:
-                    if (!Tabbed(section)) return;
-                    switch (tabs[(int)section])
-                    {
-                        case GeometryTab:
-                            Hosted(ref detector).DrawContent(true, withFile: true);
-                            break;
-                        case FieldsTab:
-                            Hosted(ref field).DrawField();
-                            break;
-                        default:
-                            ScoredMapsPanel.Draw();
-                            break;
-                    }
-                    return;
+                if (Shown != null || DetectorRenderer.All.Count > 0) return false;
+                if (EditorApplication.isCompiling || EditorApplication.isUpdating) return false;
+                ExperimentScene experiment = ExperimentScene.OfActiveScene();
+                if (experiment != null && !string.IsNullOrEmpty(experiment.GeometryFile)) return false;
+                return UnityEngine.Object.FindAnyObjectByType<DetectorRenderer>(FindObjectsInactive.Include) == null;
             }
         }
 
-        // The section's tabs, with a little room above them; false if it has none.
-        private bool Tabbed(Section section)
+        // What is missing before anything can be shown, one thing at a time, with the button that does it:
+        // ROOT itself, then the bridge to it, then a geometry. Nothing is drawn once all three are there.
+        private static void NextStep()
         {
-            GUIContent[] names = Tabs[(int)section];
-            if (names == null) return false;
-            EditorGUILayout.Space(6);
-            tabs[(int)section] = PanelStyle.Tabs(Mathf.Clamp(tabs[(int)section], 0, names.Length - 1), names);
-            EditorGUILayout.Space(4);
-            return true;
+            string said, does = null, tip = null;
+            Action step = null;
+            Tool root = Toolchain.Get("root");
+            if (root == null || !root.Found)
+            {
+                said = "ROOT was not found on this computer.";
+                does = "Report";
+                tip = "RootView reads geometry and events through ROOT. Report writes what was looked for, and where, to the Console.";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Report To Console");
+            }
+            else if (BridgeBuild.Running)
+            {
+                PanelStyle.Note("Building " + BridgeBuild.What + "…", "The editor stays usable while it builds.");
+                return;
+            }
+            else if (!Toolchain.BridgeIsBuilt)
+            {
+                said = "First, build the bridge to ROOT.";
+                does = "Build bridge";
+                tip = "The bridge reads geometry and events through ROOT. It is built once and takes a minute or two (" + Where.BuildBridge + ").";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
+            }
+            else if (NoGeometry)
+            {
+                said = "Next, open a detector geometry.";
+                does = "Open…";
+                tip = "A GDML file, or a ROOT file holding one.";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Geometry/Open GDML Or ROOT File…");
+            }
+            else if (Toolchain.BridgeIsStale && !BridgeBuild.Running)
+            {
+                said = "The bridge to ROOT is older than the package.";
+                does = "Rebuild";
+                tip = "Builds the bridge again (" + Where.BuildBridge + ").";
+                step = () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
+            }
+            else return;
+            if (PanelStyle.Callout(said, does, tip)) EditorApplication.delayCall += () => step();
         }
 
-        private static ViewPanelKind CameraKind(int tab) =>
-            tab == CameraSectionTab ? ViewPanelKind.Section : tab == CameraCutTab ? ViewPanelKind.CameraCut : tab == ExplodedTab ? ViewPanelKind.Exploded : ViewPanelKind.Grid;
     }
 
     /// <summary>
-    /// A layout saved with the windows the ROOT window replaces brings them back: once the editor is
-    /// up, the ROOT window takes their place (docked where the first of them is) and they close. (A
-    /// static class of its own: a window class's static constructor runs while Unity reads windows back.)
+    /// A layout saved with the windows RootView's replace brings them back: once the editor is up, the
+    /// window that has their pages takes their place and they close. (A static class of its own: a window
+    /// class's static constructor runs while Unity reads windows back.)
     /// </summary>
     [InitializeOnLoad]
     internal static class RootWindowTakeover
@@ -524,11 +219,12 @@ namespace RootView.EditorTools
         {
             EditorApplication.update -= TakeOverOnce;
             if (EditorApplication.isPlayingOrWillChangePlaymode) return;
-            var parent = typeof(EditorWindow).GetField("m_Parent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var parent = RootViewWindow.ParentField;
             foreach (EditorWindow one in Resources.FindObjectsOfTypeAll<EditorWindow>())
                 if ((one is EventsWindow || one is GeometryWindow) && parent != null && parent.GetValue(one) != null)
                 {
-                    RootWindow.Open(one is EventsWindow ? RootWindow.Section.Physics : RootWindow.Section.Detector);
+                    if (one is EventsWindow) EventDisplayWindow.Open(EventDisplayWindow.Tab.Event);
+                    else RootWindow.Open(RootWindow.Tab.Geometry);
                     return;
                 }
         }

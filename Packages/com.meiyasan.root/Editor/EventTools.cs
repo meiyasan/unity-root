@@ -58,10 +58,13 @@ namespace RootView.EditorTools
             public int Count = 1;
             public float Spread = 20f;
             public int Seed = 1;
-            public int Events = 1;
+            public int Events = 1; // how many events one Fire of the gun makes
+            public int ReadEvents = 1; // how many entries one Read of the event file takes
+            public bool ReadReplace; // the entries read take the place of those read before
             public int GenerateFrom; // 0: the particle gun; 1: the generator particles of the event file
             public long GenerationEntry;
             public bool Replace; // a Fire's events take the place of those kept
+            public int Simulate = 2; // the simulation of what Fire generates — 0: none; 1: the event file's own; 2: run here
         }
 
         /// <summary>The gun's aim and Fire's settings in use.</summary>

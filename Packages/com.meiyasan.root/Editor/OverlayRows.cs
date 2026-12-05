@@ -14,7 +14,8 @@ namespace RootView.EditorTools
     /// </summary>
     internal sealed class OverlayRows
     {
-        public static readonly Color Lit = new Color(0.18f, 0.58f, 0.32f, 0.95f);
+        // on and chosen: the windows' own accent (PanelStyle lights its switches the same blue)
+        public static readonly Color Lit = new Color(0.22f, 0.42f, 0.68f, 0.95f);
         public const float WordWidth = 72f;
 
         private readonly VisualElement parent;

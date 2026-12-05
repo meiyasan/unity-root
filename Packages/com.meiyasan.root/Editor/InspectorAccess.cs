@@ -92,7 +92,7 @@ namespace RootView.EditorTools
     {
         public override bool RequiresConstantRepaint() => false;
 
-        private static void Line(string label, string value) => EditorGUILayout.LabelField(label, value);
+        private static void Line(string label, string value) => PanelStyle.ValueRow(label, value);
         private static string Cm(double x) => x.ToString(System.Math.Abs(x) >= 100 ? "F1" : "F2", System.Globalization.CultureInfo.InvariantCulture);
         private static string Three(Physics.Vec3 v) => Cm(v.X) + ",  " + Cm(v.Y) + ",  " + Cm(v.Z);
 
@@ -111,7 +111,7 @@ namespace RootView.EditorTools
             var panel = new { Renderer = renderer, Subsystem = subsystemIndex, Solid = solidIndex };
             if (renderer == null || renderer.Bundle == null || panel.Subsystem < 0 || panel.Subsystem >= renderer.Subsystems.Count)
             {
-                EditorGUILayout.HelpBox("That part is no longer shown. Click a part of the detector, or its name, in the Scene view.", MessageType.Info);
+                PanelStyle.Note("That part is no longer shown.", "Click a part of the detector, or its name, in the Scene view.");
                 return;
             }
             Geometry.DetectorBundle bundle = renderer.Bundle;
@@ -123,7 +123,7 @@ namespace RootView.EditorTools
                 DetectorRenderer.Solid solid = renderer.SolidAt(panel.Solid);
                 Geometry.BundleVolume volume = bundle.Volumes[solid.Volume];
                 Geometry.BundleShape shape = bundle.Shapes[solid.Shape];
-                EditorGUILayout.LabelField("Solid", EditorStyles.boldLabel);
+                PanelStyle.Header("Solid", "The solid picked in the part.", null, true);
                 Line("Volume", bundle.Name(volume.Name));
                 Line("Solid", bundle.Name(shape.ClassName) + "   " + bundle.Name(shape.Name));
                 if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
@@ -140,10 +140,9 @@ namespace RootView.EditorTools
                 Line("Centre (cm)", Three(part.ToDrawn((solid.Min + solid.Max) * 0.5)));
                 Line("Triangles", solid.Triangles.ToString("N0"));
                 if (sceneView != null && GUILayout.Button("Go to it", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOfSolid(panel.Solid), false);
-                EditorGUILayout.Space(8);
-                EditorGUILayout.LabelField("Part of", EditorStyles.boldLabel);
+                PanelStyle.Header("Part of");
             }
-            else EditorGUILayout.LabelField("Part", EditorStyles.boldLabel);
+            else PanelStyle.Header("Part", null, null, true);
 
             Line("Part", part.Name);
             Line("Solids", part.Solids.ToString("N0") + "   (" + part.Triangles.ToString("N0") + " triangles)");
@@ -167,7 +166,7 @@ namespace RootView.EditorTools
         // The window object is made but never opened; if the user opens that window from the menu
         // it is this one that appears, with what was set here.
         // the one hidden instance of each window whose pages the panels draw, shared with the ROOT window
-        private static T Hosted<T>() where T : EditorWindow => RootWindow.HostedInstance<T>();
+        private static T Hosted<T>() where T : EditorWindow => HostedPages.Instance<T>();
 
         public override void OnInspectorGUI()
         {
@@ -181,12 +180,12 @@ namespace RootView.EditorTools
             DrawView(panel.View, panel.Kind);
         }
 
-        /// <summary>One of a detector's views — section, camera cut, exploded, grid and background — with all its settings (the Inspector panel's, and the ROOT Viewer's Camera section).</summary>
+        /// <summary>One of a detector's views — section, camera cut, exploded, grid and background — with all its settings (the Inspector panel's, and <see cref="Where.ViewerView"/>'s).</summary>
         public static void DrawView(DetectorView view, ViewPanelKind kind)
         {
             if (view == null)
             {
-                EditorGUILayout.HelpBox("No detector is shown. Open one from " + Where.DetectorGeometry + ".", MessageType.Info);
+                PanelStyle.Warning("No detector is shown.", "Open one from " + Where.ViewerGeometry + ".");
                 return;
             }
             if (kind == ViewPanelKind.Grid)
@@ -243,14 +242,14 @@ namespace RootView.EditorTools
             DetectorStage stage = view.GetComponent<DetectorStage>();
             if (grid == null) return;
             EditorGUI.BeginChangeCheck();
-            EditorGUILayout.LabelField("Grids", EditorStyles.boldLabel);
+            PanelStyle.Header("Grids", "The detector's own grids, on fixed planes.", null, true);
             bool floor = EditorGUILayout.Toggle(new GUIContent("Floor (across Y)", "A grid across Y at the height below: it stays the floor however the view turns."), grid.Floor);
             float height;
             using (new EditorGUI.DisabledScope(!floor))
             using (new EditorGUILayout.HorizontalScope())
             {
                 height = EditorGUILayout.FloatField(new GUIContent("  at height (m)", "Where the floor grid is, up the world's Y. 0: level with the beam, through the middle of the detector."), grid.FloorHeight);
-                if (GUILayout.Button(new GUIContent("Under the detector", "The floor at the detector's lowest point, as a hall's floor would be, and the figure stood on it. At beam height the grid passes through the detector and is drawn across it."), EditorStyles.miniButton, GUILayout.Width(120)))
+                if (GUILayout.Button(new GUIContent("Under it", "The floor at the detector's lowest point, as a hall's floor would be, and the figure stood on it. At beam height the grid passes through the detector and is drawn across it."), EditorStyles.miniButton, GUILayout.Width(PanelStyle.ButtonWidth)))
                 {
                     FloorUnderDetector(view);
                     height = grid.FloorHeight;
@@ -278,8 +277,7 @@ namespace RootView.EditorTools
                 bool unity = EditorGUILayout.Toggle(new GUIContent("Unity's own grid", "The Scene view's grid: one plane at a time, following the view. Switched off when these are switched on."), sceneView.showGrid);
                 if (unity != sceneView.showGrid) { sceneView.showGrid = unity; sceneView.Repaint(); }
             }
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Cameras", EditorStyles.boldLabel);
+            PanelStyle.Header("Cameras", "End, Side, Top, Far forward and Far backward: Scene views of their own.");
             bool cut = EditorGUILayout.Toggle(new GUIContent("Each cuts its own half", "End, Side, Top, Far forward and Far backward each cut away the half of the detector on their side of a plane across their axis (through the origin; the far ones through the middle of what they frame). Off: they show the main view's cuts."), ExtraViews.Cut);
             if (cut != ExtraViews.Cut) ExtraViews.Cut = cut;
             bool horizontal = EditorGUILayout.Toggle(new GUIContent("Beam across Top and Bottom", "Unity's Top and Bottom views (the orientation gizmo's) put the beam up the screen; on, they are turned so that it runs across, +z to the right, as in RootView's own Top camera."), HorizontalBeam.On);
@@ -293,13 +291,13 @@ namespace RootView.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     double forward = EditorGUILayout.DoubleField(new GUIContent("Far +z from (m)", "“Far forward” frames the parts lying wholly beyond this distance along +z. 0: twice the half-length of the widest part about the collision point."), settings.FarForwardFromCm / 100);
-                    GUILayout.Label($"now {ExtraViews.FarFrom(far, +1) / 100:F1} m", EditorStyles.miniLabel, GUILayout.Width(70));
+                    PanelStyle.InlineNote($"now {ExtraViews.FarFrom(far, +1) / 100:F1} m", GUILayout.Width(70));
                     settings.FarForwardFromCm = forward * 100;
                 }
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     double backward = EditorGUILayout.DoubleField(new GUIContent("Far −z from (m)", "“Far backward” frames the parts lying wholly before this distance along −z (a negative number). 0: from the detector, as above."), settings.FarBackwardFromCm / 100);
-                    GUILayout.Label($"now {ExtraViews.FarFrom(far, -1) / 100:F1} m", EditorStyles.miniLabel, GUILayout.Width(70));
+                    PanelStyle.InlineNote($"now {ExtraViews.FarFrom(far, -1) / 100:F1} m", GUILayout.Width(70));
                     settings.FarBackwardFromCm = backward * 100;
                 }
                 if (EditorGUI.EndChangeCheck())
@@ -310,8 +308,7 @@ namespace RootView.EditorTools
             }
             if (GUILayout.Button("Open the cameras as tabs", GUILayout.ExpandWidth(false))) ExtraViews.OpenAll();
             if (stage == null) return;
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Background", EditorStyles.boldLabel);
+            PanelStyle.Header("Background");
             EditorGUI.BeginChangeCheck();
             bool dark = EditorGUILayout.Toggle(new GUIContent("Scene view too", "The Scene view drawn on this background rather than Unity's sky or the editor's grey."), stage.SceneView);
             Color background = EditorGUILayout.ColorField(new GUIContent("Colour", "Behind the detector. The outreach look has its own while it is on."), stage.Background);
@@ -374,17 +371,16 @@ namespace RootView.EditorTools
         // are the plane they span.
         private static void SectionAxesField(DetectorView view)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            SectionAxes now = view.SectionAxes;
+            var pills = new System.Collections.Generic.List<PanelStyle.Pill>();
+            foreach (SectionAxes one in new[] { SectionAxes.X, SectionAxes.Y, SectionAxes.Z })
             {
-                EditorGUILayout.PrefixLabel(new GUIContent("Cut along", "One axis: a wedge about it, with an opening and a rotation. Two axes: the plane they span, with an offset. None: a wedge about the view's axis."));
-                SectionAxes now = view.SectionAxes;
-                foreach (SectionAxes one in new[] { SectionAxes.X, SectionAxes.Y, SectionAxes.Z })
-                {
-                    bool was = (now & one) != 0;
-                    if (GUILayout.Toggle(was, one.ToString(), EditorStyles.miniButton, GUILayout.Width(34)) != was) view.SectionAxes = Toggled(now, one);
-                }
-                GUILayout.Label(Describe(view), EditorStyles.miniLabel);
+                SectionAxes axis = one;
+                pills.Add(PanelStyle.Pill.Switch(axis.ToString(), $"Cut along {axis}.", (now & axis) != 0, () => view.SectionAxes = Toggled(now, axis)));
             }
+            PanelStyle.Pills(new GUIContent("Cut along", "One axis: a wedge about it, with an opening and a rotation. Two axes: the plane they span, with an offset. None: a wedge about the view's axis."), pills);
+            string said = Describe(view);
+            PanelStyle.Note(char.ToUpperInvariant(said[0]) + said.Substring(1) + ".");
         }
 
         /// <summary>The choice of axes after one of them is clicked: see <see cref="DetectorView.ToggledAxes"/>.</summary>
@@ -410,7 +406,7 @@ namespace RootView.EditorTools
                 {
                     view.CameraCutRange(looking, out _, out float deep);
                     view.CameraCutDistance = EditorGUILayout.Slider(new GUIContent("Depth (m)", "How deep into the detector the plane is, from the detector's nearest point along the view."), view.CameraCutDistance, 0f, Mathf.Ceil(deep * 10f) / 10f);
-                    EditorGUILayout.LabelField(" ", "The Scene view has no perspective: measured from the detector, not from an eye.", EditorStyles.miniLabel);
+                    PanelStyle.Note("Measured from the detector: the Scene view has no perspective.");
                 }
                 else
                 {
@@ -436,9 +432,9 @@ namespace RootView.EditorTools
             using (new EditorGUI.DisabledScope(!view.Exploded))
             {
                 view.ExplodeAxis = (ViewAxis)EditorGUILayout.EnumPopup(new GUIContent("Along", "The axis the parts move apart along. Auto takes the detector's longest extent: the beam line. It is the exploded view's own: what a section is cut about does not change it."), view.ExplodeAxis);
-                if (view.ExplodeAxis == ViewAxis.Auto) EditorGUILayout.LabelField(" ", "Auto: " + "xyz"[view.ExplodeAxisResolved] + ", the detector's longest extent", EditorStyles.miniLabel);
+                if (view.ExplodeAxis == ViewAxis.Auto) PanelStyle.ValueRow(" ", "Auto: " + "xyz"[view.ExplodeAxisResolved], "The detector's longest extent.");
                 else if (view.ExplodeAxisResolved != view.LongestAxis)
-                    EditorGUILayout.HelpBox("The detector is longest along " + "xyz"[view.LongestAxis] + ". Taken apart along " + "xyz"[view.ExplodeAxisResolved] + ", parts that sit one inside another slide across each other instead of coming out of each other.", MessageType.Info);
+                    PanelStyle.Note("Nested parts slide across each other along this axis.", "The detector is longest along " + "xyz"[view.LongestAxis] + ". Taken apart along " + "xyz"[view.ExplodeAxisResolved] + ", parts that sit one inside another slide across each other instead of coming out of each other.");
             }
             DetectorLabels.Enabled = EditorGUILayout.Toggle(new GUIContent("Part names", "Show the name of each part."), DetectorLabels.Enabled);
         }
@@ -447,7 +443,7 @@ namespace RootView.EditorTools
         {
             EditorGUILayout.Space(4);
             view.Axis = (ViewAxis)EditorGUILayout.EnumPopup(new GUIContent("View axis", "The axis a section is cut about when it is given none of its own (no X, Y or Z chosen). Auto takes the detector's longest extent: the beam line."), view.Axis);
-            if (view.Axis == ViewAxis.Auto) EditorGUILayout.LabelField(" ", "Auto: " + "xyz"[view.ResolvedAxis], EditorStyles.miniLabel);
+            if (view.Axis == ViewAxis.Auto) PanelStyle.ValueRow(" ", "Auto: " + "xyz"[view.ResolvedAxis]);
         }
     }
 
@@ -475,7 +471,7 @@ namespace RootView.EditorTools
             var cut = (DetectorCut)target;
             PanelStyle.Note("The detector is opened around this object and follows it.", "Switch the component off to stop cutting; move the object to move the cut.");
             if (cut.enabled && !cut.IsActing)
-                EditorGUILayout.HelpBox($"Not acting: only {DetectorCut.Limit} cut objects act at once, and {DetectorCut.Limit} came before this one.", MessageType.Warning);
+                PanelStyle.Warning("Not acting: too many cut objects.", $"Only {DetectorCut.Limit} cut objects act at once, and {DetectorCut.Limit} came before this one.");
             EditorGUI.BeginChangeCheck();
             DrawDefaultInspector();
             if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();

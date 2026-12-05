@@ -97,7 +97,10 @@ namespace RootView.EditorTools
                 if (holder == null) holder = new GameObject(CamerasName).transform;
                 holder.name = CamerasName;
                 holder.SetParent(renderer.transform.parent, true);
-                if (holder.gameObject.scene != renderer.gameObject.scene) UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(holder.gameObject, renderer.gameObject.scene);
+                // (a detector in no scene — one a test made and hid, or one whose scene is being closed — has
+                // nowhere to take its cameras: Unity asserts on a move to a scene that is not one)
+                UnityEngine.SceneManagement.Scene home = renderer.gameObject.scene;
+                if (home.IsValid() && home.isLoaded && holder.parent == null && holder.gameObject.scene != home) UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(holder.gameObject, home);
                 holder.SetSiblingIndex(renderer.transform.GetSiblingIndex() + 1);
             }
             foreach (Look look in Looks)
@@ -163,7 +166,7 @@ namespace RootView.EditorTools
         /// <summary>
         /// The detector's cameras as a menu for a Scene view: Main (the view as it was), each camera —
         /// putting the view where it is, with its cut — opening them all as tabs, and whether each cuts
-        /// its own half. The Camera panel's and the ROOT window's.
+        /// its own half. The Scene view overlay's Cameras button's, and the camera row of <see cref="Where.ViewerView"/>.
         /// </summary>
         public static GenericMenu CamerasMenu(SceneView here)
         {

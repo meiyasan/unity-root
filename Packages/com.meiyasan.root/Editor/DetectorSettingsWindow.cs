@@ -49,16 +49,16 @@ namespace RootView.EditorTools
         {
             if (target == null)
             {
-                EditorGUILayout.HelpBox("What this showed is gone. Click a name in the Camera panel of the Scene view's ROOT band.", MessageType.Info);
+                PanelStyle.Note("What this showed is gone.", "Click a name in the Camera panel of the Scene view's ROOT band to show its settings here.");
                 return;
             }
             scroll = EditorGUILayout.BeginScrollView(scroll);
-            EditorGUIUtility.labelWidth = 130f;
+            // the names' column follows the window's width, as in RootView's other windows
+            PanelStyle.FitLabels(this.position.width);
             Object shown = target;
             if (target is GameObject carrier)
             {
-                // A cut object: where it stands, then its cut.
-                EditorGUILayout.LabelField(carrier.name, EditorStyles.boldLabel);
+                // A cut object: where it stands, then its cut. No heading: the window's tab already names it.
                 EditorGUI.BeginChangeCheck();
                 Vector3 position = EditorGUILayout.Vector3Field(new GUIContent("Position (m)", "Where the object stands, in its parent's frame. The move tool in the Scene view does the same."), carrier.transform.localPosition);
                 if (EditorGUI.EndChangeCheck())
@@ -67,11 +67,11 @@ namespace RootView.EditorTools
                     carrier.transform.localPosition = position;
                     SceneView.RepaintAll();
                 }
-                EditorGUILayout.Space(4);
+                PanelStyle.Rule();
                 DetectorCut cut = carrier.GetComponent<DetectorCut>();
                 if (cut == null)
                 {
-                    EditorGUILayout.HelpBox("This object carries no cut any more.", MessageType.Info);
+                    PanelStyle.Warning("This object no longer has a cut.");
                     EditorGUILayout.EndScrollView();
                     return;
                 }

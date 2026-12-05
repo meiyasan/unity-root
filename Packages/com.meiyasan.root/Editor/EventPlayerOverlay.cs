@@ -14,10 +14,9 @@ namespace RootView.EditorTools
     /// the time in nanoseconds; how fast; whether it goes round again or on to the next event; and
     /// how much of each track is kept behind its particle.
     ///
-    /// It plays what the Events window made (or, later, what a file holds): tracks grow as their
-    /// particles travel, hits flare as they happen, plots fill. Everything here is the one
-    /// <see cref="EventPlayer"/>, so the Events window, the Detector view's Event line and this bar
-    /// always agree.
+    /// It plays the events read from a file or fired by the gun: tracks grow as their particles
+    /// travel, hits flare as they happen, plots fill. Everything here is the one
+    /// <see cref="EventPlayer"/>, so Event Display's player and this bar always agree.
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class EventPlayerOverlay : Overlay
@@ -27,30 +26,13 @@ namespace RootView.EditorTools
 
         public override VisualElement CreatePanelContent()
         {
-            var root = new VisualElement();
-            // Narrow enough for a Scene view of ordinary size; the rows below wrap rather than run off its edge.
-            // (680 took a third of a 2,000-pixel view, opened from the toolbar: "why so large".)
-            root.style.minWidth = 300;
-            root.style.maxWidth = WidestPx;
-            // Never wider than the view it is in: collapsed into the toolbar, the bar opens as a popup
-            // anchored at its icon, and one wider than the room beside the icon ran off the view's edge
-            // where nothing of it could be grabbed. The rows wrap to the width they get.
-            root.RegisterCallback<GeometryChangedEvent>(_ =>
-            {
-                if (containerWindow == null) return;
-                float fit = Mathf.Clamp(containerWindow.position.width - 60f, 320f, WidestPx);
-                if (Mathf.Abs(root.resolvedStyle.maxWidth.value - fit) > 0.5f) root.style.maxWidth = fit;
-            });
-            root.style.paddingLeft = root.style.paddingRight = 6;
-            root.style.paddingTop = root.style.paddingBottom = 4;
-
-            var nothing = new Label("No event yet: read an event file or fire the particle gun (" + Where.Physics + ").") { style = { opacity = 0.7f, whiteSpace = WhiteSpace.Normal } };
-            root.Add(nothing);
-            var controls = new VisualElement();
-            root.Add(controls);
+            // The other panels' root: never wider than the view it is in, the rows wrapping to the width they get
+            // (680 took a third of a 2,000-pixel view: "why so large").
+            VisualElement root = OverlayRows.Root(this, WidestPx, out VisualElement controls, out Label nothing, "No event yet: read an event file or fire the particle gun (" + Where.EventSources + ").");
 
             // ---- the buttons, the clock, the time ----
-            var top = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            // wrapping: in a narrow view the clock and the time go to a line of their own rather than past the edge
+            var top = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, alignItems = Align.Center } };
             Button Small(string text, string tooltip, System.Action clicked, float width = 26)
             {
                 var button = new Button(() =>
@@ -93,38 +75,14 @@ namespace RootView.EditorTools
             // Which event, on a line of its own: what it is, and where it came from.
             var which = new Label { style = { opacity = 0.8f, overflow = Overflow.Hidden, whiteSpace = WhiteSpace.Normal, marginTop = 2 } };
             controls.Add(which);
-            // A row beginning with its word, as in the other overlays (Camera, Display, Physics, Detector).
-            // The word in a column of its own; what follows wraps within the room to its right, so a
-            // second line starts under the first control, not under the word.
-            var rowContents = new List<VisualElement>();
-            VisualElement Row(string word, string tip)
-            {
-                var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.FlexStart, marginTop = 2 } };
-                row.Add(new Label(word) { tooltip = tip, style = { opacity = 0.75f, width = 64, flexShrink = 0, minHeight = 22, unityTextAlign = TextAnchor.MiddleLeft } });
-                var content = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap, alignItems = Align.Center, flexGrow = 1, flexShrink = 1 } };
-                row.Add(content);
-                controls.Add(row);
-                rowContents.Add(content);
-                return content;
-            }
-            // Spacing on the right of every control, none on its left: whichever starts a wrapped line
-            // lines up with the first of the line above. (Applied once the rows are built.)
-            void EvenSpacing()
-            {
-                foreach (VisualElement content in rowContents)
-                    foreach (VisualElement child in content.Children())
-                    {
-                        child.style.marginLeft = 0;
-                        child.style.marginRight = 8;
-                        child.style.marginTop = 1;
-                        child.style.marginBottom = 1;
-                    }
-            }
+            // Rows as the other panels have them: the word in a column of its own, what follows wrapping
+            // under the first control, not under the word.
+            var rows = new OverlayRows(controls);
 
             // ---- how it plays ----
-            VisualElement playRow = Row("Play", "How the event plays: how fast, what happens at its end, how the clock paces it.");
+            VisualElement playRow = rows.Row("Play", "How the event plays: how fast, what happens at its end, how the clock paces it.");
             // at the end: stop, play it again, or the next — one choice
-            var atEnd = new DropdownField(new System.Collections.Generic.List<string>(EventPlayer.EndActionNames), (int)EventPlayer.AtTheEnd)
+            var atEnd = new DropdownField(new List<string>(EventPlayer.EndActionNames), (int)EventPlayer.AtTheEnd)
             {
                 tooltip = "At the end of the event: stop there, play it again, or go on to the next (after the last, the first).",
                 style = { marginLeft = 6 },
@@ -140,7 +98,7 @@ namespace RootView.EditorTools
             keepTime.RegisterValueChangedCallback(e => EventPlayer.KeepTime = e.newValue);
             playRow.Add(keepTime);
             // The slow-down, in steps of ten: the coarse factor; the slider is the fine one.
-            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value in " + Where.Player + ".";
+            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value at the top of " + Where.EventDisplay + ".";
             var slowDowns = new List<string>();
             foreach (double perNs in EventPlayer.SlowDownsPerNs) slowDowns.Add(EventPlayer.SlowDownText(perNs));
             var slow = new DropdownField(slowDowns, EventPlayer.SlowDownIndex) { tooltip = slowTip };
@@ -162,19 +120,14 @@ namespace RootView.EditorTools
             }) { text = "End", tooltip = "To the end of the event, paused: every track whole, every hit shown. Play goes on from there.", style = { marginLeft = 8 } };
             playRow.Add(whole);
 
-            // What is drawn (stages, tracks, hits, field, outreach) is the Display overlay's; the filter and Fire, Physics'.
+            // What is drawn (stages, tracks, hits, field, outreach) is the Display panel's; the filter and Fire, the Events panel's.
 
-            EvenSpacing();
+            rows.EvenSpacing();
 
-            // Kept in step with the player: it is also driven from the Events window, the Detector
-            // view's Event line, and by itself while playing.
+            // Kept in step with the player: it is also driven from Event Display, and by itself while playing.
             root.schedule.Execute(() =>
             {
-                if (containerWindow != null)
-                {
-                    float fit = Mathf.Clamp(containerWindow.position.width - 40f, 300f, WidestPx);
-                    if (Mathf.Abs(root.resolvedStyle.maxWidth.value - fit) > 0.5f) root.style.maxWidth = fit;
-                }
+                OverlayRows.Fit(this, root, WidestPx);
                 Physics.Event current = EventQueue.Current;
                 int kept = EventPlayer.Events.Count;
                 bool any = kept > 0 && !current.IsEmpty;
@@ -197,7 +150,6 @@ namespace RootView.EditorTools
                 slow.SetValueWithoutNotify(slowDowns[EventPlayer.SlowDownIndex]);
                 atEnd.SetValueWithoutNotify(EventPlayer.EndActionNames[(int)EventPlayer.AtTheEnd]);
                 keepTime.SetValueWithoutNotify(EventPlayer.KeepTime);
-                clock.tooltip = "Where the clock is in the event. Drag to scrub: tracks, hits and plots follow, forwards and back.";
             }).Every(50);
             return root;
         }

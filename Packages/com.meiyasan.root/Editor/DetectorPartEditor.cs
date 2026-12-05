@@ -28,7 +28,7 @@ namespace RootView.EditorTools
             DetectorRenderer.Subsystem subsystem = part.Subsystem;
             if (renderer == null || subsystem == null || renderer.Bundle == null)
             {
-                EditorGUILayout.HelpBox("This part belongs to a detector that has been built again. Select the part in the Hierarchy, under Detector.", MessageType.Info);
+                PanelStyle.Note("This part's detector has been built again.", "Select the part in the Hierarchy, under Detector.");
                 return;
             }
             DetectorBundle bundle = renderer.Bundle;
@@ -64,7 +64,7 @@ namespace RootView.EditorTools
                 }
             }
             using (new EditorGUI.DisabledScope(subsystem.Moved.SqrMagnitude == 0 && subsystem.Turned.IsIdentity))
-                if (GUILayout.Button(new GUIContent("Back where the file puts it", "Undo the move and the turn."), GUILayout.Width(190)))
+                if (GUILayout.Button(new GUIContent("Back where the file puts it", "Undo the move and the turn."), GUILayout.ExpandWidth(false)))
                 {
                     renderer.SetSubsystemTurned(part.Index, Rotation3.Identity, false);
                     renderer.SetSubsystemMoved(part.Index, Vec3.Zero);
@@ -97,12 +97,11 @@ namespace RootView.EditorTools
                         edits.Keep(bundle.Source);
                     }
                 }
-                else if (problem != null) EditorGUILayout.LabelField(" ", problem, EditorStyles.wordWrappedMiniLabel);
+                else if (problem != null) PanelStyle.Warning(problem);
             }
 
             // ---- what the part is made of ----
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField("Made of", EditorStyles.boldLabel);
+            PanelStyle.Header("Made of", "The materials of the part's solids drawn, with how many solids are of each.");
             string key = bundle.Source + "|" + subsystem.Name + "|" + renderer.SolidCount;
             if (!madeOf.TryGetValue(key, out List<(string material, int solids)> materials))
             {
@@ -121,17 +120,17 @@ namespace RootView.EditorTools
                 materials.Sort((a, b) => b.Item2.CompareTo(a.Item2));
                 madeOf[key] = materials;
             }
-            if (materials.Count == 0) EditorGUILayout.LabelField(" ", "nothing of it is drawn at this level of detail", EditorStyles.miniLabel);
-            foreach ((string material, int solids) in materials) EditorGUILayout.LabelField(material, solids.ToString("N0") + (solids == 1 ? " solid" : " solids"));
+            if (materials.Count == 0) PanelStyle.Note("Nothing of it is drawn at this level of detail.");
+            foreach ((string material, int solids) in materials) PanelStyle.ValueRow(material, solids.ToString("N0") + (solids == 1 ? " solid" : " solids"));
 
             // Which system the part is in: as the rules say, or placed by hand (one line of the user's file).
-            EditorGUILayout.Space(6);
+            PanelStyle.Rule();
             {
                 string placed = DetectorKinds.ChosenFor(subsystem.Name), now = DetectorKinds.SystemOf(renderer, part.Index);
                 var options = new List<string> { placed == null ? $"by the rules: {now}" : "by the rules" };
                 foreach (string system in DetectorKinds.Groups) options.Add(system);
                 int at = placed == null ? 0 : Mathf.Max(0, options.IndexOf(placed));
-                int chosen = EditorGUILayout.Popup(new GUIContent("System", "The system this part is grouped in (" + Where.DetectorGeometry + "). By the rules: what the detector's description says of it, then the rules of UserSettings/RootView-detector-systems.json. Choosing one here places this part by hand, which is one line of that file."), at, options.ToArray());
+                int chosen = EditorGUILayout.Popup(new GUIContent("System", "The system this part is grouped in (" + Where.ViewerGeometry + "). By the rules: what the detector's description says of it, then the rules of UserSettings/RootView-detector-systems.json. Choosing one here places this part by hand, which is one line of that file."), at, options.ToArray());
                 if (chosen != at)
                 {
                     DetectorKinds.Choose(subsystem.Name, chosen == 0 ? null : options[chosen]);
@@ -143,7 +142,7 @@ namespace RootView.EditorTools
             EditorGUILayout.Space(6);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent("Parts…", Where.DetectorGeometry + ": the whole tree, the material list, the changes and the export."), GUILayout.ExpandWidth(false))) GeometryWindow.ShowWindow();
+                if (GUILayout.Button(new GUIContent("Parts…", Where.ViewerGeometry + ": the whole tree, the material list, the changes and the export."), GUILayout.ExpandWidth(false))) GeometryWindow.ShowWindow();
                 if (GUILayout.Button(new GUIContent("Select the detector", "The detector's own object: its geometry file, its views, its tracks, hits and field."), GUILayout.ExpandWidth(false))) Selection.activeGameObject = renderer.gameObject;
             }
         }

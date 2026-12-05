@@ -122,7 +122,7 @@ namespace RootView.Player
             if (view == null || director.Detector == null)
             {
                 GUILayout.Label("Detector view", title);
-                GUILayout.Label("No detector is shown. Open a geometry in the editor (" + Where.DetectorGeometry + ") and play again.", small);
+                GUILayout.Label("No detector is shown. Open a geometry in the editor (" + Where.ViewerGeometry + ") and play again.", small);
             }
             else
             {
@@ -373,7 +373,7 @@ namespace RootView.Player
             if (!Header(ref openField, "Magnetic field", !there ? "none" : field.Visible ? field.Look.ToString().ToLowerInvariant() : "hidden")) return;
             if (!there)
             {
-                GUILayout.Label("No field is chosen. Choose one in the editor (" + Where.DetectorField + "): what is chosen there is shown here.", small);
+                GUILayout.Label("No field is chosen. Choose one in the editor (" + Where.ViewerField + "): what is chosen there is shown here.", small);
                 return;
             }
             GUILayout.Label(field.Field.Description, small);
@@ -408,8 +408,8 @@ namespace RootView.Player
         }
 
         // The event's collections, grouped by the detector part their items lie in: each shown or
-        // hidden, a part's line switching all of its own, "only" keeping it alone — as the player
-        // bar's menu and the Events panel have them.
+        // hidden, a part's line switching all of its own, "only" keeping it alone — as the Event
+        // Display's Filter tab has them.
         private void Collections()
         {
             Physics.Event current = EventQueue.Current;
@@ -506,14 +506,14 @@ namespace RootView.Player
         }
 
         // The outreach display, in little: on or off, the caption, towers and jets. Its full settings
-        // are in the editor (the Outreach line of the Detector view); they are what is used here.
+        // are in the editor (ROOT > Event Display > Outreach); they are what is used here.
         private void OutreachSection(PlayDirector director)
         {
             OutreachDisplay display = director.Detector != null ? director.Detector.GetComponent<OutreachDisplay>() : null;
             if (!Header(ref openOutreach, "Outreach display", display == null ? "none" : display.On ? "on" : "off")) return;
             if (display == null)
             {
-                GUILayout.Label("Not set up: switch it on once in the editor (the Outreach line of the Detector view).", small);
+                GUILayout.Label("Not set up: switch it on once in the editor (" + Where.EventDisplayOutreach + ").", small);
                 return;
             }
             OutreachLook look = display.Look;
@@ -601,7 +601,7 @@ namespace RootView.Player
             return painter;
         }
 
-        // The event player and the filter, as the editor's Events window has them, in little: which
+        // The event player and the filter, as the editor's Event Display has them, in little: which
         // event, play and pause, where in time, and which charges and momenta are shown.
         private void Events(PlayDirector director)
         {
@@ -610,7 +610,7 @@ namespace RootView.Player
             if (!Header(ref openEvents, "Events", kept == 0 ? "none" : EventPlayer.Index < 0 ? $"none of {kept}" : $"{EventPlayer.Index + 1} of {kept}")) return;
             if (kept == 0)
             {
-                GUILayout.Label("None yet. Read an event file or fire the particle gun in the editor (" + Where.PhysicsSource + "): what is made there is played here.", small);
+                GUILayout.Label("None yet. Read an event file or fire the gun in the editor (" + Where.EventSources + "): those events are played here.", small);
                 return;
             }
             using (new GUILayout.HorizontalScope())
@@ -644,7 +644,7 @@ namespace RootView.Player
             }
             using (new GUILayout.HorizontalScope())
             {
-                // The slow-down in steps of ten (the coarse factor; the speed slider is the fine one): a step either way.
+                // The slow-down in steps of ten (the coarse factor; the editor's speed is the fine one): a step either way.
                 int slowAt = EventPlayer.SlowDownIndex;
                 bool tracksShown = GUILayout.Toggle(EventDrawing.ShowTracks, " tracks", GUILayout.Width(64));
                 if (tracksShown != EventDrawing.ShowTracks) EventDrawing.ShowTracks = tracksShown;

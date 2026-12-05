@@ -401,6 +401,20 @@ namespace RootView.EditorTools
 
         private static bool IsExecutable(string path) => !string.IsNullOrEmpty(path) && File.Exists(path);
 
+        /// <summary>The PATH a terminal of the user's would have (the editor's own is short when started from the Finder); the editor's if it cannot be asked.</summary>
+        public static string TerminalPath => LoginShellPath() ?? Environment.GetEnvironmentVariable("PATH");
+
+        /// <summary>
+        /// A program by its name, where the editor's PATH or a terminal's has it;
+        /// a path is taken as it is. Null if it is not on this computer.
+        /// </summary>
+        public static string Find(string program)
+        {
+            if (string.IsNullOrEmpty(program)) return null;
+            if (program.IndexOf(System.IO.Path.DirectorySeparatorChar) >= 0) return File.Exists(program) ? program : null;
+            return SearchPath(program, Environment.GetEnvironmentVariable("PATH")) ?? SearchPath(program, LoginShellPath());
+        }
+
         private static string SearchPath(string executable, string pathVariable)
         {
             if (string.IsNullOrEmpty(pathVariable)) return null;

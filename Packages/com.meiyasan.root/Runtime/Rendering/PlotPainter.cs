@@ -65,6 +65,12 @@ namespace RootView.Rendering
             style.onNormal.textColor = style.onHover.textColor = style.onActive.textColor = style.onFocused.textColor = Ink;
         }
 
+        internal static void Release()
+        {
+            if (white != null) Object.DestroyImmediate(white);
+            white = null;
+        }
+
         private static Texture2D White
         {
             get

@@ -13,9 +13,9 @@ namespace RootView.EditorTools
     /// its track heavier, its hits larger, the rest fainter — and lists everything known about it;
     /// a click on a column's heading sorts by it.
     ///
-    /// The Physics window's Particles and Hits tabs are these tables (<see cref="DrawContent"/>);
-    /// its other tabs are where events are made, chosen and filtered. A particle the filter leaves
-    /// out is listed greyed.
+    /// The Event Display's Event tab shows these tables (<see cref="DrawContent"/>); events are
+    /// read and fired elsewhere, and filtered on the Event Display's Filter tab. A particle the
+    /// filter leaves out is listed greyed.
     /// </summary>
     public sealed class EventBrowserWindow : EditorWindow
     {
@@ -31,7 +31,7 @@ namespace RootView.EditorTools
         private int sortedBy = -1;
         private bool sortedDescending;
 
-        /// <summary>The Physics window, on its Particles tab: the browser is a part of it.</summary>
+        /// <summary>The Event Display, on its Event tab: the browser is a part of it.</summary>
         public static void ShowWindow() => EventsWindow.ShowWindow(EventsWindow.ParticlesTab);
 
         private void OnInspectorUpdate() => Repaint();
@@ -49,20 +49,18 @@ namespace RootView.EditorTools
         private Physics.Event laidOut;
         private int rowsFirst, rowsLast, laidOutPick = -1;
 
-        // On its own (an instance left from before it joined the Physics window): the same two tables.
+        private static readonly GUIContent[] TableNames = { new GUIContent("Particles", "The particles of the event shown."), new GUIContent("Hits", "The hits of the event shown, by collection.") };
+
+        // On its own (an instance left from before it joined the Event Display): the same two tables.
         private void OnGUI()
         {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                GUILayout.FlexibleSpace();
-                tab = GUILayout.Toolbar(tab, new[] { "Particles", "Hits" }, EditorStyles.toolbarButton, GUILayout.Width(120));
-            }
+            tab = PanelStyle.Segmented(Mathf.Clamp(tab, 0, 1), TableNames);
             DrawContent(tab == 0 ? Table.Particles : Table.Hits);
         }
 
         public enum Table { Particles, Hits }
 
-        /// <summary>One of the tables of the event shown; the Physics window draws them on its tabs.</summary>
+        /// <summary>One of the tables of the event shown; the Event Display draws them on its Event tab.</summary>
         public void DrawContent(Table table) => DrawContent(table, 0f);
 
         // The list's own height inside a window that scrolls as a whole (the ROOT window); 0: all the window has.
@@ -80,7 +78,7 @@ namespace RootView.EditorTools
             Physics.Event current = laidOut;
             if (current.IsEmpty)
             {
-                EditorGUILayout.HelpBox("No event is shown. Read an event file or fire the particle gun (" + Where.PhysicsSource + "); what comes is listed here.", MessageType.Info);
+                PanelStyle.Note("No event is shown: read an event file, or fire the particle gun.", "Read a file in " + Where.ViewerEvents + "; fire the gun from " + Where.Geant4Gun + ". The event comes here.");
                 return;
             }
             if (table == Table.Particles) Particles(current);
@@ -136,6 +134,9 @@ namespace RootView.EditorTools
                 sortedDescending = descending;
             }
 
+            // The headings slide sideways with the rows and ask for no width of their own: in a line of
+            // fixed widths outside the list they made everything about them as wide as the table.
+            EditorGUILayout.BeginScrollView(new Vector2(scroll.x, 0f), false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none, GUILayout.Height(EditorStyles.toolbar.fixedHeight + 1f));
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
                 for (int c = 0; c < Columns.Length; c++)
                 {
@@ -148,6 +149,7 @@ namespace RootView.EditorTools
                         descending = false;
                     }
                 }
+            EditorGUILayout.EndScrollView();
 
             EventFilter filter = EventFilter.Current;
             bool filtering = !filter.IsOpen;
@@ -168,7 +170,7 @@ namespace RootView.EditorTools
                 bool passes = !filtering || filter.PassesParticle(current, i);
                 bool picked = EventSelection.Particle == i;
                 Rect line = EditorGUILayout.GetControlRect(false, rowHeight - 2f);
-                if (picked) EditorGUI.DrawRect(line, new Color(0.24f, 0.49f, 0.9f, 0.35f));
+                if (picked) EditorGUI.DrawRect(line, PanelStyle.SelectedRow);
                 Color was = GUI.color;
                 if (!passes) GUI.color = new Color(1f, 1f, 1f, 0.4f);
                 float x = line.x;
@@ -198,7 +200,7 @@ namespace RootView.EditorTools
                     EventSelection.Particle = picked ? -1 : i;
                     SceneView.RepaintAll();
                     UnityEngine.Event.current.Use();
-                    RootWindow.RepaintShown();
+                    RootViewWindow.RepaintAll();
                     GUIUtility.ExitGUI(); // the details open at the next layout, not half way through this pass
                 }
             }
@@ -211,11 +213,11 @@ namespace RootView.EditorTools
                 EventSelection.Particle = -1;
                 SceneView.RepaintAll();
                 UnityEngine.Event.current.Use();
-                RootWindow.RepaintShown();
+                RootViewWindow.RepaintAll();
             }
 
             int shown = filtering ? filter.CountPassing(current) : particles.Count;
-            EditorGUILayout.LabelField($"{particles.Count} particles" + (filtering ? $", {shown} shown by the filter" : "") + $"; {current.Hits.Count} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns. Units: GeV/c, rad, ns.", EditorStyles.miniLabel);
+            PanelStyle.Note($"{particles.Count} particles" + (filtering ? $", {shown} shown by the filter" : "") + $"; {current.Hits.Count} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns.", "Units: GeV/c, rad, ns. Greyed: left out by the filter (" + Where.EventDisplayFilter + ").");
             if (laidOutPick >= 0 && laidOutPick < particles.Count) Details(current, laidOutPick);
         }
 
@@ -226,24 +228,25 @@ namespace RootView.EditorTools
         private void Details(Physics.Event current, int index)
         {
             ParticleTable p = current.Particles;
-            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, EditorStyles.helpBox, GUILayout.Height(150));
             ParticleInfo info = EventTools.Particle(p.Pdg[index]);
-            EditorGUILayout.LabelField($"Particle {index}: {NameOf(p.Pdg[index])}" + (info != null && !string.IsNullOrEmpty(info.Class) ? $"  ({info.Class})" : ""), EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Stage, status", $"{p.Stage[index]}, {p.Status[index]}; collection {current.CollectionName(ItemKind.Particle, index)}" + (p.Parent[index] >= 0 ? $"; parent {p.Parent[index]}" : ""));
+            PanelStyle.Header($"Particle {index}: {NameOf(p.Pdg[index])}" + (info != null && !string.IsNullOrEmpty(info.Class) ? $"  ({info.Class})" : ""), "The particle picked in the list or in the scene; a click on it again lets it go.");
+            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(150));
+            string stage = $"{p.Stage[index]}, {p.Status[index]}; collection {current.CollectionName(ItemKind.Particle, index)}" + (p.Parent[index] >= 0 ? $"; parent {p.Parent[index]}" : "");
+            PanelStyle.ValueRow("Stage, status", stage);
             var values = new List<string>();
             foreach (Quantity quantity in Quantities.For(ItemKind.Particle))
                 values.Add($"{quantity.Name} = {quantity.Evaluate(current, index):G5}" + (quantity.Unit.Length > 0 ? " " + quantity.Unit : ""));
-            EditorGUILayout.LabelField(string.Join("    ", values), EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Note(string.Join("    ", values));
             if (p.HasEndpoint[index])
             {
                 Vec3 end = p.Endpoint[index];
-                EditorGUILayout.LabelField("Followed to", $"({end.X:F1}, {end.Y:F1}, {end.Z:F1}) cm", EditorStyles.miniLabel);
+                PanelStyle.ValueRow("Followed to", $"({end.X:F1}, {end.Y:F1}, {end.Z:F1}) cm");
             }
             var crossed = new List<string>();
             for (int h = 0; h < current.Hits.Count && crossed.Count < 40; h++)
                 if (current.Hits.Particle[h] == index)
                     crossed.Add($"{current.CollectionName(ItemKind.Hit, h)} at {current.Hits.Time[h]:F2} ns (r {current.Hits.Position[h].Perp:F1}, z {current.Hits.Position[h].Z:F1} cm)");
-            if (crossed.Count > 0) EditorGUILayout.LabelField("Hits: " + string.Join(";  ", crossed), EditorStyles.wordWrappedMiniLabel);
+            if (crossed.Count > 0) PanelStyle.Note("Hits: " + string.Join(";  ", crossed));
             EditorGUILayout.EndScrollView();
         }
 
@@ -253,7 +256,10 @@ namespace RootView.EditorTools
             HitTable hits = current.Hits;
             if (hits.Count == 0)
             {
-                EditorGUILayout.HelpBox("This event has no hits. The particle gun leaves hits on scoring surfaces: open \"Scoring surfaces\" under the gun (Sources; Example tracker), and fire again.", MessageType.Info);
+                // the one thing to do next: the gun's hits come from scoring surfaces, set on their own tab
+                if (PanelStyle.Callout("This event has no hits. The particle gun leaves hits only on scoring surfaces.", "Scoring…",
+                        "Add scoring surfaces in " + Where.Geant4Scoring + " (or press Example there for a tracker to try), then Fire again."))
+                    Geant4Window.Open(Geant4Window.Tab.Scoring);
                 return;
             }
             var count = new int[current.Collections.Count];
@@ -273,14 +279,17 @@ namespace RootView.EditorTools
                 earliest[c] = Math.Min(earliest[c], hits.Time[h]);
                 latest[c] = Math.Max(latest[c], hits.Time[h]);
             }
+            EditorGUILayout.BeginScrollView(new Vector2(scroll.x, 0f), false, false, GUIStyle.none, GUIStyle.none, GUIStyle.none, GUILayout.Height(EditorStyles.toolbar.fixedHeight + 1f));
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                GUILayout.Label("collection", GUILayout.Width(160));
-                GUILayout.Label("hits", GUILayout.Width(50));
-                GUILayout.Label("from (ns)", GUILayout.Width(70));
-                GUILayout.Label("to (ns)", GUILayout.Width(70));
-                GUILayout.Label("energy (GeV)", GUILayout.Width(90));
+                // the numbers' titles set right, over the numbers
+                GUILayout.Label("collection", PanelStyle.ColumnTitle, GUILayout.Width(160));
+                GUILayout.Label("hits", PanelStyle.ColumnTitleRight, GUILayout.Width(50));
+                GUILayout.Label("from (ns)", PanelStyle.ColumnTitleRight, GUILayout.Width(70));
+                GUILayout.Label("to (ns)", PanelStyle.ColumnTitleRight, GUILayout.Width(70));
+                GUILayout.Label("energy (GeV)", PanelStyle.ColumnTitleRight, GUILayout.Width(90));
             }
+            EditorGUILayout.EndScrollView();
             scroll = listHeight > 0 ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(scroll);
             for (int c = 0; c < count.Length; c++)
             {
@@ -290,7 +299,7 @@ namespace RootView.EditorTools
                     Rect swatch = GUILayoutUtility.GetRect(10, 10, GUILayout.Width(10), GUILayout.Height(10));
                     swatch.y += 4;
                     EditorGUI.DrawRect(swatch, HitLayer.CollectionColour(c, count.Length));
-                    GUILayout.Label(current.Collections[c], GUILayout.Width(146));
+                    GUILayout.Label(new GUIContent(current.Collections[c], current.Collections[c]), PanelStyle.Clipped, GUILayout.Width(146));
                     GUILayout.Label(count[c].ToString(), RightAligned, GUILayout.Width(50));
                     GUILayout.Label(earliest[c].ToString("F3"), RightAligned, GUILayout.Width(70));
                     GUILayout.Label(latest[c].ToString("F3"), RightAligned, GUILayout.Width(70));
@@ -298,7 +307,7 @@ namespace RootView.EditorTools
                 }
             }
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField($"{hits.Count} hits in all. The swatch is a collection's colour when hits are coloured by collection.", EditorStyles.miniLabel);
+            PanelStyle.Note($"{hits.Count} hits in all.", "The swatch is a collection's colour when hits are coloured by collection.");
         }
     }
 }

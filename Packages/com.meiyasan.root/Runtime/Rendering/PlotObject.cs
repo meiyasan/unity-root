@@ -375,6 +375,18 @@ namespace RootView.Rendering
 
         public static void Sync(IReadOnlyList<LiveHistogram> plots)
         {
+            // Asked at every tick of the editor: with no plot in the scene and none to put there, which is
+            // most of the time, there is nothing to do and nothing is made to find that out.
+            if (shown.Count == 0)
+            {
+                bool any = false;
+                for (int i = 0; i < plots.Count && !any; i++)
+                {
+                    HistogramDef d = plots[i].Definition;
+                    any = plots[i].Problem == null && d.ShowInScene && DrawOptions.IsSpatial(d.Option, d.Dimensions);
+                }
+                if (!any) return;
+            }
             var wanted = new HashSet<string>();
             DetectorRenderer detector = null;
             foreach (DetectorRenderer one in DetectorRenderer.All) detector = one;

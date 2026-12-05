@@ -28,6 +28,9 @@ namespace RootView.EditorTools
         [SerializeField] private bool exportWithoutHidden = true;
         private string selectedMaterial;
         private string lastExport;
+        // a failed export or load is said in amber, not as a note; a path goes in the tooltip, not the line
+        private bool lastExportFailed;
+        private string lastExportTip;
         private string search = string.Empty;
         private readonly HashSet<string> open = new HashSet<string>();
         private string selectedPath;
@@ -44,26 +47,26 @@ namespace RootView.EditorTools
         [SerializeField] private string geometryFile;
         [SerializeField] private int visLevel = -1;
 
-        // The Detectors window is now the ROOT window's Detector section (RootWindow); these open it there.
+        // These pages are now the ROOT Viewer's tabs (RootWindow); these open them there.
         public static void ShowWindow() => ShowWindow(GeometryTab);
 
         /// <summary>Opens the ROOT window where this tab's content now is (<see cref="GeometryTab"/>, <see cref="FieldsTab"/>, <see cref="ScoredTab"/>, <see cref="StyleTab"/>).</summary>
         public static void ShowWindow(int onTab)
         {
-            if (onTab == StyleTab) RootWindow.Open(RootWindow.Section.Physics, RootWindow.StyleTab);
-            else RootWindow.Open(RootWindow.Section.Detector, onTab == FieldsTab ? RootWindow.FieldsTab : onTab == ScoredTab ? RootWindow.ScoredTab : RootWindow.GeometryTab);
+            if (onTab == StyleTab) EventDisplayWindow.Open(EventDisplayWindow.Tab.Style);
+            else RootWindow.Open(onTab == FieldsTab ? RootWindow.Tab.Field : onTab == ScoredTab ? RootWindow.Tab.Maps : RootWindow.Tab.Geometry);
         }
 
-        private void OnEnable() => titleContent = new GUIContent("Detectors", "The detector: its geometry, its fields, the maps scored on it, and how events are drawn in it.");
+        private void OnEnable() => titleContent = new GUIContent("Geometry", "The detector's geometry: its file, its parts, its materials, the changes made to it.");
 
-        // Never shown as a window of its own any more: its pages are the ROOT Viewer's Detector section. One
+        // Never shown as a window of its own any more: its page is the ROOT Viewer's Geometry tab. One
         // brought back by an old layout opens the viewer there and closes.
         private void OnGUI()
         {
             EditorApplication.delayCall += () =>
             {
                 if (this == null) return;
-                RootWindow.Open(RootWindow.Section.Detector, RootWindow.GeometryTab);
+                RootWindow.Open(RootWindow.Tab.Geometry);
                 Close();
             };
         }
@@ -76,7 +79,7 @@ namespace RootView.EditorTools
         /// <summary>The window's content; <paramref name="hosted"/> inside the Inspector, where the tree gets a height of its own.</summary>
         public void DrawContent(bool hosted) => DrawContent(hosted, false);
 
-        /// <summary>As <see cref="DrawContent(bool)"/>; <paramref name="withFile"/>: the file line too when hosted (the ROOT Viewer's Detector section).</summary>
+        /// <summary>As <see cref="DrawContent(bool)"/>; <paramref name="withFile"/>: the file line too when hosted (the ROOT Viewer's Geometry tab).</summary>
         public void DrawContent(bool hosted, bool withFile)
         {
             if (row == null)
@@ -87,21 +90,22 @@ namespace RootView.EditorTools
                 faint = new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft, fixedHeight = 0 };
             }
             DetectorRenderer renderer = Shown;
-            // Three groups, each a heading: the file, how the detector is displayed, its parts.
-            if (!hosted || withFile)
+            // Two sections: the file, and what is in it (its parts, its materials, the changes made).
+            bool withFileBlock = !hosted || withFile;
+            if (withFileBlock)
             {
-                PanelStyle.Group("File", "The geometry shown: a GDML file, or a ROOT file holding a TGeoManager.");
+                PanelStyle.Header("File", "The geometry shown: a GDML file, or a ROOT file holding a TGeoManager.", first: true);
                 FileBlock(renderer);
             }
             if (renderer == null)
             {
-                EditorGUILayout.HelpBox("No geometry is open: choose its file above.", MessageType.Info);
+                PanelStyle.Note("No geometry is open: choose its file above.");
                 return;
             }
             DetectorBundle bundle = renderer.Bundle;
             DetectorRenderer.Report report = renderer.LastReport;
 
-            DrawRest(renderer, bundle, report, hosted);
+            DrawRest(renderer, bundle, report, hosted, !withFileBlock);
         }
 
         // The file shown, another to open (a recent one, or browsed for), the level of detail, close,
@@ -125,37 +129,40 @@ namespace RootView.EditorTools
             bool exists = !string.IsNullOrEmpty(geometryFile) && System.IO.File.Exists(geometryFile);
             bool compact = exists && System.IO.Path.GetExtension(geometryFile).ToLowerInvariant() == ".xml";
             bool same = shown != null && geometryFile == shown.Bundle.Source;
+            // the file across the whole row (its name is long more often than not); what to do with it on the next
+            int at = paths.Count == 0 ? names.Count - 1 : 0;
+            int picked = EditorGUILayout.Popup(at, names.ToArray(), GUILayout.MinWidth(0));
+            if (picked != at)
+            {
+                if (picked == names.Count - 1)
+                {
+                    string start = exists ? System.IO.Path.GetDirectoryName(geometryFile) : string.Empty;
+                    string chosen = EditorUtility.OpenFilePanelWithFilters("Detector geometry", start, new[] { "Detector geometry", "gdml,root,xml", "All files", "*" });
+                    if (!string.IsNullOrEmpty(chosen)) geometryFile = chosen;
+                    GUIUtility.ExitGUI();
+                }
+                else geometryFile = paths[picked];
+            }
             using (new EditorGUILayout.HorizontalScope())
             {
-                int at = paths.Count == 0 ? names.Count - 1 : 0;
-                int picked = EditorGUILayout.Popup(at, names.ToArray(), GUILayout.MinWidth(120));
-                if (picked != at)
-                {
-                    if (picked == names.Count - 1)
-                    {
-                        string start = exists ? System.IO.Path.GetDirectoryName(geometryFile) : string.Empty;
-                        string chosen = EditorUtility.OpenFilePanelWithFilters("Detector geometry", start, new[] { "Detector geometry", "gdml,root,xml", "All files", "*" });
-                        if (!string.IsNullOrEmpty(chosen)) geometryFile = chosen;
-                        GUIUtility.ExitGUI();
-                    }
-                    else geometryFile = paths[picked];
-                }
                 bool levelChanged = shown != null && same && visLevel != shown.VisLevel;
                 string open = shown == null || !same ? "Open" : levelChanged ? "Apply level" : "Reload";
+                string openTip = shown == null ? "Open this file." : !same ? "Open this file in place of the one shown." : "Read the file again at the level of detail set.";
                 using (new EditorGUI.DisabledScope(!exists || compact || !Toolchain.BridgeIsBuilt))
-                    if (GUILayout.Button(new GUIContent(open, shown != null && !same ? "Open this file in place of the one shown." : "Read the file again at the level of detail set."), GUILayout.ExpandWidth(false)))
+                    if (GUILayout.Button(new GUIContent(open, openTip), GUILayout.ExpandWidth(false)))
                     {
                         DetectorImport.OpenWithProgress(geometryFile, visLevel);
                         GUIUtility.ExitGUI();
                     }
+                GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(shown == null))
                 {
-                    if (GUILayout.Button(new GUIContent("Close", "Take the detector out of the scene."), GUILayout.ExpandWidth(false)))
+                    if (PanelStyle.RowButton("Close", "Take the detector out of the scene."))
                     {
                         DetectorImport.Close();
                         GUIUtility.ExitGUI();
                     }
-                    if (GUILayout.Button(new GUIContent("Export…", "Write the geometry out through ROOT — GDML (what Geant4 reads), a ROOT file, or a ROOT macro — with the changes made here in it."), GUILayout.ExpandWidth(false)) && shown != null)
+                    if (PanelStyle.RowButton("Export…", "Write the geometry out through ROOT — GDML (what Geant4 reads), a ROOT file, or a ROOT macro — with the changes made here in it.") && shown != null)
                         Export(shown, shown.Bundle, GeometryEdits.For(shown.Bundle.Source));
                 }
             }
@@ -166,28 +173,38 @@ namespace RootView.EditorTools
                 int hidden = 0;
                 foreach (DetectorRenderer.Subsystem part in shown.Subsystems)
                     if (part.Hidden) hidden++;
-                PanelStyle.Note($"{shown.Subsystems.Count} parts" + (hidden > 0 ? $" ({hidden} hidden)" : "") + $" · {report.SolidsDrawn:N0} solids · {report.Triangles:N0} triangles · level {report.VisLevel} · ROOT {shown.Bundle.RootVersion}");
+                PanelStyle.Note($"{shown.Subsystems.Count} parts" + (hidden > 0 ? $" ({hidden} hidden)" : "") + $" · {report.SolidsDrawn:N0} solids · {report.Triangles:N0} triangles",
+                    $"Drawn at detail level {report.VisLevel}. Read with ROOT {shown.Bundle.RootVersion}.");
             }
             if (compact)
-                EditorGUILayout.HelpBox("A DD4hep compact description (.xml) is not read: ROOT cannot open it without DD4hep. Convert it with DD4hep's own tools and open the TGeo (.root) or GDML export of it.", MessageType.Info);
+                PanelStyle.Warning("A DD4hep compact file (.xml) cannot be read.", "ROOT cannot open it without DD4hep. Convert it with DD4hep's own tools and open the TGeo (.root) or GDML export of it.");
             if (!Toolchain.BridgeIsBuilt)
-                EditorGUILayout.HelpBox("The bridge to ROOT has not been built: " + Where.BuildBridge + ".", MessageType.Warning);
+                PanelStyle.Warning("The bridge to ROOT is not built: " + Where.BuildBridge + ".");
             else if (!string.IsNullOrEmpty(geometryFile) && !exists)
-                EditorGUILayout.HelpBox("There is no file at that path: " + geometryFile, MessageType.Warning);
-            if (!string.IsNullOrEmpty(lastExport)) PanelStyle.Note(lastExport);
+                PanelStyle.Warning("No file at that path.", geometryFile);
+            if (!string.IsNullOrEmpty(lastExport))
+            {
+                if (lastExportFailed) PanelStyle.Warning(lastExport, lastExportTip);
+                else PanelStyle.Note(lastExport, lastExportTip);
+            }
         }
 
-        private void DrawRest(DetectorRenderer renderer, DetectorBundle bundle, DetectorRenderer.Report report, bool hosted)
+        // The fixed columns of a part's row, kept narrow enough for a docked window.
+        private const float SystemWidth = 96f, FieldMaxWidth = 64f, WhatWidth = 140f;
+
+        private void DrawRest(DetectorRenderer renderer, DetectorBundle bundle, DetectorRenderer.Report report, bool hosted, bool first = false)
         {
             GeometryEdits edits = GeometryEdits.For(bundle.Source);
             int changes = edits.Materials.Count + edits.Remove.Count + edits.Moves.Count + edits.Turns.Count;
-            // one strip: what is listed, and the search that narrows it
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            // the section's header carries the search that narrows its lists; the sub-pages under it
+            PanelStyle.Header("Detector", "Its parts, its materials, and the changes made to it. The search narrows the list shown.",
+                () => search = GUILayout.TextField(search, EditorStyles.toolbarSearchField, GUILayout.MinWidth(60), GUILayout.MaxWidth(150)), first);
+            tab = PanelStyle.Segmented(tab, new[]
             {
-                tab = GUILayout.Toolbar(tab, new[] { new GUIContent("Parts"), new GUIContent("Materials"), new GUIContent(changes == 0 ? "Changes" : $"Changes ({changes})") }, EditorStyles.toolbarButton, GUILayout.ExpandWidth(false));
-                GUILayout.FlexibleSpace();
-                search = GUILayout.TextField(search, EditorStyles.toolbarSearchField, GUILayout.Width(160));
-            }
+                new GUIContent("Parts", "The world's daughters, and under each what is placed in it."),
+                new GUIContent("Materials", "Every material of the geometry, as ROOT holds it."),
+                new GUIContent(changes == 0 ? "Changes" : $"Changes ({changes})", "What has been changed here, kept beside the geometry's file."),
+            });
             string wanted = search.Trim();
             if (tab == 1)
             {
@@ -215,13 +232,15 @@ namespace RootView.EditorTools
             SystemSwitches(renderer, systemTab, systemTabs);
 
             if (chosenParts.Count > 1)
-                using (new EditorGUILayout.HorizontalScope())
+            {
+                int count = chosenParts.Count;
+                PanelStyle.Pills(new GUIContent("Chosen", "The parts chosen together: ⌘ (Ctrl) + click adds one, Shift + click a run of them."), new List<PanelStyle.Pill>
                 {
-                    if (GUILayout.Button(new GUIContent($"Put the {chosenParts.Count} chosen in ▾", "The system or sub-system the chosen parts belong to. The same as a right-click on one of them."), EditorStyles.miniPullDown, GUILayout.ExpandWidth(false)))
-                        SystemMenu(renderer, new List<int>(chosenParts)).ShowAsContext();
-                    if (GUILayout.Button("Choose none", EditorStyles.miniButton, GUILayout.ExpandWidth(false))) chosenParts.Clear();
-                    GUILayout.FlexibleSpace();
-                }
+                    PanelStyle.Pill.MenuButton($"Put the {count} in", "The system or sub-system the chosen parts belong to. The same as a right-click on one of them.",
+                        () => SystemMenu(renderer, new List<int>(chosenParts)).ShowAsContext()),
+                    PanelStyle.Pill.Switch("Choose none", "Let go of the parts chosen.", false, () => chosenParts.Clear()),
+                });
+            }
 
             var rows = new List<int>();
             float fieldWidth = 0; // the field column: as wide as its widest entry, none if no part here has a field
@@ -233,19 +252,19 @@ namespace RootView.EditorTools
                 rows.Add(i);
                 string brief = DetectorKinds.FieldBrief(renderer, i, out _);
                 // the field column only in a system's own tab (on All it would be dashes beside every tracker)
-                if (brief != null && systemTab != AllParts) fieldWidth = Mathf.Max(fieldWidth, Mathf.Min(200f, faint.CalcSize(new GUIContent(brief)).x + 6f));
+                if (brief != null && systemTab != AllParts) fieldWidth = Mathf.Max(fieldWidth, Mathf.Min(FieldMaxWidth, faint.CalcSize(new GUIContent(brief)).x + 6f));
             }
             // titles over the columns of the rows below
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Space(38);
-                GUILayout.Label("Part", EditorStyles.miniLabel, GUILayout.MinWidth(80));
+                GUILayout.Label("Part", PanelStyle.ColumnTitle, GUILayout.MinWidth(30));
                 GUILayout.FlexibleSpace();
-                if (fieldWidth > 0) GUILayout.Label("Field", EditorStyles.miniLabel, GUILayout.Width(fieldWidth));
-                GUILayout.Label("System", EditorStyles.miniLabel, GUILayout.Width(110));
+                if (fieldWidth > 0) GUILayout.Label("Field", PanelStyle.ColumnTitle, GUILayout.Width(fieldWidth));
+                GUILayout.Label("System", PanelStyle.ColumnTitle, GUILayout.Width(SystemWidth));
                 GUILayout.Space(14); // the scrollbar
             }
-            scroll = hosted ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(380)) : EditorGUILayout.BeginScrollView(scroll);
+            scroll = hosted ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(RootViewWindow.ListRoom(380f, 330f))) : EditorGUILayout.BeginScrollView(scroll);
             foreach (int i in rows) SubsystemRow(renderer, bundle, i, renderer.Subsystems[i], fieldWidth);
             // fields the description defines that stand round no part: listed with the parts that have fields
             if (fieldWidth > 0 && wanted.Length == 0)
@@ -253,10 +272,10 @@ namespace RootView.EditorTools
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         GUILayout.Space(38);
-                        GUILayout.Label(new GUIContent("(no part)", "A field of the description whose region no part of the geometry stands round: " + m.Description), EditorStyles.miniLabel, GUILayout.MinWidth(80));
+                        GUILayout.Label(new GUIContent("(no part)", "A field of the description whose region no part of the geometry stands round: " + m.Description), faint, GUILayout.MinWidth(30));
                         GUILayout.FlexibleSpace();
-                        GUILayout.Label(new GUIContent(m.Brief, m.Description), faint, GUILayout.Width(fieldWidth));
-                        GUILayout.Space(110 + 4); // under the field column, beside where the system button would be
+                        GUILayout.Label(new GUIContent(m.Brief, m.Brief + "\n\n" + m.Description), faint, GUILayout.Width(fieldWidth));
+                        GUILayout.Space(SystemWidth + 4); // under the field column, beside where the system button would be
                     }
             if (rows.Count == 0) PanelStyle.Note(wanted.Length > 0 ? "No part of this system matches the search." : "No part here.");
             if (wanted.Length >= 3) Matches(bundle, wanted);
@@ -281,8 +300,11 @@ namespace RootView.EditorTools
             string path = index.ToString();
             BundleVolume volume = bundle.Volumes[part.Volume];
             bool isOpen = open.Contains(path);
-            using (new EditorGUILayout.HorizontalScope())
+            using (var line = new EditorGUILayout.HorizontalScope())
             {
+                // a part chosen with others: the list's selected row, under the row's own words
+                if (UnityEngine.Event.current.type == EventType.Repaint && chosenParts.Count > 1 && chosenParts.Contains(index))
+                    EditorGUI.DrawRect(line.rect, PanelStyle.SelectedRow);
                 bool visible = GUILayout.Toggle(!part.Hidden, new GUIContent(string.Empty, "Shown in the scene"), GUILayout.Width(16));
                 if (visible == part.Hidden)
                 {
@@ -298,7 +320,7 @@ namespace RootView.EditorTools
                 }
                 bool picked = renderer.Highlighted == index;
                 using (new EditorGUI.DisabledScope(part.Hidden))
-                    if (GUILayout.Button(new GUIContent(part.Name, part.Name + (part.Solids > 0 ? $" — {part.Solids:N0} solid" + (part.Solids == 1 ? "" : "s") : " — nothing drawn") + "\n\nClick: pick it out in the scene. Twice: go to it. ⌘ (Ctrl) + click adds it to those chosen, Shift + click a run of them."), picked || chosenParts.Contains(index) ? rowSelected : row, GUILayout.MinWidth(80)))
+                    if (GUILayout.Button(new GUIContent(part.Name, part.Name + (part.Solids > 0 ? $" — {part.Solids:N0} solid" + (part.Solids == 1 ? "" : "s") : " — nothing drawn") + "\n\nClick: pick it out in the scene. Twice: go to it. ⌘ (Ctrl) + click adds it to those chosen, Shift + click a run of them."), picked || chosenParts.Contains(index) ? rowSelected : row, GUILayout.MinWidth(40)))
                     {
                         UnityEngine.Event click = UnityEngine.Event.current;
                         if (click.shift && anchorPart >= 0)
@@ -331,15 +353,14 @@ namespace RootView.EditorTools
                 if (fieldWidth > 0)
                 {
                     string brief = DetectorKinds.FieldBrief(renderer, index, out string whose);
-                    Color was = GUI.contentColor;
-                    if (brief == null) GUI.contentColor = new Color(was.r, was.g, was.b, 0.5f);
-                    GUILayout.Label(new GUIContent(brief ?? "—", brief == null ? "No field attached: the description gives this part none at this setting, and the map is not strongest here." : whose), faint, GUILayout.Width(fieldWidth), GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    GUI.contentColor = was;
+                    string fieldTip = brief == null ? "No field attached: the description gives this part none at this setting, and the map is not strongest here."
+                        : string.IsNullOrEmpty(whose) ? brief : brief + "\n\n" + whose; // the brief in full too: the column cuts it
+                    PanelStyle.Status(brief ?? "—", brief == null ? PanelStyle.Grey : GUI.contentColor, fieldTip, GUILayout.Width(fieldWidth));
                 }
                 // The system it is in, as a button: choosing another puts it there (one line of the user's file)
                 string system = DetectorKinds.SystemOf(renderer, index);
                 string sub = system.Contains("/") && system.StartsWith(systemTab + "/") ? system.Substring(systemTab.Length + 1) : system;
-                if (GUILayout.Button(new GUIContent(sub, "The system this part is in. Click to put it in another."), EditorStyles.miniPullDown, GUILayout.Width(110)))
+                if (GUILayout.Button(new GUIContent(sub, system + "\n\nThe system this part is in. Click to put it in another."), EditorStyles.miniPullDown, GUILayout.Width(SystemWidth)))
                 {
                     if (chosenParts.Count > 1 && chosenParts.Contains(index)) SystemMenu(renderer, new List<int>(chosenParts)).ShowAsContext();
                     else SystemMenu(renderer, part.Name, index).ShowAsContext();
@@ -349,8 +370,6 @@ namespace RootView.EditorTools
             // — for every part chosen, if this is one of several.
             Rect whole = GUILayoutUtility.GetLastRect();
             UnityEngine.Event e = UnityEngine.Event.current;
-            if (e.type == EventType.Repaint && chosenParts.Count > 1 && chosenParts.Contains(index))
-                EditorGUI.DrawRect(whole, new Color(0.3f, 0.55f, 1f, 0.16f));
             if (e.type == EventType.ContextClick && whole.Contains(e.mousePosition))
             {
                 if (chosenParts.Count > 1 && chosenParts.Contains(index)) SystemMenu(renderer, new List<int>(chosenParts)).ShowAsContext();
@@ -386,7 +405,7 @@ namespace RootView.EditorTools
                     SceneView.RepaintAll();
                 }));
             }
-            if (DetectorKinds.Problem != null) EditorGUILayout.HelpBox(DetectorKinds.Problem, MessageType.Warning);
+            if (DetectorKinds.Problem != null) PanelStyle.Warning(DetectorKinds.Problem);
             PanelStyle.Pills(new GUIContent("Show"), pills);
         }
 
@@ -481,9 +500,11 @@ namespace RootView.EditorTools
                     }
                     else GUILayout.Space(18);
                     Swatch(daughter.Rgba);
-                    if (GUILayout.Button(bundle.Name(node.Name), selectedPath == here ? rowSelected : row, GUILayout.MinWidth(100))) Select(here, (int)node.Volume, nodeIndex);
+                    string nodeName = bundle.Name(node.Name);
+                    if (GUILayout.Button(new GUIContent(nodeName, nodeName), selectedPath == here ? rowSelected : row, GUILayout.MinWidth(40))) Select(here, (int)node.Volume, nodeIndex);
                     GUILayout.FlexibleSpace();
-                    GUILayout.Label(What(bundle, daughter), faint, GUILayout.Width(170));
+                    string what = What(bundle, daughter);
+                    GUILayout.Label(new GUIContent(what, what), faint, GUILayout.MinWidth(0), GUILayout.MaxWidth(WhatWidth));
                 }
                 if (isOpen) Daughters(bundle, (int)node.Volume, here, depth + 1);
             }
@@ -491,7 +512,7 @@ namespace RootView.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Space(38 + 14 * depth);
-                    GUILayout.Label($"… and {volume.NodeCount - listed:N0} more of the {volume.NodeCount:N0} placed here", EditorStyles.miniLabel);
+                    PanelStyle.InlineNote($"… and {volume.NodeCount - listed:N0} more of the {volume.NodeCount:N0} placed here", GUILayout.MinWidth(0));
                 }
         }
 
@@ -506,17 +527,23 @@ namespace RootView.EditorTools
                 found++;
                 if (lines.Count < 60) lines.Add(v);
             }
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField(found == 0 ? $"No volume is named like '{wanted}'." : $"Volumes named like '{wanted}': {found:N0}" + (found > lines.Count ? $" (the first {lines.Count})" : ""), EditorStyles.miniBoldLabel);
+            if (found == 0)
+            {
+                PanelStyle.Note($"No volume is named like '{wanted}'.");
+                return;
+            }
+            PanelStyle.Group($"Volumes named like '{wanted}': {found:N0}" + (found > lines.Count ? $" (the first {lines.Count})" : ""), "Volumes anywhere in the file, however deep. Click one to see what it is.");
             foreach (int v in lines)
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     GUILayout.Space(20);
                     Swatch(bundle.Volumes[v].Rgba);
                     string key = "volume:" + v;
-                    if (GUILayout.Button(bundle.Name(bundle.Volumes[v].Name), selectedPath == key ? rowSelected : row, GUILayout.MinWidth(100))) Select(key, v, -1);
+                    string volumeName = bundle.Name(bundle.Volumes[v].Name);
+                    if (GUILayout.Button(new GUIContent(volumeName, volumeName), selectedPath == key ? rowSelected : row, GUILayout.MinWidth(40))) Select(key, v, -1);
                     GUILayout.FlexibleSpace();
-                    GUILayout.Label(What(bundle, bundle.Volumes[v]), faint, GUILayout.Width(170));
+                    string what = What(bundle, bundle.Volumes[v]);
+                    GUILayout.Label(new GUIContent(what, what), faint, GUILayout.MinWidth(0), GUILayout.MaxWidth(WhatWidth));
                 }
         }
 
@@ -532,7 +559,9 @@ namespace RootView.EditorTools
         {
             if (!System.IO.File.Exists(bundle.Source))
             {
-                lastExport = "The geometry's own file is no longer where it was: " + bundle.Source;
+                lastExport = "The geometry's own file is no longer where it was.";
+                lastExportTip = "Looked for at " + bundle.Source;
+                lastExportFailed = true;
                 return;
             }
             string name = System.IO.Path.GetFileNameWithoutExtension(bundle.Source) + (edits.IsEmpty ? "" : "-changed");
@@ -541,6 +570,8 @@ namespace RootView.EditorTools
             List<string> hidden = exportWithoutHidden ? GeometryEdits.HiddenParts(renderer) : null;
             GeometryEdits.ExportResult done = edits.Export(bundle.Source, output, hidden);
             lastExport = "Export — " + done;
+            lastExportTip = done.Ok ? "At " + done.Path : null;
+            lastExportFailed = !done.Ok;
             if (!done.Ok) Debug.LogWarning("RootView: " + done);
         }
 
@@ -551,17 +582,20 @@ namespace RootView.EditorTools
             List<MaterialInfo> all = edits.MaterialList(bundle.Source, out string problem);
             if (problem != null)
             {
-                EditorGUILayout.HelpBox(problem, MessageType.Warning);
+                PanelStyle.Warning(problem);
                 return;
             }
-            string[] headings = { "material", "g/cm³", "X₀ cm", "volumes", "made of (by mass)" };
-            float[] widths = { 170, 62, 70, 58, 0 };
+            // narrow enough for a docked window: the name is cut (in full in its tooltip), the composition takes what is left
+            string[] headings = { "Material", "g/cm³", "X₀ cm", "Volumes", "Made of" };
+            string[] headingTips = { "Sort by name.", "Density. Sort by it, densest first.", "Radiation length. Sort by it, shortest first.", "How many volumes are of it. Sort by it, most first.", "What it is made of, by mass." };
+            float room = EditorGUIUtility.currentViewWidth - 46f; // the page's padding and the list's scrollbar
+            float[] widths = { Mathf.Clamp(room - 160f - 50f, 60f, 110f), 52, 56, 52, 0 };
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
                 for (int c = 0; c < headings.Length; c++)
                 {
                     bool pressed = widths[c] > 0
-                        ? GUILayout.Button(headings[c] + (materialSort == c ? " ▼" : ""), EditorStyles.toolbarButton, GUILayout.Width(widths[c]))
-                        : GUILayout.Button(headings[c], EditorStyles.toolbarButton, GUILayout.ExpandWidth(false));
+                        ? GUILayout.Button(new GUIContent(headings[c] + (materialSort == c ? " ▼" : ""), headingTips[c]), EditorStyles.toolbarButton, GUILayout.Width(widths[c]))
+                        : GUILayout.Button(new GUIContent(headings[c], headingTips[c]), EditorStyles.toolbarButton, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
                     if (pressed && c < 4) materialSort = c;
                 }
             var shown = new List<MaterialInfo>();
@@ -573,22 +607,24 @@ namespace RootView.EditorTools
             }
             int by = materialSort;
             shown.Sort((a, b) => by == 0 ? string.CompareOrdinal(a.Name, b.Name) : by == 1 ? b.Density.CompareTo(a.Density) : by == 2 ? a.RadiationLengthCm.CompareTo(b.RadiationLengthCm) : b.Volumes != a.Volumes ? b.Volumes.CompareTo(a.Volumes) : string.CompareOrdinal(a.Name, b.Name));
-            materialScroll = hosted ? EditorGUILayout.BeginScrollView(materialScroll, GUILayout.Height(320)) : EditorGUILayout.BeginScrollView(materialScroll);
+            materialScroll = hosted ? EditorGUILayout.BeginScrollView(materialScroll, GUILayout.Height(RootViewWindow.ListRoom(320f, 420f))) : EditorGUILayout.BeginScrollView(materialScroll);
             foreach (MaterialInfo one in shown)
             {
                 Rect line = EditorGUILayout.GetControlRect(false, 17f);
-                if (selectedMaterial == one.Name) EditorGUI.DrawRect(line, new Color(0.24f, 0.49f, 0.9f, 0.35f));
-                Color was = GUI.color;
-                if (one.Volumes == 0) GUI.color = new Color(1f, 1f, 1f, 0.5f);
+                if (selectedMaterial == one.Name) EditorGUI.DrawRect(line, PanelStyle.SelectedRow);
+                // a material no volume is of matters less: grey
+                Color was = GUI.contentColor;
+                if (one.Volumes == 0) GUI.contentColor = PanelStyle.Grey;
                 float x = line.x;
                 string[] cells = { one.Name, one.Density.ToString("G4"), one.RadiationLengthCm.ToString("G4"), one.Volumes.ToString(), one.Composition };
                 for (int c = 0; c < cells.Length; c++)
                 {
-                    float width = widths[c] > 0 ? widths[c] : Mathf.Max(60f, line.xMax - x);
-                    GUI.Label(new Rect(x + 2, line.y, width - 4, line.height), cells[c], c == 0 || c == 4 ? EditorStyles.label : faint);
+                    float width = widths[c] > 0 ? widths[c] : Mathf.Max(40f, line.xMax - x);
+                    bool text = c == 0 || c == 4;
+                    GUI.Label(new Rect(x + 2, line.y, width - 4, line.height), text ? new GUIContent(cells[c], cells[c]) : new GUIContent(cells[c]), text ? PanelStyle.Clipped : faint);
                     x += width;
                 }
-                GUI.color = was;
+                GUI.contentColor = was;
                 if (Event.current.type == EventType.MouseDown && line.Contains(Event.current.mousePosition))
                 {
                     selectedMaterial = selectedMaterial == one.Name ? null : one.Name;
@@ -597,17 +633,20 @@ namespace RootView.EditorTools
                 }
             }
             EditorGUILayout.EndScrollView();
-            EditorGUILayout.LabelField($"{all.Count} materials, {all.Count - unused} used by a volume" + (wanted.Length > 0 ? $"; {shown.Count} match '{wanted}'" : "") + ". Asked of ROOT; lengths in cm.", EditorStyles.miniLabel);
+            PanelStyle.Note($"{all.Count} materials, {all.Count - unused} used by a volume" + (wanted.Length > 0 ? $"; {shown.Count} match '{wanted}'" : "") + ".",
+                "Asked of ROOT. Lengths in cm. A grey row is a material no volume is of. Click a row to see the rest of it.");
 
             MaterialInfo picked = all.Find(m => m.Name == selectedMaterial);
             if (picked == null) return;
-            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, EditorStyles.helpBox, GUILayout.Height(132));
-            EditorGUILayout.LabelField(picked.Name, EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Density, state", $"{picked.Density:G5} g/cm³, {picked.State}" + (picked.TemperatureK > 0 ? $", {picked.TemperatureK:G4} K" : ""));
-            EditorGUILayout.LabelField("Effective Z, A", $"{picked.Z:G4}, {picked.A:G4};  X₀ = {picked.RadiationLengthCm:G4} cm ({picked.RadiationLengthCm * picked.Density:G4} g/cm²), λ = {picked.InteractionLengthCm:G4} cm");
+            PanelStyle.Group(picked.Name, "The material picked in the list above.");
+            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(132));
+            PanelStyle.ValueRow("Density, state", $"{picked.Density:G5} g/cm³, {picked.State}" + (picked.TemperatureK > 0 ? $", {picked.TemperatureK:G4} K" : ""));
+            PanelStyle.ValueRow("Effective Z, A", $"{picked.Z:G4}, {picked.A:G4}");
+            PanelStyle.ValueRow("X₀", $"{picked.RadiationLengthCm:G4} cm ({picked.RadiationLengthCm * picked.Density:G4} g/cm²)", "Radiation length.");
+            PanelStyle.ValueRow("λ", $"{picked.InteractionLengthCm:G4} cm", "Nuclear interaction length.");
             var elements = new List<string>();
             foreach ((string element, double z, double a, double fraction) in picked.Elements) elements.Add($"{element} (Z {z:G3}, A {a:G5}) {100 * fraction:0.###} %");
-            EditorGUILayout.LabelField("Made of, by mass: " + string.Join(";  ", elements), EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Note("Made of, by mass: " + string.Join(";  ", elements));
             // The volumes made of it, from what is loaded.
             var of = new List<string>();
             int more = 0;
@@ -617,7 +656,7 @@ namespace RootView.EditorTools
                 if (of.Count < 30) of.Add(bundle.Name(volume.Name));
                 else more++;
             }
-            EditorGUILayout.LabelField($"Volumes ({picked.Volumes}): " + (of.Count == 0 ? "none" : string.Join(", ", of) + (more > 0 ? $", … and {more} more" : "")), EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Note($"Volumes ({picked.Volumes}): " + (of.Count == 0 ? "none" : string.Join(", ", of) + (more > 0 ? $", … and {more} more" : "")));
             EditorGUILayout.EndScrollView();
         }
 
@@ -625,36 +664,41 @@ namespace RootView.EditorTools
         private void Changes(DetectorRenderer renderer, DetectorBundle bundle, GeometryEdits edits)
         {
             PanelStyle.Note("The geometry's own file is never changed.", "What is changed here is kept beside it, as a small file of its own, and goes into whatever is exported: a GDML file for Geant4, a ROOT file.");
-            if (edits.Materials.Count == 0) EditorGUILayout.LabelField("Materials", "none changed. Pick a volume in the tree and choose another material for it.", EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Group("Materials", "Volumes given another of the geometry's materials.");
+            if (edits.Materials.Count == 0) PanelStyle.Note("None changed.", "Pick a volume in the tree and choose another material for it.");
             string revert = null;
             foreach (KeyValuePair<string, string> change in edits.Materials)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label($"{change.Key}  →  {change.Value}");
+                    string said = $"{change.Key}  →  {change.Value}";
+                    GUILayout.Label(new GUIContent(said, said), PanelStyle.Clipped, GUILayout.MinWidth(0));
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(new GUIContent("Revert", "As in the file again."), EditorStyles.miniButton, GUILayout.Width(52))) revert = change.Key;
+                    if (PanelStyle.RowButton("Revert", "As in the file again.")) revert = change.Key;
                 }
             if (revert != null)
             {
                 edits.Materials.Remove(revert);
                 edits.Keep(bundle.Source);
             }
-            if (edits.Moves.Count == 0 && edits.Turns.Count == 0) EditorGUILayout.LabelField("Moved", "nothing moved or turned. Select a part (click it, or in the Hierarchy) and use the move or rotate tool.", EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Group("Moved and turned", "Parts moved or turned from where the file puts them.");
+            if (edits.Moves.Count == 0 && edits.Turns.Count == 0) PanelStyle.Note("Nothing moved or turned.", "Select a part (click it, or in the Hierarchy) and use the move or rotate tool.");
             string back = null;
             foreach (KeyValuePair<string, double[]> move in edits.Moves)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label($"{move.Key}  moved by ({move.Value[0]:F2}, {move.Value[1]:F2}, {move.Value[2]:F2}) cm");
+                    string said = $"{move.Key}  moved by ({move.Value[0]:F2}, {move.Value[1]:F2}, {move.Value[2]:F2}) cm";
+                    GUILayout.Label(new GUIContent(said, said), PanelStyle.Clipped, GUILayout.MinWidth(0));
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(new GUIContent("Revert", "Back where the file puts it."), EditorStyles.miniButton, GUILayout.Width(52))) back = move.Key;
+                    if (PanelStyle.RowButton("Revert", "Back where the file puts it.")) back = move.Key;
                 }
             foreach (KeyValuePair<string, double[]> turn in edits.Turns)
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     Vector3 angles = DetectorFrame.Rotation(RootView.Physics.Rotation3.FromArray(turn.Value)).eulerAngles;
-                    GUILayout.Label($"{turn.Key}  turned ({angles.x:F1}°, {angles.y:F1}°, {angles.z:F1}°)");
+                    string said = $"{turn.Key}  turned ({angles.x:F1}°, {angles.y:F1}°, {angles.z:F1}°)";
+                    GUILayout.Label(new GUIContent(said, said), PanelStyle.Clipped, GUILayout.MinWidth(0));
                     GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(new GUIContent("Revert", "Back where the file puts it."), EditorStyles.miniButton, GUILayout.Width(52))) back = turn.Key;
+                    if (PanelStyle.RowButton("Revert", "Back where the file puts it.")) back = turn.Key;
                 }
             if (back != null)
                 for (int i = 0; i < renderer.Subsystems.Count; i++)
@@ -663,25 +707,31 @@ namespace RootView.EditorTools
                         renderer.SetSubsystemTurned(i, RootView.Physics.Rotation3.Identity, false);
                         renderer.SetSubsystemMoved(i, RootView.Physics.Vec3.Zero);
                     }
+            PanelStyle.Group("Export and keep", "What Export… (under File) leaves out, and the changes as a file of their own.");
             List<string> hidden = GeometryEdits.HiddenParts(renderer);
             exportWithoutHidden = EditorGUILayout.ToggleLeft(new GUIContent($"Export without the hidden parts ({hidden.Count} now)", "What is hidden in the scene is left out of the exported geometry: what you see is what is written."), exportWithoutHidden);
-            if (exportWithoutHidden && hidden.Count > 0) EditorGUILayout.LabelField(string.Join(", ", hidden), EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.Space(4);
+            if (exportWithoutHidden && hidden.Count > 0) PanelStyle.Note(string.Join(", ", hidden));
+            // three buttons sharing the row's width: they fit a docked window
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(edits.IsEmpty))
-                    if (GUILayout.Button(new GUIContent("Save changes as…", "The changes as a file of their own, to keep or to hand on."), GUILayout.Width(130)))
+                    if (GUILayout.Button(new GUIContent("Save as…", "The changes as a file of their own, to keep or to hand on."), GUILayout.MinWidth(0)))
                     {
                         string path = EditorUtility.SaveFilePanel("Save the geometry's changes", Toolchain.VarDirectory, System.IO.Path.GetFileNameWithoutExtension(bundle.Source) + ".edits", "json");
                         if (!string.IsNullOrEmpty(path)) edits.Save(path);
                     }
-                if (GUILayout.Button(new GUIContent("Load changes…", "Replace the changes with those in a file."), GUILayout.Width(110)))
+                if (GUILayout.Button(new GUIContent("Load…", "Replace the changes with those in a file."), GUILayout.MinWidth(0)))
                 {
                     string path = EditorUtility.OpenFilePanel("Load changes for this geometry", Toolchain.VarDirectory, "json");
-                    if (!string.IsNullOrEmpty(path) && !GeometryEdits.Import(bundle.Source, path)) lastExport = "That file holds no changes that could be read.";
+                    if (!string.IsNullOrEmpty(path) && !GeometryEdits.Import(bundle.Source, path))
+                    {
+                        lastExport = "That file holds no changes that could be read.";
+                        lastExportTip = path;
+                        lastExportFailed = true;
+                    }
                 }
                 using (new EditorGUI.DisabledScope(edits.IsEmpty))
-                    if (GUILayout.Button(new GUIContent("Revert all", "The geometry as in its file."), GUILayout.Width(80)))
+                    if (GUILayout.Button(new GUIContent("Revert all", "The geometry as in its file."), GUILayout.MinWidth(0)))
                     {
                         edits.Materials.Clear();
                         edits.Remove.Clear();
@@ -695,7 +745,8 @@ namespace RootView.EditorTools
                         edits.Keep(bundle.Source);
                     }
             }
-            EditorGUILayout.LabelField("Kept in " + GeometryEdits.PathFor(bundle.Source), EditorStyles.wordWrappedMiniLabel);
+            string kept = GeometryEdits.PathFor(bundle.Source);
+            PanelStyle.Note("Kept in " + System.IO.Path.GetFileName(kept), "At " + kept);
         }
 
         private static string What(DetectorBundle bundle, BundleVolume volume)
@@ -721,27 +772,31 @@ namespace RootView.EditorTools
         {
             if (selectedVolume < 0 || selectedVolume >= bundle.Volumes.Length) return;
             BundleVolume volume = bundle.Volumes[selectedVolume];
-            EditorGUILayout.Space(2);
-            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, EditorStyles.helpBox, GUILayout.Height(132));
             string name = bundle.Name(volume.Name);
+            PanelStyle.Group(name, "The volume picked in the list above: its solid, what it is made of, what is placed in it.");
+            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(132));
+            // one value to a row: the window is narrow, and a row cuts what it cannot hold
             if (selectedNode >= 0 && selectedNode < bundle.Nodes.Length)
             {
                 BundleNode node = bundle.Nodes[selectedNode];
-                EditorGUILayout.LabelField("Placed as", $"{bundle.Name(node.Name)}  (copy {node.CopyNumber}) at ({node.Tx:G5}, {node.Ty:G5}, {node.Tz:G5}) cm in its mother");
+                PanelStyle.ValueRow("Placed as", $"{bundle.Name(node.Name)}, copy {node.CopyNumber}");
+                PanelStyle.ValueRow("At", $"({node.Tx:G5}, {node.Ty:G5}, {node.Tz:G5}) cm", "In its mother volume.");
             }
-            EditorGUILayout.LabelField("Volume", name);
             if (volume.Shape >= 0 && volume.Shape < bundle.Shapes.Length)
             {
                 BundleShape shape = bundle.Shapes[volume.Shape];
-                EditorGUILayout.LabelField("Solid", $"{bundle.Name(shape.ClassName)}  “{bundle.Name(shape.Name)}”, {shape.IndexCount / 3:N0} triangles; " +
-                                                    $"{shape.MaxX - shape.MinX:G4} × {shape.MaxY - shape.MinY:G4} × {shape.MaxZ - shape.MinZ:G4} cm");
+                string solid = $"{bundle.Name(shape.ClassName)}  “{bundle.Name(shape.Name)}”";
+                PanelStyle.ValueRow("Solid", solid);
+                PanelStyle.ValueRow("Size", $"{shape.MaxX - shape.MinX:G4} × {shape.MaxY - shape.MinY:G4} × {shape.MaxZ - shape.MinZ:G4} cm, {shape.IndexCount / 3:N0} triangles",
+                    "Its box, and the triangles it is drawn with.");
             }
-            else EditorGUILayout.LabelField("Solid", "none: an assembly, a grouping of what is placed in it");
+            else PanelStyle.ValueRow("Solid", "none: an assembly", "An assembly: a grouping of what is placed in it.");
             if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
             {
                 BundleMaterial material = bundle.Materials[volume.Material];
-                EditorGUILayout.LabelField("Material", $"{bundle.Name(material.Name)}: {material.Density:G4} g/cm³, Z = {material.Z:G4}, A = {material.A:G4}; " +
-                                                       $"X₀ = {material.RadiationLength:G4} cm, λ = {material.InteractionLength:G4} cm");
+                PanelStyle.ValueRow("Material", $"{bundle.Name(material.Name)}: {material.Density:G4} g/cm³");
+                PanelStyle.ValueRow("Z, A", $"{material.Z:G4}, {material.A:G4}");
+                PanelStyle.ValueRow("X₀, λ", $"{material.RadiationLength:G4} cm, {material.InteractionLength:G4} cm", "Radiation length and nuclear interaction length.");
                 // Given another material: a change kept apart from the file, and in whatever is exported.
                 GeometryEdits edits = GeometryEdits.For(bundle.Source);
                 List<MaterialInfo> all = edits.MaterialList(bundle.Source, out string problem);
@@ -760,17 +815,17 @@ namespace RootView.EditorTools
                             edits.Keep(bundle.Source);
                         }
                     }
-                else if (problem != null) EditorGUILayout.LabelField(" ", problem, EditorStyles.wordWrappedMiniLabel);
+                else if (problem != null) PanelStyle.Warning(problem);
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.PrefixLabel("Colour");
+                GUILayout.Label("Colour", GUILayout.Width(PanelStyle.NameWidth)); // the column of the rows about it
                 Swatch(volume.Rgba);
                 Color colour = ColourOf(volume.Rgba);
-                GUILayout.Label($"opacity {colour.a:F2}" + (volume.RootColor != 0 ? $", ROOT colour {volume.RootColor}" : ""), EditorStyles.miniLabel);
+                GUILayout.Label($"opacity {colour.a:F2}" + (volume.RootColor != 0 ? $", ROOT colour {volume.RootColor}" : ""), PanelStyle.Value, GUILayout.MinWidth(0));
                 GUILayout.FlexibleSpace();
             }
-            EditorGUILayout.LabelField("Holds", volume.NodeCount == 0 ? "nothing placed in it" : $"{volume.NodeCount:N0} placed in it");
+            PanelStyle.ValueRow("Holds", volume.NodeCount == 0 ? "nothing placed in it" : $"{volume.NodeCount:N0} placed in it");
             EditorGUILayout.EndScrollView();
         }
 
@@ -802,7 +857,7 @@ namespace RootView.EditorTools
             else if (orbit) PanelStyle.Note("Turning round " + OrbitCamera.CentreName + (axis < 0 ? ", freely" : ", about " + "xyz"[axis]) + ". A drag turns the view; Alt (Option) + drag slides it.");
         }
 
-        /// <summary>The parts chosen in every Detectors window let go (a click on nothing in the Scene view).</summary>
+        /// <summary>The parts chosen in the Geometry tab's list let go (a click on nothing in the Scene view).</summary>
         public static void ChooseNone()
         {
             foreach (GeometryWindow window in Resources.FindObjectsOfTypeAll<GeometryWindow>())
@@ -840,8 +895,8 @@ namespace RootView.EditorTools
             if (AttractMode.On)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Space(Mathf.Min(EditorGUIUtility.labelWidth, 110f));
-                    GUILayout.Label("each event", GUILayout.ExpandWidth(false));
+                    PanelStyle.PillIndent(); // under the first of the switches above
+                    GUILayout.Label(new GUIContent("each event", "How long attract mode shows each event, in seconds."), GUILayout.ExpandWidth(false));
                     double seconds = EditorGUILayout.DoubleField(AttractMode.SecondsPerEvent, GUILayout.Width(44));
                     if (System.Math.Abs(seconds - AttractMode.SecondsPerEvent) > 1e-6 && seconds > 0) AttractMode.SecondsPerEvent = seconds;
                     GUILayout.Label("s", GUILayout.ExpandWidth(false));

@@ -38,6 +38,14 @@ namespace RootView.Rendering
 
         private static CommandBuffer commands;
 
+        internal static void Release()
+        {
+            if (material != null) Object.DestroyImmediate(material);
+            material = null;
+            commands?.Release();
+            commands = null;
+        }
+
         /// <summary>Smooths what a camera has just rendered into its target texture. Public so that a capture can be smoothed as the Scene view is.</summary>
         public static void Smooth(ScriptableRenderContext context, Camera camera)
         {

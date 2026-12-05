@@ -103,7 +103,10 @@ namespace RootView.EditorTools
             foreach (DetectorRenderer one in DetectorRenderer.All) if (one != null) detector = one;
             if (detector == null) return;
             if (label == null) label = new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.9f, 0.92f, 1f) } };
-            if (s.MagnetLabels) Solenoid(view, detector, s);
+            // Names are one thing to the eye: with the parts' names switched off (Display > Show > Part names),
+            // the magnets' are not written either — "Solenoid" stayed alone on a detector with no name on it.
+            bool names = s.MagnetLabels && DetectorLabels.Enabled;
+            if (names) Solenoid(view, detector, s);
             if (!s.ShowMagnets || string.IsNullOrEmpty(s.MagnetsPath)) return;
             MagnetFields magnets = FieldTools.Magnets;
             if (magnets == null || magnets.Magnets.Count == 0) return;
@@ -144,7 +147,7 @@ namespace RootView.EditorTools
                         double a = 2 * System.Math.PI * k / 4 + System.Math.PI / 4;
                         Handles.DrawLine(World(Local(a, -m.HalfZ)), World(Local(a, m.HalfZ)));
                     }
-                    if (!s.MagnetLabels) continue; // the region drawn, its name not written
+                    if (!names) continue; // the region drawn, its name not written
                     // Beside the magnet along its own x, on its side; the label's anchor is its left edge, so the left side is pushed further.
                     // The label beside the magnet on the screen, on its side: measured and placed wholly to
                     // the left or the right of the magnet's edge (the detector's frame is mirrored in Unity's,

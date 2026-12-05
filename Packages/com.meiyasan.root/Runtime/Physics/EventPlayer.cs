@@ -86,6 +86,7 @@ namespace RootView.Physics
             double whole = DurationOf(e);
             if (!SkipQuiet || e == null || !(e.TimeMax > e.TimeMin)) return whole;
             double[] a = Activity(e);
+            if (a.Length <= 2) return whole; // nothing drawn: nothing skipped
             double perNs = whole / (e.TimeMax - e.TimeMin);
             double tail = a[(int)(Tail * (a.Length - 1))], played = 0;
             for (int i = 1; i < a.Length && a[i - 1] < tail; i++)
@@ -102,6 +103,10 @@ namespace RootView.Physics
         {
             if (!SkipQuiet || Pace > 0 || !(e.TimeMax > e.TimeMin) || p >= 1) return p;
             double[] a = Activity(e);
+            // Nothing of the event is drawn (every stage switched off, all of it filtered out): there is no
+            // "next thing" to skip to. Skipping then went straight to the end, and with events played in
+            // turn the player ran through them one a frame. The event plays out in its own time instead.
+            if (a.Length <= 2) return p;
             double now = ClockAt(e, p);
             if (now >= a[(int)(Tail * (a.Length - 1))]) return 1;
             int j = Array.BinarySearch(a, now);
@@ -403,14 +408,48 @@ namespace RootView.Physics
 
         private static bool Next(bool keepTime)
         {
-            if (events.Count == 0) return false;
-            int next = Index + 1;
-            if (next >= events.Count)
+            int next = Beside(+1);
+            return next >= 0 && Show(next, keepTime);
+        }
+
+        /// <summary>
+        /// Whether two events are of one list: stepping from an event goes only to those of its list (what was
+        /// read from a file and what a gun fired are kept together and never played one after the other).
+        /// Null: every event is of the one list.
+        /// </summary>
+        public static Func<Event, Event, bool> SameList;
+
+        private static bool With(int index, int other) =>
+            SameList == null || index < 0 || index >= events.Count || SameList(events[index], events[other]);
+
+        /// <summary>Which of its list the event shown is, counted from 0, and how many that list holds.</summary>
+        public static (int At, int Of) InItsList
+        {
+            get
             {
-                if (events.Count == 1) return false;
-                next = 0;
+                int at = -1, of = 0;
+                for (int i = 0; i < events.Count; i++)
+                {
+                    if (!With(Index, i)) continue;
+                    if (i == Index) at = of;
+                    of++;
+                }
+                return (at, of);
             }
-            return Show(next, keepTime);
+        }
+
+        // The event one step on (or back) in the list of the one shown, round its ends; -1 with no other to go to.
+        private static int Beside(int step)
+        {
+            int n = events.Count;
+            if (n == 0) return -1;
+            if (Index < 0) return step > 0 ? 0 : n - 1;
+            for (int k = 1; k < n; k++)
+            {
+                int i = ((Index + step * k) % n + n) % n;
+                if (With(Index, i)) return i;
+            }
+            return -1;
         }
 
         /// <summary>In turn, but in a random order: each next event drawn at random (never the one just shown) among those <see cref="ShuffleAmong"/> lets through.</summary>
@@ -426,30 +465,24 @@ namespace RootView.Physics
         private static bool NextRound()
         {
             if (events.Count == 0) return false;
-            int next = Index + 1 >= events.Count ? 0 : Index + 1;
+            int next = Beside(+1);
             if (Shuffle)
             {
                 var among = new List<int>();
                 for (int i = 0; i < events.Count; i++)
-                    if (i != Index && (ShuffleAmong == null || ShuffleAmong(events[i]))) among.Add(i);
-                if (among.Count == 0) for (int i = 0; i < events.Count; i++) if (i != Index) among.Add(i);
+                    if (i != Index && With(Index, i) && (ShuffleAmong == null || ShuffleAmong(events[i]))) among.Add(i);
+                if (among.Count == 0) for (int i = 0; i < events.Count; i++) if (i != Index && With(Index, i)) among.Add(i);
                 if (among.Count == 0) return false;
                 next = among[shuffleRandom.Next(among.Count)];
             }
-            return Show(next, false);
+            return next >= 0 && Show(next, false);
         }
 
         /// <summary>The event before; from the first, round to the last. False only with no other event to go to.</summary>
         public static bool Previous()
         {
-            if (events.Count == 0) return false;
-            int previous = Index < 0 ? events.Count - 1 : Index - 1;
-            if (previous < 0)
-            {
-                if (events.Count == 1) return false;
-                previous = events.Count - 1;
-            }
-            return Show(previous);
+            int previous = Beside(-1);
+            return previous >= 0 && Show(previous);
         }
 
         /// <summary>Forgets one event. If it was the one shown, its neighbour is shown instead.</summary>

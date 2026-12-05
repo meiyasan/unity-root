@@ -335,6 +335,13 @@ namespace RootView.Rendering
         private static DateTime logoWritten;
         private static GUIStyle titleStyle, lineStyle;
 
+        internal static void Release()
+        {
+            if (logo != null) DestroyImmediate(logo);
+            logo = null;
+            logoFrom = logoAsked = null;
+        }
+
         /// <summary>The logo file as a texture; null if there is none or it cannot be read. Read again when the file changes.</summary>
         public static Texture2D LoadLogo(string path)
         {
@@ -424,10 +431,36 @@ namespace RootView.Rendering
             // The generator's interaction with the simulation's transport is one picture: the simulated event.
             if (f.Generator && f.Simulation && !f.Reconstruction)
                 return "Simulated event" + (shown != null && !string.IsNullOrEmpty(shown.Header.Source) && shown.Header.Source.StartsWith("Geant4") ? " (Geant4)" : "");
-            if (f.StagesShown != 1) return string.Empty;
+            if (f.StagesShown == 0) return string.Empty;
+            // Several stages over one another: said, so that nobody takes the one for the other.
+            // (Only when a reconstruction really is drawn over something else of the event.)
+            if (f.StagesShown != 1)
+            {
+                if (shown == null || shown.IsEmpty || !f.Reconstruction) return string.Empty;
+                string observed = Observed(shown);
+                return observed.Contains(" + ") && observed.EndsWith("reconstructed", StringComparison.Ordinal) ? observed + ", overlaid" : string.Empty;
+            }
             if (f.Reconstruction) return "Reconstructed event";
             if (f.Simulation) return "Simulated event" + (shown != null && !string.IsNullOrEmpty(shown.Header.Source) && shown.Header.Source.StartsWith("Geant4") ? " (Geant4)" : "");
             return "Generated event (before the detector)";
+        }
+
+        /// <summary>
+        /// What is being looked at, in words that always say something: the stages that are switched on and that
+        /// the event holds ("Generated + simulated + reconstructed"), or why there is nothing.
+        /// </summary>
+        public static string Observed(Physics.Event shown)
+        {
+            EventFilter f = EventFilter.Current;
+            if (shown == null || shown.IsEmpty) return "No event";
+            bool Has(Stage s) => shown.Count(ItemKind.Particle, s) > 0 || shown.Count(ItemKind.Hit, s) > 0 || shown.Count(ItemKind.Track, s) > 0 || shown.Count(ItemKind.Cluster, s) > 0;
+            var parts = new List<string>();
+            if (f.Generator && Has(Stage.Generator)) parts.Add("generated");
+            if (f.Simulation && Has(Stage.Simulation)) parts.Add("simulated");
+            if (f.Reconstruction && Has(Stage.Reconstruction)) parts.Add("reconstructed");
+            if (parts.Count == 0) return f.StagesShown == 0 ? "Nothing: every stage is switched off" : "Nothing: the event holds none of the stages switched on";
+            string said = string.Join(" + ", parts);
+            return char.ToUpperInvariant(said[0]) + said.Substring(1);
         }
 
         /// <summary>Draws the logo and the caption in a corner of an area of the screen (IMGUI, points).</summary>

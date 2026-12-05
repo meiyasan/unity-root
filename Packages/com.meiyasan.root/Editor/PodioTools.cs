@@ -151,8 +151,10 @@ namespace RootView.EditorTools
             get
             {
                 var found = new List<string>();
+                IReadOnlyDictionary<string, string> ofDisplay = DisplayTypes;
                 if (Holds?["unknownTypes"] is JArray list)
-                    foreach (JToken t in list) found.Add(t.ToString());
+                    foreach (JToken t in list)
+                        if (!ofDisplay.ContainsKey(t.ToString())) found.Add(t.ToString());
                 return found;
             }
         }
@@ -191,8 +193,36 @@ namespace RootView.EditorTools
         // "--types FILE" when the user has one.
         private static IEnumerable<string> TypesArguments()
         {
-            if (System.IO.File.Exists(TypesFile)) return new[] { "--types", TypesFile };
-            return new string[0];
+            // The experiment's display says how its own types are read; what the user chose for a type comes over it.
+            IReadOnlyDictionary<string, string> ofDisplay = DisplayTypes;
+            if (ofDisplay.Count == 0)
+            {
+                if (System.IO.File.Exists(TypesFile)) return new[] { "--types", TypesFile };
+                return new string[0];
+            }
+            JObject merged = ReadTypesFile() ?? new JObject();
+            if (!(merged["types"] is JObject types)) merged["types"] = types = new JObject();
+            foreach (KeyValuePair<string, string> one in ofDisplay)
+                if (types[one.Key] == null) types[one.Key] = one.Value;
+            string file = Path.Combine(Toolchain.ProjectDirectory, "Library", "RootView", "podio-types.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            string text = merged.ToString();
+            if (!System.IO.File.Exists(file) || System.IO.File.ReadAllText(file) != text) System.IO.File.WriteAllText(file, text);
+            return new[] { "--types", file };
+        }
+
+        /// <summary>The types the active scene's event display takes care of, and the kind each is read as.</summary>
+        public static IReadOnlyDictionary<string, string> DisplayTypes
+        {
+            get
+            {
+                var found = new Dictionary<string, string>();
+                RootView.Rendering.EventDisplay display = RootView.Rendering.EventDisplay.OfActiveScene();
+                if (display == null) return found;
+                foreach (KeyValuePair<string, string> one in display.Types)
+                    if (!string.IsNullOrEmpty(one.Key) && Array.IndexOf(Kinds, one.Value) >= 0) found[one.Key] = one.Value;
+                return found;
+            }
         }
 
         /// <summary>Chooses a file and asks the bridge what it holds (quick: no event is read).</summary>
@@ -288,9 +318,10 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// The generator stage of some entries of the chosen file, as events of their own (the
-        /// file's simulation and reconstruction left out): what Fire generates from when told to take
-        /// a file's generation. Read at once (a second or so per entry); null and why if it cannot.
+        /// The generator stage of some entries of the chosen file, as events of their own. The file's
+        /// simulation and its reconstruction are both left out: the reconstruction was made from that
+        /// simulation, and beside another one it would describe an event that is not the one drawn.
+        /// What Fire generates from when told to take a file's generation. Read at once (a second or so per entry); null and why if it cannot.
         /// </summary>
         public static List<Event> ReadGeneration(long first, int count, out string problem)
         {
@@ -309,9 +340,9 @@ namespace RootView.EditorTools
                 IField field = FieldTools.Current;
                 foreach (Event one in EventIO.Load(path))
                 {
-                    // the generation, and the reconstruction if there is one (it completes the drawing and the
-                    // outreach look); the file's simulation is what Fire makes again
-                    Event generation = EventMerge.Stages(one, s => s != Stage.Simulation);
+                    // the generation alone: the file's simulation is what Fire makes again, and its
+                    // reconstruction belongs to the simulation left behind
+                    Event generation = EventMerge.StageOnly(one, Stage.Generator);
                     if (generation.Particles.Count == 0) continue;
                     Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm;
                     made.Add(Paths.Fill(generation, field, out _, out _));
@@ -326,9 +357,19 @@ namespace RootView.EditorTools
         }
 
         /// <summary>Reads events of the chosen file into the player, off the main thread. False if one is being read or none is chosen.</summary>
-        public static bool Read(long first, int count)
+        public static bool Read(long first, int count) => Read(first, count, false);
+
+        /// <summary>The events last read from a file, as they are kept (empty after a read that failed).</summary>
+        public static IReadOnlyList<Event> LastRead => lastRead;
+        private static List<Event> lastRead = new List<Event>();
+        private static bool readInPlace;
+
+        /// <summary>The same; with <paramref name="inPlace"/>, the events kept before are forgotten once the new ones are there.</summary>
+        public static bool Read(long first, int count, bool inPlace)
         {
             if (Reading || string.IsNullOrEmpty(File)) return false;
+            lastRead = new List<Event>();
+            readInPlace = inPlace;
             if (!System.IO.File.Exists(File))
             {
                 LastFailed = true;
@@ -376,6 +417,34 @@ namespace RootView.EditorTools
         {
             if (shown == null || shown.IsEmpty) return;
             ShowStagesHeld(new[] { shown });
+        }
+
+        /// <summary>Whether an event holds anything of a stage: particles, tracks, hits or clusters.</summary>
+        public static bool HasStage(Event e, Stage s) =>
+            e != null && (e.Count(ItemKind.Particle, s) > 0 || e.Count(ItemKind.Track, s) > 0 || e.Count(ItemKind.Hit, s) > 0 || e.Count(ItemKind.Cluster, s) > 0);
+
+        /// <summary>
+        /// A stage that events just read hold and none kept before did is switched on: a file with a
+        /// reconstruction read after events that had none (fired, simulated here) showed nothing of it,
+        /// its switch left off from before. A stage the kept events already had stays as the user set it.
+        /// </summary>
+        public static void ShowStagesNew(IReadOnlyList<Event> read, IReadOnlyList<Event> before)
+        {
+            EventFilter filter = EventFilter.Current;
+            bool changed = false;
+            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+            {
+                if (filter.Passes(stage)) continue;
+                bool now = false, was = false;
+                foreach (Event e in read) now |= HasStage(e, stage);
+                foreach (Event e in before) was |= HasStage(e, stage);
+                if (!now || was) continue;
+                if (stage == Stage.Generator) filter.Generator = true;
+                else if (stage == Stage.Simulation) filter.Simulation = true;
+                else filter.Reconstruction = true;
+                changed = true;
+            }
+            if (changed) EventFilter.NotifyChanged();
         }
 
         /// <summary>
@@ -438,6 +507,15 @@ namespace RootView.EditorTools
                     return;
                 }
                 List<Event> read = EventIO.Load(output);
+                var before = new List<Event>(EventPlayer.Events);
+                if (readInPlace && read.Count > 0)
+                {
+                    // in place of the events read before: what the particle gun fired is another list
+                    var ofFiles = new HashSet<Event>();
+                    foreach (Event one in before)
+                        if (!FireRun.OfTheGun(one)) ofFiles.Add(one);
+                    if (ofFiles.Count > 0) EventPlayer.Remove(ofFiles);
+                }
                 int at = EventPlayer.Events.Count, traced = 0, onHits = 0;
                 // The file keeps each particle's vertex and end, not its steps, and a track's fit at the
                 // vertex: paths through the field in use (Paths), so that the events can be drawn and played.
@@ -445,12 +523,15 @@ namespace RootView.EditorTools
                 foreach (Event one in read)
                 {
                     Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm; // the file's beams are seen from as far as the gun's
-                    EventPlayer.Add(Paths.Fill(one, field, out int some, out int ended));
+                    Event filled = Paths.Fill(one, field, out int some, out int ended);
+                    EventPlayer.Add(filled);
+                    lastRead.Add(filled);
                     traced += some;
                     onHits += ended;
                 }
                 EventTools.LayerOnDetector();
                 EventTools.HitsOnDetector();
+                ShowStagesNew(read, readInPlace ? new List<Event>() : before);
                 ShowStagesHeld(read);
                 if (EventPlayer.Events.Count > at) EventPlayer.Show(at);
                 JObject j = result.Json;

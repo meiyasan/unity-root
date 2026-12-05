@@ -40,7 +40,7 @@ namespace RootView.EditorTools
 
         private static ItemKind[] Kinds => PlotCard.Kinds;
 
-        [MenuItem("Window/ROOT/Plot", priority = 3001)]
+        [MenuItem("ROOT/Plot", priority = 4)]
         public static void ShowWindow() => GetWindow<PlotsWindow>("ROOT Plot").Show();
 
         /// <summary>The ROOT Plot window with one plot alone on its canvas (from a plot's menu, "Show alone").</summary>
@@ -82,7 +82,8 @@ namespace RootView.EditorTools
         public void DrawContent(bool inInspector)
         {
             Toolbar();
-            if (!string.IsNullOrEmpty(setStatus)) EditorGUILayout.LabelField(setStatus, EditorStyles.wordWrappedMiniLabel);
+            if (setFailed) PanelStyle.Warning(setStatus);
+            else PanelStyle.Note(setStatus);
             int before = PlotTools.Plots.Count + PlotTools.Spiders.Count;
             bool side = !inInspector && showVariables && position.width >= WideEnough;
             // the variables: beside the canvas when there is room, above it when not
@@ -121,18 +122,24 @@ namespace RootView.EditorTools
                     aloneId = string.Empty;
                     card.StartEditing(added);
                 }
-                GUILayout.Space(8);
-                var divisions = new[] { "Auto", "1 column", "2 columns", "3 columns", "4 columns" };
-                int now = EditorGUILayout.Popup(Mathf.Clamp(columns, 0, 4), divisions, EditorStyles.toolbarPopup, GUILayout.Width(84));
+                const string ColumnsTip = "How many columns the canvas has.";
+                var divisions = new[]
+                {
+                    new GUIContent("Auto", ColumnsTip), new GUIContent("1 col", ColumnsTip), new GUIContent("2 cols", ColumnsTip),
+                    new GUIContent("3 cols", ColumnsTip), new GUIContent("4 cols", ColumnsTip),
+                };
+                int now = EditorGUILayout.Popup(Mathf.Clamp(columns, 0, 4), divisions, EditorStyles.toolbarPopup, GUILayout.Width(56));
                 if (now != columns) columns = now;
                 if (!string.IsNullOrEmpty(aloneId))
                 {
                     object alone = PlotTools.Find(aloneId);
                     if (alone == null) aloneId = string.Empty;
-                    else if (GUILayout.Button(new GUIContent("All plots", "Back to every plot on the canvas."), EditorStyles.toolbarButton, GUILayout.Width(62))) aloneId = string.Empty;
+                    // only where there is room: the pad shown alone has its own "All"
+                    else if (position.width >= 360f && GUILayout.Button(new GUIContent("All plots", "Back to every plot on the canvas."), EditorStyles.toolbarButton, GUILayout.Width(62))) aloneId = string.Empty;
                 }
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button(new GUIContent("Plots ▾", "For every plot at once: empty them, remove them, save them as a set, load a set, make a detector part's reference plots."), EditorStyles.toolbarDropDown, GUILayout.Width(62)))
+                // the drop-down style draws its own arrow
+                if (GUILayout.Button(new GUIContent("Plots", "For every plot at once: empty them, remove them, save them as a set, load a set, make a detector part's reference plots."), EditorStyles.toolbarDropDown, GUILayout.Width(62)))
                 {
                     var menu = new GenericMenu();
                     bool some = PlotTools.Plots.Count + PlotTools.Spiders.Count > 0;
@@ -201,7 +208,8 @@ namespace RootView.EditorTools
             }
             if (pads.Count == 0)
             {
-                EditorGUILayout.HelpBox("No plots yet. Show an event (the ROOT Viewer's Player), then tick what to draw under Variables and press Draw, or make a New plot. Plots fill as the event plays.", MessageType.Info);
+                PanelStyle.Note("No plots yet. Tick what to draw under Variables and press Draw, or make a New plot.",
+                    "Show an event first (" + Where.EventDisplay + "). Plots fill as the event plays.");
                 return;
             }
             // Where the canvas is: known outside the layout pass, used in every pass so that they agree.
@@ -310,6 +318,8 @@ namespace RootView.EditorTools
         // Sets of plots: save these, load one (adding to these or in their place), and the reference
         // plots of each part of the detector, made from the event shown.
         private static string setStatus;
+        // what setStatus says is a set that could not be loaded: said as a warning, not a note
+        private static bool setFailed;
 
         private static GenericMenu SetsMenu(GenericMenu menu)
         {
@@ -321,13 +331,15 @@ namespace RootView.EditorTools
                     string path = EditorUtility.SaveFilePanel("Save the plots as a set", PlotTools.SetsDirectory, "plots", "json");
                     if (string.IsNullOrEmpty(path)) return;
                     PlotTools.SaveSet(path, Path.GetFileNameWithoutExtension(path));
-                    setStatus = $"Saved {PlotTools.Plots.Count + PlotTools.Spiders.Count} plots to {path}";
+                    setStatus = $"Saved {PlotTools.Plots.Count + PlotTools.Spiders.Count} plots to {Path.GetFileName(path)}";
+                    setFailed = false;
                 });
             else menu.AddDisabledItem(new GUIContent("Save these plots as a set…"));
             void Load(string path, bool replace)
             {
                 int added = PlotTools.LoadSet(path, replace, out string problem);
                 setStatus = added < 0 ? problem : $"{added} plots loaded from {Path.GetFileName(path)}";
+                setFailed = added < 0;
             }
             foreach (string set in PlotTools.Sets())
             {
@@ -355,6 +367,7 @@ namespace RootView.EditorTools
                 {
                     int made = PlotTools.ReferencePlots(e, g);
                     setStatus = $"{made} reference plots of {g.Title}: energy, time and where the hits are, for each of its collections";
+                    setFailed = false;
                 });
             }
             if (!parts) menu.AddDisabledItem(new GUIContent("Reference plots of/(the event shown has no hits)"));
@@ -438,10 +451,11 @@ namespace RootView.EditorTools
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                Color was = GUI.color;
-                GUI.color = PlotCard.StageColour(ListStage) * 1.8f;
-                GUILayout.Label(new GUIContent("Stage", "Each stage of the event — the generator's, the simulation's, the reconstruction's — is a list of its own: the quantities its items have, and its own ticks. The same quantity ticked under two stages is drawn as one histogram, the stages overlaid in their colours."), EditorStyles.boldLabel, GUILayout.Width(44));
-                GUI.color = was;
+                // the stage's one colour, as its legend and badges have it, readable on this skin
+                Color was = GUI.contentColor;
+                GUI.contentColor = PanelStyle.Readable(StageColours.Key(ListStage));
+                GUILayout.Label(new GUIContent("Stage", "Each stage of the event — the generator's, the simulation's, the reconstruction's — is a list of its own: the quantities its items have, and its own ticks. The same quantity ticked under two stages is drawn as one histogram, the stages overlaid in their colours."), GUILayout.Width(44));
+                GUI.contentColor = was;
                 listStageIndex = EditorGUILayout.Popup(Mathf.Clamp(listStageIndex, 0, 2), stageNames, GUILayout.MinWidth(0));
             }
             Stage stage = ListStage;
@@ -453,7 +467,7 @@ namespace RootView.EditorTools
             float listHeight = variablesHeight > 0f ? variablesHeight : Mathf.Clamp(position.height * 0.3f - 60f, 60f, 170f);
             quantityScroll = hosted ? EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox);
             if (items == 0)
-                EditorGUILayout.LabelField($"The event shown has no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()}s. Choose another stage or kind above.", EditorStyles.wordWrappedMiniLabel);
+                PanelStyle.Note($"The event shown has no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()}s. Choose another stage or kind above.");
             else
             {
                 Dictionary<string, int> counts = ValueCounts(current, kind, stage);
@@ -481,10 +495,10 @@ namespace RootView.EditorTools
                             if (twice) PlotTools.Draw(kind, new[] { quantity.Name }, stage.ToString());
                             else Tick(kind, stage, quantity.Name, !was);
                         }
-                        if (has < items) GUILayout.Label($"{has:N0}", EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
+                        if (has < items) PanelStyle.InlineNote($"{has:N0}", GUILayout.ExpandWidth(false));
                     }
                 }
-                if (without > 0) EditorGUILayout.LabelField($"{without} quantities left out: no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} of this event has a value of them.", EditorStyles.wordWrappedMiniLabel);
+                if (without > 0) PanelStyle.Note($"{without} quantities left out.", $"No {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} of this event has a value of them.");
             }
             EditorGUILayout.EndScrollView();
             if (hosted) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, this);
@@ -504,14 +518,15 @@ namespace RootView.EditorTools
             {
                 var all = new List<string>();
                 foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) if (!all.Contains(q)) all.Add(q);
-                what = all.Count == 1 ? $"Draw {all[0]}: {string.Join(" against ", stagesTicked).ToLowerInvariant()}, overlaid" : $"Draw {all.Count} histograms, the stages that tick each overlaid";
+                what = all.Count == 1 ? $"Draw {all[0]}: {string.Join(" against ", stagesTicked).ToLowerInvariant()}, overlaid" : $"Draw {all.Count} histograms, overlaid";
             }
             // Draw, One plot each and Clear on one line, alike (Draw was a larger button on a line of its own).
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(stagesTicked.Count == 0))
                 {
-                    if (GUILayout.Button(new GUIContent(what, "Ticks under one stage: one quantity is a histogram, two the second against the first, three or more a spider plot. Ticks under several stages: a histogram of each quantity, the stages that tick it overlaid in their colours."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    // its words cut at the row's end rather than widening it: whole in the tooltip
+                    if (GUILayout.Button(new GUIContent(what, what + ". Ticks under one stage: one quantity is a histogram, two the second against the first, three or more a spider plot. Ticks under several stages: a histogram of each quantity, the stages that tick it overlaid in their colours."), EditorStyles.miniButton, GUILayout.MinWidth(0)))
                     {
                         if (stagesTicked.Count == 1) PlotTools.Draw(kind, new List<string>(Ticks(kind, stagesTicked[0])), stagesTicked[0].ToString());
                         else
@@ -542,12 +557,12 @@ namespace RootView.EditorTools
             }
             List<string> here = Ticks(kind, stage);
             if (stagesTicked.Count == 1 && here.Count == 3 && GUILayout.Button(new GUIContent($"Draw {here[0]}, {here[1]}, {here[2]} as boxes in the scene",
-                    "A three-dimensional histogram (ROOT's TH3) drawn as boxes, each bin's by its content, in the scene — in the detector's own frame when the three are x, y, z, so it lights up where the hits are."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    $"Draw {here[0]}, {here[1]}, {here[2]} as boxes in the scene: a three-dimensional histogram (ROOT's TH3), each bin's box by its content — in the detector's own frame when the three are x, y, z, so it lights up where the hits are."), EditorStyles.miniButton, GUILayout.MinWidth(0)))
             {
                 LiveHistogram cube = PlotTools.DrawCube(kind, new List<string>(here));
                 if (cube != null) { cube.Definition.Stage = stage.ToString(); PlotTools.Redefine(cube); }
             }
-            EditorGUILayout.LabelField("Ranges are taken from the event shown. The same quantity ticked under two stages is drawn once, the stages overlaid.", EditorStyles.wordWrappedMiniLabel);
+            PanelStyle.Note("Ranges are taken from the event shown.", "The same quantity ticked under two stages is drawn once, the stages overlaid.");
             EditorGUILayout.EndVertical();
         }
     }

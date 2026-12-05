@@ -30,7 +30,7 @@ Shader "RootView/Hit"
         {
             float4 positionOS : POSITION;
             float2 corner : TEXCOORD0;   // which corner of the mark: -1 or +1 each way
-            float2 when : TEXCOORD1;     // x: time, ns; y: diameter, pixels
+            float2 when : TEXCOORD1;     // x: time, ns; y: diameter, pixels (below zero: a ring of that diameter)
             half4 color : COLOR;
         };
 
@@ -40,6 +40,7 @@ Shader "RootView/Hit"
             half4 color : COLOR;
             float3 mark : TEXCOORD0;     // xy: pixels from the mark's middle; z: its radius, pixels
             float2 when : TEXCOORD1;     // x: time, ns; y: how much it flares now, 0 to 1
+            float open : TEXCOORD2;      // 1: a ring (what the reconstruction missed), 0: a full mark
         };
 
         Varyings Vert(Attributes input)
@@ -49,7 +50,8 @@ Shader "RootView/Hit"
             // Just arrived: larger and brighter, settling in the time the flare lasts.
             float since = _RVHitTime - input.when.x;
             float flare = since >= 0 ? exp(-since / max(_RVHitFlare, 1e-6)) : 0;
-            float radius = 0.5 * max(input.when.y, 1.0) * (1.0 + 1.5 * flare);
+            float radius = 0.5 * max(abs(input.when.y), 1.0) * (1.0 + 1.5 * flare);
+            output.open = input.when.y < 0 ? 1.0 : 0.0;
             float reach = radius + 1.0; // a pixel more, for the soft edge
             here.xy += input.corner * reach * max(_RVPictureScale, 1.0) * 2.0 / _ScreenParams.xy * here.w; // sizes are in the view's pixels
             output.positionCS = here;
@@ -63,6 +65,8 @@ Shader "RootView/Hit"
         {
             if (input.when.x > _RVHitTime) discard; // not yet
             float cover = saturate((input.mark.z + 0.5 - length(input.mark.xy)) * max(_RVPictureScale, 1.0));
+            // a ring: nothing inside, a line a pixel and a half wide left at the edge
+            if (input.open > 0.5) cover *= saturate((length(input.mark.xy) - (input.mark.z - 1.5)) * max(_RVPictureScale, 1.0));
             half3 colour = lerp(input.color.rgb, half3(1, 1, 1), 0.6 * input.when.y);
             // As solid as the detector is made (its Opacity); its round edge stays soft.
             // (In the colour it has seen over black: the same picture, nothing through it.)

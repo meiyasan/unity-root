@@ -240,6 +240,8 @@ namespace RootView.Rendering
             if (colourBy == HitColour.Energy)
                 for (int i = 0; i < table.Count; i++) most = System.Math.Max(most, table.Energy[i]);
 
+            // The stages told apart (StageColours): the reconstruction held against the simulation once per event.
+            RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -265,6 +267,15 @@ namespace RootView.Rendering
                         break;
                 }
                 if (ColourOverride.a > 0) colour = ColourOverride;
+                bool missed = false;
+                if (quality != null)
+                {
+                    // a colour of the legend switched off: what was reconstructed that well, or what was missed
+                    if (table.Stage[i] == Stage.Reconstruction && quality.Compared && !StageColours.Shows(quality.OfHit(i))) continue;
+                    if (!StageColours.ShowMissed && quality.HitMissed(i)) continue;
+                    colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null);
+                    missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
+                }
                 int inPart = placing ? ExplodedPlaces.PartOfHit(current, detector, i) : -1;
                 bool inNoPart = placing && inPart < 0;
                 if (placing && inPart >= 0 && inPart < partCount && !measures[inPart])
@@ -295,7 +306,7 @@ namespace RootView.Rendering
                 {
                     positions.Add(p);
                     corners.Add(new Vector2((corner & 1) == 0 ? -1f : 1f, corner < 2 ? -1f : 1f));
-                    when.Add(new Vector2((float)table.Time[i], mark));
+                    when.Add(new Vector2((float)table.Time[i], missed ? -mark : mark)); // a size below zero: drawn open
                     colours.Add(colour);
                 }
                 indices.Add(first); indices.Add(first + 1); indices.Add(first + 2);

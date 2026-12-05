@@ -3,24 +3,41 @@ namespace RootView.Rendering
     /// <summary>
     /// Where things are, as texts say it: every "see …" in a tooltip, a note or a message names its place
     /// with one of these, so a place that moves is renamed once and no text points at what is gone.
+    /// Four windows, each under the ROOT menu, each with its tabs; and the plots'.
     /// </summary>
     public static class Where
     {
+        /// <summary>What ROOT reads, as it is: the geometry, the field, an event file, scored maps; and how the detector is looked at.</summary>
         public const string Viewer = "ROOT > Viewer";
-        public const string Player = Viewer + " > Player";
-        public const string Physics = Viewer + " > Physics";
-        public const string PhysicsSource = Physics + " > Source";
-        public const string PhysicsFilter = Physics + " > Filter";
-        public const string PhysicsStyle = Physics + " > Style";
-        public const string Camera = Viewer + " > Camera";
-        public const string Display = Viewer + " > Display";
-        public const string DisplayField = Display + " > Field";
-        public const string Detector = Viewer + " > Detector";
-        public const string DetectorGeometry = Detector + " > Geometry";
-        public const string DetectorField = Detector + " > Field";
-        public const string DetectorScored = Detector + " > Scored maps";
-        public const string Plot = "Window > ROOT > Plot";
+        public const string ViewerGeometry = Viewer + " > Geometry";
+        public const string ViewerField = Viewer + " > Field";
+        public const string ViewerEvents = Viewer + " > Events";
+        public const string ViewerMaps = Viewer + " > Maps";
+        public const string ViewerView = Viewer + " > View";
+
+        /// <summary>The event shown: playing it, what of it is drawn and in which colours.</summary>
+        public const string EventDisplay = "ROOT > Event Display";
+        public const string EventDisplayEvent = EventDisplay + " > Event";
+        public const string EventDisplayFilter = EventDisplay + " > Filter";
+        public const string EventDisplayStyle = EventDisplay + " > Style";
+        public const string EventDisplayOutreach = EventDisplay + " > Outreach";
+
+        /// <summary>The particle gun and the simulation run here, with their own events.</summary>
+        public const string Geant4 = "ROOT > Geant4 Viewer";
+        public const string Geant4Events = Geant4 + " > Events";
+        public const string Geant4Gun = Geant4 + " > Gun";
+        public const string Geant4Scoring = Geant4 + " > Scoring";
+        public const string Geant4Settings = Geant4 + " > Geant4";
+
+        /// <summary>The experiment's own display: its files, its reconstruction.</summary>
+        public const string EventDisplaySetup = EventDisplay + " > Setup";
+        public const string NewExperimentScene = "ROOT > Experiments > New Experiment Scene…";
+
+        public const string Plot = "ROOT > Plot";
         public const string BuildBridge = "ROOT > Toolchain > Build Bridge";
         public const string BuildGeant4Bridge = "ROOT > Toolchain > Build Geant4 Bridge";
+
+        /// <summary>Where events come from, either way.</summary>
+        public const string EventSources = ViewerEvents + " or " + Geant4;
     }
 }

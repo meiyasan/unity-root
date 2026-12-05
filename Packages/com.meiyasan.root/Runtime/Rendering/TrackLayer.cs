@@ -272,6 +272,8 @@ namespace RootView.Rendering
             HashSet<int> pickedTracks = picked >= 0 ? TruthLinks.IndicesOf(current, new ItemRef(ItemKind.Particle, picked), ItemKind.Track) : null;
             TrackTable tracks = current.Tracks;
             look.ColourRange(current, out Quantity colourBy, out double colourLow, out double colourHigh);
+            // The stages told apart (StageColours): the reconstruction held against the simulation once per event.
+            RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
             var run = new List<int>();
             var placed = new List<Physics.Vec3>();
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
@@ -311,11 +313,21 @@ namespace RootView.Rendering
                         : look.Resolve(pdg, charge, table.Stage[start]);
                     if (filtering && !filter.Passes(current, owner, table.Stage[start])) Filtered++;
                     else if (!rule.Visible) Hidden++;
+                    // a colour of the legend switched off: a track reconstructed that well, or a particle that was missed
+                    else if (quality != null && ((owner.Kind == ItemKind.Track && quality.Compared && quality.OfTrack(owner.Index) != Reconstructed.Unknown && !StageColours.Shows(quality.OfTrack(owner.Index)))
+                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index)))) Hidden++;
                     else
                     {
                         float width = rule.Width * look.WidthScale;
                         float lineStyle = rule.LineStyle;
                         Color colour = owner.Kind == ItemKind.Particle ? look.ColourOf(current, owner.Index, rule, colourBy, colourLow, colourHigh) : rule.Colour;
+                        if (quality != null)
+                        {
+                            // generated grey, simulated as the style has it, reconstructed by how it stands against the simulation
+                            colour = StageColours.Over(colour, table.Stage[start], owner.Kind == ItemKind.Track ? quality.OfTrack(owner.Index) : Reconstructed.Unknown, quality.HasSimulation && colourBy == null);
+                            // a particle that left hits and has no track: its path dashed
+                            if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index)) lineStyle = StageColours.MissedLineStyle;
+                        }
                         // The incoming beams are what an event begins with: drawn heavy, so that they are
                         // seen along a beam pipe that lies exactly where they do.
                         if (owner.Kind == ItemKind.Particle && Paths.IsBeam(current, owner.Index))

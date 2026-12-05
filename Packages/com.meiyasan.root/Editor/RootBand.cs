@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RootView.Rendering;
 using UnityEditor;
 using UnityEditor.Overlays;
 using UnityEditor.Toolbars;
@@ -8,15 +9,15 @@ using UnityEngine.UIElements;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// RootView's one gizmo in the Scene view: a band of buttons, one for each of the ROOT Viewer's
-    /// sections — Player, Camera, Display, Physics, Detector — each with an icon of its own, and one
-    /// for Settings: the files the scene's experiment is made of. A button
-    /// opens that section's panel by the band, or closes it; several can be open at once, one under
+    /// RootView's one gizmo in the Scene view: a band of buttons, each with an icon of its own, for the
+    /// few panels worth having over the detector — Player, Events, Camera, Display, Detector — and one
+    /// for Files: the files the scene's experiment is made of. A button
+    /// opens its panel by the band, or closes it; several can be open at once, one under
     /// another in the band's order, and stay open while the view is worked in.
-    /// The panels are the ones the sections' overlays drew (<see cref="EventPlayerOverlay"/>,
+    /// The panels are the ones the overlays drew (<see cref="EventPlayerOverlay"/>,
     /// <see cref="DetectorViewOverlay"/>, <see cref="DisplayOverlay"/>, <see cref="PhysicsOverlay"/>,
     /// <see cref="DetectorOverlay"/>); those are no longer overlays of their own, so the Scene view
-    /// shows one ROOT gizmo, not six. Everything else is in the ROOT window's sidebar.
+    /// shows one ROOT gizmo, not six. Everything else is in the ROOT windows (Viewer, Event Display, Geant4 Viewer).
     ///
     /// Camera and Detector are two things: Camera is how the detector is looked at (orbit, views,
     /// the detector's cameras, section and camera cuts, exploded view, grids); Detector is what is
@@ -48,7 +49,7 @@ namespace RootView.EditorTools
             AssetDatabase.LoadAssetAtPath<Texture2D>(IconFolder + (EditorGUIUtility.isProSkin ? "d_" : "") + name + ".png");
     }
 
-    /// <summary>A button of the band: its section's icon, lit while its panel is open, which it opens or closes.</summary>
+    /// <summary>A button of the band: its panel's icon, lit while the panel is open, which it opens or closes. The panel's name is its tooltip's first word.</summary>
     internal abstract class SectionButton : EditorToolbarToggle
     {
         private readonly string title;
@@ -79,7 +80,7 @@ namespace RootView.EditorTools
     internal sealed class PlayerButton : SectionButton
     {
         public const string Id = "RootView/Band/Player";
-        public PlayerButton() : base("EventPlayer", "Player: the event shown — back, step, play, the clock, how fast.") { }
+        public PlayerButton() : base("EventPlayer", "Player: play the event shown — back, step, play, the clock, how fast. As in " + Where.EventDisplay + ".") { }
         protected override float Widest => EventPlayerOverlay.WidestPx;
         protected override VisualElement MakePanel() => new EventPlayerOverlay().CreatePanelContent();
     }
@@ -88,7 +89,7 @@ namespace RootView.EditorTools
     internal sealed class CameraButton : SectionButton
     {
         public const string Id = "RootView/Band/Camera";
-        public CameraButton() : base("CameraSection", "Camera: how the detector is looked at — the orbit, standard views and the detector's cameras; the section, camera cut and cut objects; the exploded view; the grids.") { }
+        public CameraButton() : base("CameraSection", "Camera: how the detector is looked at — orbit, views, cuts, exploded view, grids. As in " + Where.ViewerView + ".") { }
         protected override float Widest => DetectorViewOverlay.WidestPx;
         protected override VisualElement MakePanel() => new DetectorViewOverlay().CreatePanelContent();
     }
@@ -97,7 +98,7 @@ namespace RootView.EditorTools
     internal sealed class DisplayButton : SectionButton
     {
         public const string Id = "RootView/Band/Display";
-        public DisplayButton() : base("DisplaySection", "Display: what is drawn — the event's stages, tracks and hits, the magnetic field, the outreach look and attract mode.") { }
+        public DisplayButton() : base("DisplaySection", "Display: what is drawn — the event's stages, tracks and hits, the magnetic field, the outreach look.") { }
         protected override float Widest => DisplayOverlay.WidestPx;
         protected override VisualElement MakePanel() => new DisplayOverlay().CreatePanelContent();
     }
@@ -106,7 +107,7 @@ namespace RootView.EditorTools
     internal sealed class PhysicsButton : SectionButton
     {
         public const string Id = "RootView/Band/Physics";
-        public PhysicsButton() : base("PhysicsSection", "Physics: making events (Fire), what the filter leaves out, the plots.") { }
+        public PhysicsButton() : base("PhysicsSection", "Events: more events from the last source, what the filter leaves out, the plots.") { }
         protected override float Widest => PhysicsOverlay.WidestPx;
         protected override VisualElement MakePanel() => new PhysicsOverlay().CreatePanelContent();
     }
@@ -115,7 +116,7 @@ namespace RootView.EditorTools
     internal sealed class DetectorButton : SectionButton
     {
         public const string Id = "RootView/Band/Detector";
-        public DetectorButton() : base("DetectorView", "Detector: what is looked at — the geometry shown, its parts and its systems.") { }
+        public DetectorButton() : base("DetectorView", "Detector: what is looked at — the geometry, its systems, the field and magnets, a scored map.") { }
         protected override float Widest => DetectorOverlay.WidestPx;
         protected override VisualElement MakePanel() => new DetectorOverlay().CreatePanelContent();
     }
@@ -126,7 +127,7 @@ namespace RootView.EditorTools
         public const string Id = "RootView/Band/Settings";
         public const float WidestPx = 460f;
 
-        public SettingsButton() : base(null, "Files: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer and which are not, each to choose.")
+        public SettingsButton() : base(null, "Files: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer, each to choose. As in " + Where.EventDisplaySetup + ".")
         {
             icon = EditorGUIUtility.IconContent(EditorGUIUtility.isProSkin ? "d_Settings" : "Settings").image as Texture2D; // the editor's own gear
         }
@@ -155,9 +156,9 @@ namespace RootView.EditorTools
     }
 
     /// <summary>
-    /// The sections' panels, opened inside the Scene view itself — as Unity's own overlay panels open —
+    /// The band's panels, opened inside the Scene view itself — as Unity's own overlay panels open —
     /// in one frame by the band, below it or above it, on the side with more room, and scrolled past
-    /// it. Several at once, one under another in the band's order, each under its section's name, so
+    /// it. Several at once, one under another in the band's order, each under its own name, so
     /// that the camera, what is drawn and the player can be set together. Not a window of its own:
     /// one placed on screen from the button sat over the band it came from, and went whenever the
     /// editor lost focus. A panel stays while the view is clicked and orbited (it went at the first
@@ -188,10 +189,10 @@ namespace RootView.EditorTools
         // The band's order, which the panels keep whatever order they were opened in.
         private static readonly System.Type[] Order = { typeof(PlayerButton), typeof(PhysicsButton), typeof(CameraButton), typeof(DisplayButton), typeof(DetectorButton), typeof(SettingsButton) };
 
-        /// <summary>True while the panel of that section is open.</summary>
+        /// <summary>True while the panel of that button is open.</summary>
         public static bool IsOpen(System.Type section) => frame != null && frame.panel != null && openFor.Contains(section);
 
-        /// <summary>The section's panel opened by the band, or closed if it was open.</summary>
+        /// <summary>The button's panel opened by the band, or closed if it was open.</summary>
         public static void Toggle(System.Type section, string title, VisualElement from, System.Func<VisualElement> make, float widest)
         {
             if (frame != null && frame.panel == null) Close(); // the view was rebuilt under it

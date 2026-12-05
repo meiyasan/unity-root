@@ -234,7 +234,7 @@ namespace RootView.EditorTools
             else ConeInspector(shown, Cone, layer);
         }
 
-        private static void Row(string name, string value) => EditorGUILayout.LabelField(name, value);
+        private static void Row(string name, string value) => PanelStyle.ValueRow(name, value);
 
         private static void TowerInspector(Physics.Event shown, OutreachLayer.TowerRecord t)
         {
@@ -341,28 +341,37 @@ namespace RootView.EditorTools
         private static string Energy(double gev) =>
             gev >= 1 ? $"{gev:G4} GeV" : gev >= 1e-3 ? $"{gev * 1e3:G4} MeV" : gev >= 1e-6 ? $"{gev * 1e6:G3} keV" : $"{gev * 1e9:G3} eV";
 
-        private static GUIStyle clipped;
+        // The tables' columns: the name takes what is left and is cut at its end (whole in its tooltip),
+        // the three numbers keep narrow columns set to the right, so that a docked Inspector holds them.
+        private const float ColumnB = 66f, ColumnC = 50f, ColumnD = 64f;
+        private static GUIStyle number, pickedName;
+        private static GUIStyle Number => number ?? (number = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip });
+        private static GUIStyle PickedName => pickedName ?? (pickedName = new GUIStyle(PanelStyle.Clipped) { fontStyle = FontStyle.Bold });
 
         private static void Columns(string a, string b, string c, string d)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(a, EditorStyles.miniLabel, GUILayout.MinWidth(80));
-                GUILayout.Label(b, EditorStyles.miniLabel, GUILayout.Width(80));
-                GUILayout.Label(c, EditorStyles.miniLabel, GUILayout.Width(56));
-                GUILayout.Label(d, EditorStyles.miniLabel, GUILayout.Width(72));
+                GUILayout.Label(a, PanelStyle.ColumnTitle, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+                GUILayout.Label(b, PanelStyle.ColumnTitleRight, GUILayout.Width(ColumnB));
+                GUILayout.Label(c, PanelStyle.ColumnTitleRight, GUILayout.Width(ColumnC));
+                GUILayout.Label(d, PanelStyle.ColumnTitleRight, GUILayout.Width(ColumnD));
             }
+        }
+
+        private static void Numbers(string b, string c, string d)
+        {
+            GUILayout.Label(new GUIContent(b, b), Number, GUILayout.Width(ColumnB));
+            GUILayout.Label(new GUIContent(c, c), Number, GUILayout.Width(ColumnC));
+            GUILayout.Label(new GUIContent(d, d), Number, GUILayout.Width(ColumnD));
         }
 
         private static void Line(string a, string b, string c, string d)
         {
-            if (clipped == null) clipped = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip };
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label(new GUIContent(a, a), clipped, GUILayout.MinWidth(80));
-                GUILayout.Label(b, GUILayout.Width(80));
-                GUILayout.Label(c, GUILayout.Width(56));
-                GUILayout.Label(d, GUILayout.Width(72));
+                GUILayout.Label(new GUIContent(a, a), PanelStyle.Clipped, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+                Numbers(b, c, d);
             }
         }
 
@@ -372,14 +381,13 @@ namespace RootView.EditorTools
             bool picked = particle >= 0 && EventSelection.Particle == particle;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent(name, particle >= 0 ? "Click: pick it out in the scene." : ""), picked ? EditorStyles.boldLabel : EditorStyles.label, GUILayout.MinWidth(80)) && particle >= 0)
+                // the one picked out is in bold, as its track is drawn heavier
+                if (GUILayout.Button(new GUIContent(name, particle >= 0 ? name + ". Click: pick it out in the scene." : name), picked ? PickedName : PanelStyle.Clipped, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true)) && particle >= 0)
                 {
                     EventSelection.Particle = picked ? -1 : particle;
                     SceneView.RepaintAll();
                 }
-                GUILayout.Label(b, GUILayout.Width(80));
-                GUILayout.Label(c, GUILayout.Width(56));
-                GUILayout.Label(d, GUILayout.Width(72));
+                Numbers(b, c, d);
             }
         }
 

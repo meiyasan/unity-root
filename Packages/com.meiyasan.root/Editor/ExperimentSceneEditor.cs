@@ -35,8 +35,9 @@ namespace RootView.EditorTools
             }
             serializedObject.ApplyModifiedProperties();
             if (target != ExperimentScene.OfActiveScene()) return;
-            EditorGUILayout.Space();
-            FileDrop.FilesGUI();
+            // the rows under a header of this Inspector's, with its space above (the rows' own is a page's first)
+            PanelStyle.Header("The scene's files", "What the scene's experiment is made of: its geometry, its field, its events.");
+            FileDrop.FilesGUI(false);
         }
     }
 }

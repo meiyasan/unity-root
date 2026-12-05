@@ -115,7 +115,7 @@ namespace RootView.EditorTools
         {
             if (display == null)
             {
-                EditorGUILayout.HelpBox("No detector is shown. Open one from " + Where.DetectorGeometry + ".", MessageType.Info);
+                EventsWindow.NoDetector("No detector is shown: the outreach look is a detector's.");
                 return;
             }
             OutreachLook look = display.Look;
@@ -124,7 +124,7 @@ namespace RootView.EditorTools
             look.On = EditorGUILayout.Toggle("On", look.On);
             using (new EditorGUI.DisabledScope(!look.On))
             {
-                Heading("Picture");
+                PanelStyle.Header("Picture");
                 look.Background = EditorGUILayout.ColorField("Background", look.Background);
                 look.GlassOpacity = EditorGUILayout.Slider(new GUIContent("Detector as glass", "How much of the detector shows: 0 none, 1 solid at its outline."), look.GlassOpacity, 0f, 1f);
                 look.GlassTint = EditorGUILayout.ColorField(new GUIContent("Glass colour", "Its alpha is how much it replaces each part's own colour."), look.GlassTint);
@@ -142,22 +142,27 @@ namespace RootView.EditorTools
                 }
                 look.EdgeGlow = EditorGUILayout.Slider(new GUIContent("Edge glow", "How much a surface seen edge-on glows. Less: fewer dots and streaks where walls are finer than a pixel (crystal gaps, sector plates), and outlines less bright."), look.EdgeGlow, 0f, 1f);
                 look.LitGlass = EditorGUILayout.Toggle(new GUIContent("Lit glass", "The glass lit as the solid detector is, so that faces turned differently are told apart. Off: by its silhouette alone."), look.LitGlass);
-                EdgeSmoothingPreference.On = EditorGUILayout.Toggle(new GUIContent("Smooth edges", "Anti-aliasing of the Scene view (FXAA on the finished picture). The same switch as on the Detector view's Labels line."), EdgeSmoothingPreference.On);
+                EdgeSmoothingPreference.On = EditorGUILayout.Toggle(new GUIContent("Smooth edges", "Anti-aliasing of the Scene view (FXAA on the finished picture). The same switch as Smooth edges in the Scene view's Display panel."), EdgeSmoothingPreference.On);
                 look.HideFigure = EditorGUILayout.Toggle("Leave out the figure", look.HideFigure);
                 look.Field = EditorGUILayout.Toggle(new GUIContent("Magnetic field", "The field as it is drawn in the editor. Off: left out of the picture."), look.Field);
 
-                Heading("Particles");
+                PanelStyle.Header("Particles");
                 look.TrackColour = EditorGUILayout.ColorField("Tracks", look.TrackColour);
                 look.TrackWidth = EditorGUILayout.Slider("Track width (px)", look.TrackWidth, 0.5f, 6f);
                 look.Neutrals = EditorGUILayout.Toggle(new GUIContent("Neutral particles", "A neutral particle leaves no track; drawn faint and dashed if on."), look.Neutrals);
-                if (look.Neutrals) look.NeutralColour = EditorGUILayout.ColorField("  colour", look.NeutralColour);
+                if (look.Neutrals)
+                {
+                    EditorGUI.indentLevel++;
+                    look.NeutralColour = EditorGUILayout.ColorField(new GUIContent("Colour", "Of the neutral particles' dashed paths."), look.NeutralColour);
+                    EditorGUI.indentLevel--;
+                }
                 look.BeamColour = EditorGUILayout.ColorField(new GUIContent("Beams", "The incoming beams (the generator's): heavy, solid."), look.BeamColour);
                 look.GeneratorColour = EditorGUILayout.ColorField(new GUIContent("Generator's paths", "What the generator says a particle does, drawn dashed, and only where no simulation has taken it over. The simulated tracks are the colour above."), look.GeneratorColour);
                 look.HitColour = EditorGUILayout.ColorField("Hits", look.HitColour);
 
-                Heading("Calorimeter towers");
+                PanelStyle.Header("Calorimeter towers");
                 look.Towers = EditorGUILayout.Toggle("Shown", look.Towers);
-                look.TowersInside = EditorGUILayout.Toggle(new GUIContent("Inside their calorimeter", "Each tower ends where it leaves the calorimeter it starts in — known from the detector's description (Field panel, magnets and detectors file). Off: as long as its energy says (metres per GeV), however far that reaches."), look.TowersInside);
+                look.TowersInside = EditorGUILayout.Toggle(new GUIContent("Inside their calorimeter", "Each tower stops where it leaves the calorimeter it starts in, as the detector description says (the magnets file, " + Where.ViewerField + "). Off: as long as its energy says (metres per GeV), however far that reaches."), look.TowersInside);
                 using (new EditorGUI.DisabledScope(!look.Towers))
                 {
                     look.TowerColour = EditorGUILayout.ColorField("Colour", look.TowerColour);
@@ -165,7 +170,7 @@ namespace RootView.EditorTools
                     look.TowerMinimumGeV = EditorGUILayout.FloatField(new GUIContent("Least energy (GeV)", "A cell with less is not drawn."), look.TowerMinimumGeV);
                     look.Calorimeters = EditorGUILayout.TextField(new GUIContent("Calorimeters by name", "Which collections are a calorimeter's (towers, not green points) is read off the detector's description: a collection whose hits lie in a part it calls a calorimeter. These names, separated by commas, decide only where that cannot — no description, or hits in no part."), look.Calorimeters);
                 }
-                Heading("Jets");
+                PanelStyle.Header("Jets");
                 look.Jets = EditorGUILayout.Toggle("Shown", look.Jets);
                 using (new EditorGUI.DisabledScope(!look.Jets))
                 {
@@ -176,15 +181,16 @@ namespace RootView.EditorTools
                     look.JetLeastParticles = Mathf.Max(1, EditorGUILayout.IntField(new GUIContent("Least particles", "A cone only for a jet of at least this many particles: one track is not a jet."), look.JetLeastParticles));
                     look.JetMinimumGeV = EditorGUILayout.FloatField(new GUIContent("Least energy (GeV)", "A jet with less is not drawn."), look.JetMinimumGeV);
                     look.JetsWithLeptons = EditorGUILayout.Toggle(new GUIContent("Leptons in jets", "Electrons and muons folded into jets. Off: they are drawn as themselves (the scattered electron stays an electron)."), look.JetsWithLeptons);
-                    EditorGUILayout.LabelField(" ", "A seeded cone finder on the generator's particles: a picture, not an analysis.", EditorStyles.wordWrappedMiniLabel);
+                    PanelStyle.Note("A seeded cone finder on the generator's particles: a picture, not an analysis.");
                 }
 
-                Heading("Caption");
+                PanelStyle.Header("Caption");
                 look.Caption = EditorGUILayout.Toggle("Shown", look.Caption);
                 using (new EditorGUI.DisabledScope(!look.Caption))
                 {
                     look.Title = EditorGUILayout.TextField("Title", look.Title);
-                    EditorGUILayout.LabelField("Lines", "{process} {runevent} {file} {date} {time} {particles} {hits} {run} {event}", EditorStyles.miniLabel);
+                    const string Words = "{process} {runevent} {file} {date} {time} {particles} {hits} {run} {event}";
+                    PanelStyle.ValueRow("Lines", Words, "The caption's lines below the title. Words in braces are replaced by the event's: " + Words);
                     look.Lines = EditorGUILayout.TextArea(look.Lines, GUILayout.MinHeight(54));
                     look.Process = EditorGUILayout.TextField(new GUIContent("Process", "Named in the caption when the event does not name its own, e.g. \"e + p → e' + X  (DIS, Q² > 10 GeV²)\"."), look.Process);
                     look.Corner = (CaptionCorner)EditorGUILayout.EnumPopup("Corner", look.Corner);
@@ -193,34 +199,31 @@ namespace RootView.EditorTools
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         look.Logo = EditorGUILayout.Toggle("Logo", look.Logo);
-                        if (GUILayout.Button("Choose…", GUILayout.Width(70)))
+                        if (PanelStyle.RowButton("Choose…", "An image (PNG or JPEG) for the logo."))
                         {
                             string chosen = EditorUtility.OpenFilePanelWithFilters("Logo", Toolchain.ProjectDirectory, new[] { "Images", "png,jpg,jpeg" });
                             if (!string.IsNullOrEmpty(chosen)) look.LogoPath = ProjectRelative(chosen);
                         }
                     }
-                    look.LogoPath = EditorGUILayout.TextField("  file", look.LogoPath);
-                    look.LogoHeight = EditorGUILayout.Slider("  height (px at 1080)", look.LogoHeight, 20f, 400f);
+                    EditorGUI.indentLevel++;
+                    look.LogoPath = EditorGUILayout.TextField(new GUIContent("File", "The logo's image, from the project's folder if it is in it."), look.LogoPath);
+                    look.LogoHeight = EditorGUILayout.Slider(new GUIContent("Height (px)", "On a picture 1080 pixels high; in proportion on others."), look.LogoHeight, 20f, 400f);
+                    EditorGUI.indentLevel--;
                     if (look.Logo && !string.IsNullOrEmpty(look.LogoPath) && OutreachDisplay.LoadLogo(look.LogoPath) == null)
-                        EditorGUILayout.HelpBox("The logo file cannot be read: " + look.LogoPath, MessageType.Warning);
+                        PanelStyle.Warning("The logo file cannot be read.", look.LogoPath);
+                    PanelStyle.Group("As it reads now", "The caption with the event shown.");
                     foreach (string line in OutreachDisplay.CaptionLines(look, RootView.Physics.EventQueue.Current, RootView.Physics.EventQueue.Clock))
-                        EditorGUILayout.LabelField(" ", line, EditorStyles.miniLabel);
+                        PanelStyle.Note(line);
                 }
             }
             if (EditorGUI.EndChangeCheck()) Changed(display);
 
             OutreachLayer layer = display.GetComponent<OutreachLayer>();
             if (look.On && layer != null && layer.enabled)
-                EditorGUILayout.LabelField("This event", $"{layer.Towers} towers ({layer.TowerGeV:F2} GeV), {layer.Jets} jets", EditorStyles.miniLabel);
-            EditorGUILayout.Space(6);
+                PanelStyle.ValueRow("This event", $"{layer.Towers} towers ({layer.TowerGeV:F2} GeV), {layer.Jets} jets");
+            PanelStyle.Rule();
             if (GUILayout.Button(new GUIContent("Make outreach scene", "A scene of its own, with a camera that turns slowly round the event and plays one event after another when play begins: for a screen at an open day."), GUILayout.ExpandWidth(false)))
                 MakeScene();
-        }
-
-        private static void Heading(string text)
-        {
-            EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField(text, EditorStyles.boldLabel);
         }
 
         private static string ProjectRelative(string path)

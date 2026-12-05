@@ -9,7 +9,7 @@ using UnityEngine.UIElements;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// The ROOT Viewer's Camera section in the Scene view: what is done to the detector's view — the
+    /// The Camera panel in the Scene view, as the Viewer's View tab has it: what is done to the detector's view — the
     /// section, the camera's cut, every object that carries a cut (under that object's own name), the
     /// exploded view, the grids — and the camera itself: orbiting, standard views. One line each: a switch, a name, and the one setting that matters most — the
     /// section's opening, the cut's distance, a cut object's radius, the separation.
@@ -49,7 +49,7 @@ namespace RootView.EditorTools
             root.style.paddingLeft = root.style.paddingRight = 8;
             root.style.paddingTop = root.style.paddingBottom = 6;
 
-            var nothing = new Label("Open a geometry: " + Where.DetectorGeometry) { style = { opacity = 0.7f } };
+            var nothing = new Label("No geometry is open: " + Where.ViewerGeometry + ".") { style = { opacity = 0.7f, whiteSpace = WhiteSpace.Normal } };
             root.Add(nothing);
             var scroll = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
             scroll.style.flexShrink = 1;
@@ -166,14 +166,15 @@ namespace RootView.EditorTools
                 explode.Add(pick);
             }
             controls.Add(explode);
-            // The field drawn, the labels and the smooth edges are the Display overlay's; the plots, Physics'; the parts and systems, Detector's.
+            // The field drawn, the labels and the smooth edges are the Display panel's; the plots, the Events panel's; the parts and systems, the Detector panel's.
 
             // Grids on fixed planes, any number at once: the floor (Y), across the beam (Z), along it (X).
             VisualElement gridRow = Row("Grid", "Grids of the detector's own, on fixed planes, any number at once: the floor (Y, at a height of its own), across the beam (Z) and along it (X), through the detector's origin. Unity's grid shows one plane, follows the view and fades as the view turns; these stay. The name opens the settings, with the background.",
                 on => ChangeGrid(g => { if (on && !g.Any) { g.Floor = true; g.FacingView = true; } else if (!on) { g.Floor = false; g.Across = false; g.Along = false; g.FacingView = false; } }),
                 () => Open(ViewPanelKind.Grid), out Toggle gridShown, out _);
-            var gridNote = new Label { style = { flexGrow = 1, opacity = 0.75f, unityTextAlign = TextAnchor.MiddleLeft, marginLeft = 4 } };
-            gridRow.Add(gridNote);
+            Label gridNote = OverlayRows.Note(gridRow);
+            gridNote.style.flexGrow = 1;
+            gridNote.style.marginLeft = 4;
             var gridPlanes = new Button[3];
             string[] planeNames = { "Y", "Z", "X" };
             string[] planeTips = { "The floor alone: a grid across Y, at its height. Shift-click: add it to the others. Click again: back to the one facing the view.", "Across the beam alone (Z), through the origin. Shift-click: add it. Click again: back to View.", "Along the beam alone (an upright grid across X), through the origin. Shift-click: add it. Click again: back to View." };
@@ -218,8 +219,9 @@ namespace RootView.EditorTools
             // The camera held to orbiting the detector: freely, or about one of its axes.
             VisualElement orbitRow = Row("Orbit camera", "While the detector is selected, hold the Scene view's camera to orbiting it: a drag turns the view round it (the left button with any tool, the right too) and Alt (Option) + drag slides it, the reverse of Unity's camera. It goes round the part selected; clicking that part again, or double clicking the detector, selects the whole detector, and it goes round the interaction point of the event shown (the detector's origin with no event). With X, Y or Z chosen it turns about that axis of the detector only, through that point; with none, freely. Nothing selected, or off: Unity's own camera.",
                 on => OrbitCamera.Locked = on, null, out Toggle orbit, out _);
-            var orbitNote = new Label { style = { flexGrow = 1, opacity = 0.75f, unityTextAlign = TextAnchor.MiddleLeft, marginLeft = 4 } };
-            orbitRow.Add(orbitNote);
+            Label orbitNote = OverlayRows.Note(orbitRow);
+            orbitNote.style.flexGrow = 1;
+            orbitNote.style.marginLeft = 4;
             var centreOrbit = new Button(() => OrbitCamera.CentreOnInteractionPoint(SceneView.lastActiveSceneView))
             {
                 text = "Centre",
@@ -266,7 +268,7 @@ namespace RootView.EditorTools
                 style = { flexGrow = 1 },
             });
             // The detector's cameras (End, Side, Top, far forward and backward), each with its own cut: under
-            // the Grid, as the ROOT Viewer's Grid tab has them ("its grids, its cameras and the background").
+            // the Grid, as the Viewer's View tab has them ("its grids, its cameras and the background").
             var camerasLine = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, marginLeft = 22, marginTop = 1, flexShrink = 0 } };
             camerasLine.Add(new Label("cameras") { style = { opacity = 0.55f, width = OverlayRows.SubWordWidth, unityTextAlign = TextAnchor.MiddleLeft } });
             Button cameras = null;
@@ -278,13 +280,12 @@ namespace RootView.EditorTools
             camerasLine.Add(cameras);
             camerasLine.schedule.Execute(() => cameras.text = ExtraViews.Showing(SceneView.lastActiveSceneView) + " ▾").Every(300);
 
-            // In the ROOT Viewer's order: the orbit and the views first (its Camera section's quick row),
-            // then its tabs — Section, Camera cut (with the objects that carry a cut), Exploded, Grid (with the cameras).
+            // In the View tab's order: the orbit and the views first, then Section, Camera cut (with the
+            // objects that carry a cut), Exploded, Grid (with the cameras).
             views.style.marginBottom = 6;
             controls.Insert(0, orbitRow);
             controls.Insert(1, views);
             controls.Insert(controls.IndexOf(gridRow) + 1, camerasLine);
-
 
             // Follow the components: they are changed from the Inspector, by a tool, or do not exist yet.
             float reach = 10f;
@@ -326,7 +327,7 @@ namespace RootView.EditorTools
                     bool chosen = (view.SectionAxes & pick.Key) != 0;
                     // The axis a wedge is about when none is chosen is marked, faintly.
                     bool implied = view.SectionAxes == SectionAxes.Auto && (int)pick.Key == 1 << view.SectionAxis;
-                    pick.Value.style.backgroundColor = chosen ? new Color(0.24f, 0.49f, 0.9f, 0.9f) : implied ? new Color(0.24f, 0.49f, 0.9f, 0.25f) : new StyleColor(StyleKeyword.Null);
+                    Mark(pick.Value, chosen, implied);
                     pick.Value.SetEnabled(view.Sectional);
                 }
                 follow.SetValueWithoutNotify(view.FollowCamera);
@@ -367,7 +368,7 @@ namespace RootView.EditorTools
                 for (int a = 0; a < 3; a++)
                 {
                     bool chosen = (int)view.ExplodeAxis == a + 1, implied = view.ExplodeAxis == ViewAxis.Auto && view.ExplodeAxisResolved == a;
-                    explodeAxes[a].style.backgroundColor = chosen ? new Color(0.24f, 0.49f, 0.9f, 0.9f) : implied ? new Color(0.24f, 0.49f, 0.9f, 0.25f) : new StyleColor(StyleKeyword.Null);
+                    Mark(explodeAxes[a], chosen, implied);
                     explodeAxes[a].SetEnabled(view.Exploded);
                 }
                 DetectorGrid grid = DetectorImport.GridOf(view.GetComponent<DetectorRenderer>());
@@ -377,8 +378,8 @@ namespace RootView.EditorTools
                     gridNote.text = !grid.Any ? "off" : grid.FacingView ? "the one facing the view" : string.Join(", ", new[] { grid.Floor ? $"floor at {grid.FloorHeight:0.##} m" : null, grid.Across ? "across the beam" : null, grid.Along ? "along it" : null }.Where(n => n != null));
                     bool[] on = { !grid.FacingView && grid.Floor, !grid.FacingView && grid.Across, !grid.FacingView && grid.Along };
                     for (int k = 0; k < 3; k++)
-                        gridPlanes[k].style.backgroundColor = on[k] ? new Color(0.24f, 0.49f, 0.9f, 0.9f) : new StyleColor(StyleKeyword.Null);
-                    gridFacing.style.backgroundColor = grid.FacingView ? new Color(0.24f, 0.49f, 0.9f, 0.9f) : new StyleColor(StyleKeyword.Null);
+                        Mark(gridPlanes[k], on[k]);
+                    Mark(gridFacing, grid.FacingView);
                 }
                 bool orbiting = OrbitCamera.Locked;
                 orbit.SetValueWithoutNotify(orbiting);
@@ -386,7 +387,7 @@ namespace RootView.EditorTools
                 for (int a = 0; a < 3; a++)
                 {
                     orbitAxes[a].SetEnabled(orbiting);
-                    orbitAxes[a].style.backgroundColor = orbiting && OrbitCamera.Axis == a ? new Color(0.24f, 0.49f, 0.9f, 0.9f) : new StyleColor(StyleKeyword.Null);
+                    Mark(orbitAxes[a], orbiting && OrbitCamera.Axis == a);
                 }
                 List<DetectorCut> found = CutObjects();
                 if (!Same(found, shown))
@@ -438,15 +439,11 @@ namespace RootView.EditorTools
             return row;
         }
 
-        // A line with nothing to switch or slide: a name that opens something, and a note beside it.
-        private static VisualElement Plain(string title, string tooltip, System.Action opened, out Label note)
-        {
-            VisualElement row = Row(title, tooltip, _ => { }, opened, out Toggle unused, out _);
-            unused.style.visibility = Visibility.Hidden; // keeps the names in one column
-            note = new Label { style = { flexGrow = 1, opacity = 0.75f, unityTextAlign = TextAnchor.MiddleLeft, marginLeft = 4 } };
-            row.Add(note);
-            return row;
-        }
+        // A chosen axis or plane lit as every on switch of the panels is (OverlayRows.Lit); one chosen
+        // by itself, when none is, faintly. Without Light's SetEnabled: whether it can be pressed is set apart.
+        private static readonly Color Faint = new Color(OverlayRows.Lit.r, OverlayRows.Lit.g, OverlayRows.Lit.b, 0.3f);
+        private static void Mark(Button pick, bool chosen, bool implied = false) =>
+            pick.style.backgroundColor = chosen ? new StyleColor(OverlayRows.Lit) : implied ? new StyleColor(Faint) : new StyleColor(StyleKeyword.Null);
 
         // An object that carries a cut, under its own name: switched and sized here, and set up in
         // the Inspector with the object selected.

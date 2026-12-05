@@ -127,16 +127,19 @@ namespace RootView.EditorTools
         /// The files of the active scene's experiment, a row each: what it is for, its name, whether it
         /// is there, and a button to choose it. Nothing of this is drawn over the detector.
         /// </summary>
-        public static void FilesGUI()
+        public static void FilesGUI() => FilesGUI(true);
+
+        /// <param name="headed">With the rows' own header; without, the rows go under the caller's.</param>
+        public static void FilesGUI(bool headed)
         {
             ExperimentScene experiment = ExperimentScene.OfActiveScene();
             if (experiment == null)
             {
-                GUILayout.Label("This scene is not an experiment's. A geometry, a field map or a file of events dropped on the view from the Finder is opened as the menus open it.", EditorStyles.wordWrappedMiniLabel);
+                PanelStyle.Note("This scene is not an experiment's. A geometry, a field map or a file of events dropped on the Scene view from the Finder is opened as the menus open it.");
             }
             else
             {
-                GUILayout.Label("The scene's files", EditorStyles.boldLabel);
+                if (headed) PanelStyle.Header("The scene's files", "What the scene's experiment is made of: its geometry, its field, its events.", null, true);
                 Role chosen = Role.None;
                 bool anyMissing = false;
                 foreach (Role role in new[] { Role.Geometry, Role.FieldMap, Role.Magnets, Role.Events })
@@ -146,21 +149,11 @@ namespace RootView.EditorTools
                     string full = ExperimentScene.Absolute(expected);
                     bool there = File.Exists(full);
                     anyMissing |= !there;
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        GUILayout.Label(Said(role), GUILayout.Width(66));
-                        Color was = GUI.contentColor;
-                        if (!there) GUI.contentColor = new Color(1f, 0.72f, 0.3f);
-                        GUILayout.Label(new GUIContent(Path.GetFileName(full), (there ? "At " : "Not on this computer. Looked for at ") + full), EditorStyles.miniLabel, GUILayout.MinWidth(60), GUILayout.Height(18));
-                        GUI.contentColor = was;
-                        GUILayout.FlexibleSpace();
-                        if (!there) GUILayout.Label("missing", EditorStyles.miniLabel, GUILayout.Width(44));
-                        if (GUILayout.Button("Choose…", EditorStyles.miniButton, GUILayout.Width(66))) chosen = role;
-                    }
+                    if (PanelStyle.FileRow(new GUIContent(Said(role)), full, true, there, true) == PanelStyle.FileAsked.Choose) chosen = role;
                 }
-                GUILayout.Label(anyMissing
-                    ? "Drop the missing ones anywhere on the Scene view, from the Finder, all at once or one by one."
-                    : "Another file dropped on the Scene view, from the Finder, takes the place of the one it is.", EditorStyles.wordWrappedMiniLabel);
+                PanelStyle.Note(anyMissing
+                    ? "Drop the missing ones on the Scene view, from the Finder."
+                    : "A file dropped on the Scene view, from the Finder, takes the place of the one it is.");
                 if (chosen != Role.None)
                 {
                     Role role = chosen;
@@ -176,8 +169,8 @@ namespace RootView.EditorTools
             if (Toolchain.BridgeIsBuilt) return;
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label("Geometry and events are read by ROOT, through a bridge that is not built yet.", EditorStyles.wordWrappedMiniLabel);
-                if (GUILayout.Button("Build it", EditorStyles.miniButton, GUILayout.Width(66)))
+                PanelStyle.Warning("Geometry and events are read by ROOT, through a bridge that is not built yet.");
+                if (PanelStyle.RowButton("Build it"))
                     EditorApplication.delayCall += () => EditorApplication.ExecuteMenuItem("ROOT/Toolchain/Build Bridge");
             }
         }
@@ -243,7 +236,14 @@ namespace RootView.EditorTools
                     try
                     {
                         PodioTools.Choose(file);
-                        if (PodioTools.Holds != null) PodioTools.Read(0, Mathf.Max(1, experiment != null ? experiment.EventsToRead : 10));
+                        if (PodioTools.Holds != null)
+                        {
+                            int some = Mathf.Max(1, experiment != null ? experiment.EventsToRead : 10);
+                            // a file dropped is read as it is, and Read goes on from there (the gun's own choice of simulation is left alone)
+                            EventTools.FireSettings.GenerateFrom = 1;
+                            EventTools.FireSettings.GenerationEntry = some;
+                            PodioTools.Read(0, some);
+                        }
                         else Debug.LogWarning("RootView: " + PodioTools.Status);
                     }
                     finally

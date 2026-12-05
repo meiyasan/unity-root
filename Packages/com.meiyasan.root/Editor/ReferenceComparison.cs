@@ -199,7 +199,7 @@ namespace RootView.EditorTools
             if ((wedge && !Toolchain.BridgeCapabilities.Has("raycastSection")) || (plane && !Toolchain.BridgeCapabilities.Has("raycastSlab")) ||
                 (view.CutDepthCm.HasValue && !Toolchain.BridgeCapabilities.Has("raycastCutDepth")))
             {
-                pending.Error = "The built bridge cannot make these cuts in its ray cast; rebuild it.";
+                pending.Error = "The built bridge cannot make these cuts in its ray cast; rebuild it (" + Where.BuildBridge + ").";
                 return pending;
             }
             if (wedge)
@@ -226,7 +226,7 @@ namespace RootView.EditorTools
             {
                 if (!Toolchain.BridgeCapabilities.Has("raycastSpheres"))
                 {
-                    pending.Error = "The built bridge cannot cut spheres in its ray cast; rebuild it.";
+                    pending.Error = "The built bridge cannot cut spheres in its ray cast; rebuild it (" + Where.BuildBridge + ").";
                     return pending;
                 }
                 DetectorView.Cuts cuts = sectionView.CutsToward(view.Direction * -1e6, null);

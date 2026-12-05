@@ -80,6 +80,13 @@ namespace RootView.Rendering
             RootPalette.Publish();
         }
 
+        /// <summary>The map's texture given back (the map itself is read again by who showed it).</summary>
+        internal static void Release()
+        {
+            if (values != null) Object.DestroyImmediate(values);
+            values = null;
+        }
+
         private static bool UniformEdges(double[] edges)
         {
             double step = (edges[edges.Length - 1] - edges[0]) / (edges.Length - 1);
