@@ -438,8 +438,7 @@ namespace RootView.Rendering
             string reconstructed = any ? Verdict.Of(shown)?.Line ?? string.Empty : string.Empty;
             // the collision's true kinematics and beams, from the generator's record (none for a particle gun)
             Kinematics kinematics = any ? Kinematics.Of(shown) : null;
-            string file = any ? header.Source ?? string.Empty : string.Empty;
-            if (file.IndexOf('/') >= 0 || file.IndexOf('\\') >= 0) file = Path.GetFileName(file);
+            string file = any ? SourceInShort(header.Source) : string.Empty;
             long number = header.Number != 0 ? header.Number : header.Entry;
             string run = any && header.Run != 0 ? "Run " + header.Run : string.Empty;
             string eventNumber = any && number >= 0 ? number.ToString() : string.Empty;
@@ -491,6 +490,27 @@ namespace RootView.Rendering
                 lines.Add(line);
             }
             return lines;
+        }
+
+        /// <summary>
+        /// Where an event comes from, as the public is told it: each of its steps by its name alone, "plain.root
+        /// · Geant4" for "Collision from /data/plain.root + Geant4 11.4.3 FTFP_BERT". A file is said by its name
+        /// without its folders nor what was taken from it; Geant4 without its version and physics list (the
+        /// Events list's tooltip has them).
+        /// </summary>
+        public static string SourceInShort(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return string.Empty;
+            var parts = new List<string>();
+            foreach (string step in source.Split(new[] { " + " }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string part = System.Text.RegularExpressions.Regex.Replace(step.Trim(), @"^Geant4 \d[\d.]*( \S+)?$", "Geant4");
+                int from = part.IndexOf(" from ", StringComparison.Ordinal);
+                if (from >= 0) part = part.Substring(from + " from ".Length).Trim();
+                if (part.IndexOf('/') >= 0 || part.IndexOf('\\') >= 0) part = Path.GetFileName(part);
+                if (part.Length > 0) parts.Add(part);
+            }
+            return string.Join("  ·  ", parts);
         }
 
         /// <summary>How the detector shown is cut or taken apart, in words ("Sectional view, 111° open · Exploded view"); empty when it is whole.</summary>
