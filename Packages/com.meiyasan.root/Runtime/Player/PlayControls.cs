@@ -14,6 +14,110 @@ namespace RootView.Player
     /// </summary>
     public static class PlayControls
     {
+        // ---- the camera: turned round the collision, the figure walked, or turning by itself -------------
+
+        /// <summary>How the camera is moved in play.</summary>
+        public enum CameraMode
+        {
+            /// <summary>Round the collision: a drag turns it, the wheel brings it nearer (<see cref="OutreachCamera"/>).</summary>
+            Orbit,
+            /// <summary>Behind the figure or through its eyes, W A S D walking it (<see cref="PlayableHuman"/>).</summary>
+            Walk,
+            /// <summary>Attract mode: the camera turns round the collision by itself and the events follow one another; any drag, wheel or key ends it.</summary>
+            Attract,
+        }
+
+        public static readonly string[] CameraNames = { "Orbit", "Walk", "Attract" };
+        public static readonly string[] CameraTips =
+        {
+            "Turn round the collision: drag in the picture to turn, the wheel to come nearer; a click picks a part",
+            "Walk the figure: W A S D, Space and Shift up and down, Ctrl fast, V through its eyes; drag to look round",
+            "Attract mode: the camera turns by itself and the events play one after another; a drag, the wheel or a key ends it",
+        };
+
+        private static CameraMode camera = CameraMode.Orbit;
+        private static EventPlayer.EndAction endBeforeAttract;
+        private static bool continuousBeforeAttract;
+
+        /// <summary>Told when the camera's mode changes, with the mode left.</summary>
+        public static event System.Action<CameraMode> CameraChanged;
+
+        /// <summary>How the camera is moved now. Attract mode plays the events one after another; left, they play as chosen before.</summary>
+        public static CameraMode Camera
+        {
+            get => camera;
+            set
+            {
+                if (camera == value) return;
+                CameraMode was = camera;
+                camera = value;
+                if (value == CameraMode.Attract)
+                {
+                    endBeforeAttract = EventPlayer.AtTheEnd;
+                    continuousBeforeAttract = EventPlayer.Continuous;
+                    EventPlayer.AtTheEnd = EventPlayer.EndAction.Next;
+                    EventPlayer.Continuous = true;
+                    if (EventPlayer.Events.Count > 0)
+                    {
+                        if (EventPlayer.Index < 0) EventPlayer.Show(0);
+                        if (!EventPlayer.Playing) EventPlayer.Play();
+                    }
+                }
+                else if (was == CameraMode.Attract)
+                {
+                    EventPlayer.AtTheEnd = endBeforeAttract;
+                    EventPlayer.Continuous = continuousBeforeAttract;
+                }
+                CameraChanged?.Invoke(was);
+            }
+        }
+
+        // ---- what is drawn over the detector -----------------------------------------------------------
+
+        private const string NamesKey = "RootView.Play.Names";
+
+        /// <summary>Whether the parts' names are written over the picture: the one under the pointer and the one picked out. Off unless asked for; kept for next time.</summary>
+        public static bool ShowNames
+        {
+            get => PlayerPrefs.GetInt(NamesKey, 0) != 0;
+            set => PlayerPrefs.SetInt(NamesKey, value ? 1 : 0);
+        }
+
+        /// <summary>Whether the magnetic field is drawn on the detector played: its volume, its lines and its magnets (which follow the volume); false if it has none.</summary>
+        public static bool FieldShown
+        {
+            get
+            {
+                DetectorRenderer d = PlayDirector.Current != null ? PlayDirector.Current.Detector : null;
+                if (d == null) return false;
+                FieldVolume volume = d.GetComponent<FieldVolume>();
+                FieldLines lines = d.GetComponent<FieldLines>();
+                return (volume != null && volume.Field != null && volume.Visible) || (lines != null && lines.Shown);
+            }
+            set
+            {
+                DetectorRenderer d = PlayDirector.Current != null ? PlayDirector.Current.Detector : null;
+                if (d == null) return;
+                FieldVolume volume = d.GetComponent<FieldVolume>();
+                if (volume != null && volume.Field != null) volume.Visible = value;
+                FieldLines lines = d.GetComponent<FieldLines>();
+                if (lines != null) lines.Shown = value;
+            }
+        }
+
+        /// <summary>Whether the detector played has a field to draw at all.</summary>
+        public static bool HasField
+        {
+            get
+            {
+                DetectorRenderer d = PlayDirector.Current != null ? PlayDirector.Current.Detector : null;
+                if (d == null) return false;
+                FieldVolume volume = d.GetComponent<FieldVolume>();
+                FieldLines lines = d.GetComponent<FieldLines>();
+                return (volume != null && volume.Field != null) || (lines != null && lines.Lines > 0);
+            }
+        }
+
         // ---- the event player ------------------------------------------------------------------
 
         /// <summary>Plays the event shown, or pauses it.</summary>

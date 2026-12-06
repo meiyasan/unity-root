@@ -164,11 +164,18 @@ namespace RootView.Player.Hud
             set { if (Director != null && Director.Human != null) Director.Human.FirstPerson = value == Eyes.FirstPerson; }
         }
 
-        [Hud("Part names", Section = "Detector view"), Tooltip("Every part's name over the view (the one under the pointer and the one picked out always)")]
+        [Hud("Part names", Section = "Detector view"), Tooltip("The parts' names over the view: the one under the pointer, the one picked out, the others faint. Off: none (N, or the bar's Names)")]
         private bool PartNames
         {
-            get => Director != null && Director.Panel != null && Director.Panel.ShowNames;
-            set { if (Director != null && Director.Panel != null) Director.Panel.ShowNames = value; }
+            get => PlayControls.ShowNames;
+            set => PlayControls.ShowNames = value;
+        }
+
+        [Hud("Camera", Section = "Detector view"), Tooltip("Orbit: drag to turn round the collision, the wheel nearer. Walk: W A S D walk the figure. Attract: the camera turns by itself and the events follow one another (C goes round them)")]
+        private PlayControls.CameraMode CameraMode
+        {
+            get => PlayControls.Camera;
+            set => PlayControls.Camera = value;
         }
 
         // ---- Events ------------------------------------------------------------------------------------
@@ -236,11 +243,11 @@ namespace RootView.Player.Hud
         private readonly PlayFieldChoice fieldChoice = new PlayFieldChoice();
         private static FieldVolume Field => Detector != null ? Detector.GetComponent<FieldVolume>() : null;
 
-        [Hud("Shown", Section = "Magnetic field"), Tooltip("The field drawn")]
+        [Hud("Shown", Section = "Magnetic field"), Tooltip("The field drawn: its volume, its lines and its magnets (F, or the bar's Field)")]
         private bool FieldShown
         {
-            get => Field != null && Field.Visible;
-            set { if (Field != null) Field.Visible = value; }
+            get => PlayControls.FieldShown;
+            set => PlayControls.FieldShown = value;
         }
 
         [Hud("Look", Section = "Magnetic field"), Tooltip("Lines of equal strength on a slice, a haze in the volume, or both")]
@@ -977,13 +984,16 @@ namespace RootView.Player.Hud
                 row.Add(what);
                 grid.Add(row);
             }
-            Row("Look around", "Drag");
-            Row("Walk", "W", "A", "S", "D");
+            Row("Orbit, walk, attract", "C");
+            Row("Turn round, look around", "Drag");
+            Row("Nearer, further", "Wheel");
+            Row("Walk (in Walk)", "W", "A", "S", "D");
             Row("Up, down", "Space", "Shift");
             Row("Fast", "Ctrl");
             Row("Through its eyes, from behind", "V");
-            Row("Distance behind", "Wheel");
             Row("Back to the start", "H");
+            Row("Part names", "N");
+            Row("Magnetic field", "F");
             Row("Play or pause", "P");
             Row("Event before, after", "[", "]");
             Row("This panel", "Tab");

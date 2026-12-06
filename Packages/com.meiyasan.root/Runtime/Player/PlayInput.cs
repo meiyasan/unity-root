@@ -24,9 +24,18 @@ namespace RootView.Player
         public Vector2 PointerDelta;
         /// <summary>The left button went down this frame; the left or the right button is down.</summary>
         public bool LeftPressed, LeftHeld, RightHeld;
-        /// <summary>Scroll, positive away from the user.</summary>
+        /// <summary>The wheel, in notches (a trackpad's glide in fractions of one), positive away from the user.</summary>
         public float Zoom;
+
+        /// <summary>How much nearer (or further) a notch of the wheel takes a camera: a sixth of the distance.</summary>
+        public const float ZoomPerNotch = 0.18f;
+
+        /// <summary>A distance after the wheel's turn this frame: nearer for a turn away from the user.</summary>
+        public float Zoomed(float distance, float nearest, float furthest) =>
+            Mathf.Clamp(distance * Mathf.Exp(-Zoom * ZoomPerNotch), nearest, furthest);
         public bool TogglePerspective, TogglePanel, Release, Home;
+        /// <summary>The camera's next mode (C), the parts' names (N) and the magnetic field (F) shown or hidden.</summary>
+        public bool NextCamera, ToggleNames, ToggleField;
         /// <summary>The event player: play or pause (P), the event after (] or Page Down) and before ([ or Page Up).</summary>
         public bool PlayPause, NextEvent, PreviousEvent;
         public Vector2 Pointer;
@@ -50,6 +59,9 @@ namespace RootView.Player
                 input.TogglePanel = keys.tabKey.wasPressedThisFrame || keys.f1Key.wasPressedThisFrame;
                 input.Release = keys.escapeKey.wasPressedThisFrame;
                 input.Home = keys.hKey.wasPressedThisFrame;
+                input.NextCamera = keys.cKey.wasPressedThisFrame;
+                input.ToggleNames = keys.nKey.wasPressedThisFrame;
+                input.ToggleField = keys.fKey.wasPressedThisFrame;
                 input.PlayPause = keys.pKey.wasPressedThisFrame;
                 input.NextEvent = keys.rightBracketKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame;
                 input.PreviousEvent = keys.leftBracketKey.wasPressedThisFrame || keys.pageUpKey.wasPressedThisFrame;
@@ -62,7 +74,10 @@ namespace RootView.Player
                 input.LeftPressed = mouse.leftButton.wasPressedThisFrame;
                 input.LeftHeld = mouse.leftButton.isPressed;
                 input.RightHeld = mouse.rightButton.isPressed;
-                input.Zoom = mouse.scroll.ReadValue().y;
+                // a notch is 1 where the Input System makes the wheel the same on every platform (its
+                // default), else the platform's own range: 120 a notch
+                float scroll = mouse.scroll.ReadValue().y;
+                input.Zoom = InputSystem.settings.scrollDeltaBehavior == InputSettings.ScrollDeltaBehavior.UniformAcrossAllPlatforms ? scroll : scroll / 120f;
             }
 #elif ENABLE_LEGACY_INPUT_MANAGER
             input.Available = true;
@@ -73,6 +88,9 @@ namespace RootView.Player
             input.TogglePanel = Input.GetKeyDown(KeyCode.Tab) || Input.GetKeyDown(KeyCode.F1);
             input.Release = Input.GetKeyDown(KeyCode.Escape);
             input.Home = Input.GetKeyDown(KeyCode.H);
+            input.NextCamera = Input.GetKeyDown(KeyCode.C);
+            input.ToggleNames = Input.GetKeyDown(KeyCode.N);
+            input.ToggleField = Input.GetKeyDown(KeyCode.F);
             input.PlayPause = Input.GetKeyDown(KeyCode.P);
             input.NextEvent = Input.GetKeyDown(KeyCode.RightBracket) || Input.GetKeyDown(KeyCode.PageDown);
             input.PreviousEvent = Input.GetKeyDown(KeyCode.LeftBracket) || Input.GetKeyDown(KeyCode.PageUp);
@@ -81,7 +99,7 @@ namespace RootView.Player
             input.LeftPressed = Input.GetMouseButtonDown(0);
             input.LeftHeld = Input.GetMouseButton(0);
             input.RightHeld = Input.GetMouseButton(1);
-            input.Zoom = Input.mouseScrollDelta.y * 120f;
+            input.Zoom = Input.mouseScrollDelta.y; // a notch is about 1
 #endif
             return input;
         }

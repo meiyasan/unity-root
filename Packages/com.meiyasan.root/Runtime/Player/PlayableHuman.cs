@@ -109,7 +109,26 @@ namespace RootView.Player
             Pitch = Mathf.Clamp(-Mathf.Asin(Mathf.Clamp(direction.y, -1f, 1f)) * Mathf.Rad2Deg, -89f, 89f);
         }
 
-        private void Update() => Step(PlayInput.Read(), Time.unscaledDeltaTime);
+        private bool walking;
+
+        // Walked only in the Walk mode of the camera (PlayControls.Camera); otherwise the camera turns
+        // round the collision, and the figure stands where it was left, seen.
+        private void Update()
+        {
+            if (PlayControls.Camera != PlayControls.CameraMode.Walk)
+            {
+                walking = false;
+                Looking = false;
+                ShowBody(true);
+                return;
+            }
+            if (!walking)
+            {
+                walking = true;
+                buttonWasHeld = true; // a drag begun in another mode is not a look round
+            }
+            Step(PlayInput.Read(), Time.unscaledDeltaTime);
+        }
 
         /// <summary>One frame of play. Separate from Update so that it can be driven and checked without a keyboard.</summary>
         public void Step(PlayInput input, float seconds)
@@ -128,9 +147,9 @@ namespace RootView.Player
                 Yaw = Mathf.Repeat(Yaw + input.PointerDelta.x * LookSpeed + 180f, 360f) - 180f;
                 Pitch = Mathf.Clamp(Pitch - input.PointerDelta.y * LookSpeed, -89f, 89f);
             }
-            // A notch of the wheel is about 120: each takes a tenth off the distance behind, or adds it.
+            // Each notch of the wheel takes a sixth off the distance behind, or adds it.
             if (!FirstPerson && AcceptsPointer && Mathf.Abs(input.Zoom) > 0.01f)
-                Distance = Mathf.Clamp(Distance * Mathf.Exp(-input.Zoom / 120f * 0.12f), 1f, 400f);
+                Distance = input.Zoomed(Distance, 1f, 400f);
 
             // Movement is level, along the direction faced, whatever the pitch; rising is separate.
             Quaternion heading = Quaternion.Euler(0f, Yaw, 0f);

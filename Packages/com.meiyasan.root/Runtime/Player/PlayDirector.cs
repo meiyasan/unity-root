@@ -22,10 +22,17 @@ namespace RootView.Player
         public DetectorCut HumanCut { get; private set; }
         public Camera Camera { get; private set; }
 
-        private bool madeCamera, madeFigure, madeRig, ready;
+        private bool madeCamera, madeFigure, madeRig, madeOrbit, ready;
+        private OutreachCamera orbit;
 
-        /// <summary>True in an outreach scene: the camera turns by itself (<see cref="OutreachCamera"/>) and nobody walks.</summary>
+        /// <summary>True in an outreach scene (its camera an <see cref="OutreachCamera"/>): play begins in attract mode rather than walking.</summary>
         public bool Kiosk { get; private set; }
+
+        /// <summary>What turns the camera round the collision (Orbit, Attract).</summary>
+        public OutreachCamera Orbit => orbit;
+
+        /// <summary>Whether the detector, the figure and the cameras are set up for play.</summary>
+        public bool Ready => ready;
 
         // Only in a scene that shows a detector or is an experiment's: a project that merely has the package
         // gets no panel and no keys of RootView's in its own scenes. Looked at again for every scene loaded.
@@ -78,6 +85,9 @@ namespace RootView.Player
                 else EventPlayer.Play();
             }
             if (input.NextEvent) EventPlayer.Next();
+            if (input.NextCamera) PlayControls.Camera = (PlayControls.CameraMode)(((int)PlayControls.Camera + 1) % PlayControls.CameraNames.Length);
+            if (input.ToggleNames) PlayControls.ShowNames = !PlayControls.ShowNames;
+            if (input.ToggleField) PlayControls.FieldShown = !PlayControls.FieldShown;
             if (input.PreviousEvent) EventPlayer.Previous();
             EventPlayer.Advance(Mathf.Min(Time.unscaledDeltaTime, 0.25f));
         }
@@ -110,13 +120,9 @@ namespace RootView.Player
             }
             ready = true;
             Camera = Camera.main;
-            if (Camera != null && Camera.GetComponent<OutreachCamera>() != null)
-            {
-                // The outreach scene's camera does its own turning; the figure stays where it stands.
-                Kiosk = true;
-                HumanCut = figure.GetComponent<DetectorCut>();
-                return;
-            }
+            // An outreach scene's camera turns round the collision; play there begins in attract mode,
+            // and the figure is walked only when asked for (PlayControls.Camera).
+            Kiosk = Camera != null && Camera.GetComponent<OutreachCamera>() != null;
             HumanCut = figure.GetComponent<DetectorCut>();
             if (HumanCut == null)
             {
@@ -135,10 +141,20 @@ namespace RootView.Player
                 madeCamera = true;
             }
             Camera.nearClipPlane = 0.05f;
+            Camera.farClipPlane = Mathf.Max(Camera.farClipPlane, 4f * shown.LastReport.WorldBounds.size.magnitude + 100f);
+            // Turned round the collision (Orbit, Attract): the outreach scene's own camera, or one added for play.
+            orbit = Camera.GetComponent<OutreachCamera>();
+            if (orbit == null)
+            {
+                orbit = Camera.gameObject.AddComponent<OutreachCamera>();
+                orbit.AddedInPlay = true;
+                madeOrbit = true;
+            }
+            PlayControls.Camera = Kiosk ? PlayControls.CameraMode.Orbit : PlayControls.CameraMode.Walk;
             // Smoothed edges in the game, as in the Scene view: URP's own SMAA, which needs the camera's
             // post-processing; switched on for that alone, the scene's volumes are kept out of it.
             var cameraData = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(Camera);
-            if (cameraData != null && EdgeSmoothing.On)
+            if (cameraData != null && EdgeSmoothing.On && !Kiosk)
             {
                 if (!cameraData.renderPostProcessing)
                 {
@@ -148,7 +164,6 @@ namespace RootView.Player
                 cameraData.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.SubpixelMorphologicalAntiAliasing;
                 cameraData.antialiasingQuality = UnityEngine.Rendering.Universal.AntialiasingQuality.High;
             }
-            Camera.farClipPlane = Mathf.Max(Camera.farClipPlane, 4f * shown.LastReport.WorldBounds.size.magnitude + 100f);
 
             Human = figure.GetComponent<PlayableHuman>();
             if (Human == null) Human = figure.gameObject.AddComponent<PlayableHuman>();
@@ -177,7 +192,9 @@ namespace RootView.Player
                 if (madeFigure) Destroy(Human.gameObject);
                 else DestroyImmediate(Human);
             }
+            if (madeOrbit && orbit != null) Destroy(orbit);
             if (madeCamera && Camera != null) Destroy(Camera.gameObject);
+            if (Current == this) PlayControls.Camera = PlayControls.CameraMode.Orbit; // attract mode's event settings put back
             if (Current == this) Current = null;
         }
     }

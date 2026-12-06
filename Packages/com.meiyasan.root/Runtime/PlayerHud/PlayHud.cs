@@ -183,7 +183,9 @@ namespace RootView.Player.Hud
         public void BestView()
         {
             PlayDirector director = PlayDirector.Current;
-            if (director != null) PlayControls.Look(director.Human, director.View, PlayControls.LookFrom.Origin);
+            if (director == null) return;
+            if (PlayControls.Camera == PlayControls.CameraMode.Walk) PlayControls.Look(director.Human, director.View, PlayControls.LookFrom.Origin);
+            else if (director.Orbit != null) director.Orbit.Home();
         }
 
         // ---- where the pointer is the HUD's ---------------------------------------------------------
@@ -215,7 +217,9 @@ namespace RootView.Player.Hud
         private Button previousEvent, nextEvent;
         private Label eventLabel, timeLabel;
         private Slider timeSlider;
-        private HudSwitches ends;
+        private HudSwitches ends, cameras, drawn;
+        private VisualElement viewing;
+        private Button fieldSwitch;
 
         // Put into the toolkit's bar once it is made: after its play and step buttons, before the view,
         // Learn and the panels.
@@ -254,9 +258,29 @@ namespace RootView.Player.Hud
             transport.Add(ends);
             transport.Add(Gap());
 
+            // How the camera moves, and what is drawn over the detector: there with or without an event.
+            viewing = new VisualElement { name = "viewing" };
+            viewing.AddToClassList("rv-transport");
+            cameras = new HudSwitches { name = "camera" };
+            for (int i = 0; i < PlayControls.CameraNames.Length; i++)
+            {
+                var mode = (PlayControls.CameraMode)i;
+                cameras.Add(PlayControls.CameraNames[i], () => PlayControls.Camera == mode, () => PlayControls.Camera = mode, PlayControls.CameraTips[i] + " (C)");
+            }
+            viewing.Add(cameras);
+            viewing.Add(Gap());
+            drawn = new HudSwitches { name = "drawn" };
+            drawn.Add("Names", () => PlayControls.ShowNames, () => PlayControls.ShowNames = !PlayControls.ShowNames,
+                "The parts' names over the picture: the one under the pointer, the one picked out, the others faint (N)");
+            fieldSwitch = drawn.Add("Field", () => PlayControls.FieldShown, () => PlayControls.FieldShown = !PlayControls.FieldShown,
+                "The magnetic field drawn on the detector: its volume, its lines, its magnets (F)");
+            viewing.Add(drawn);
+            viewing.Add(Gap());
+
             Button on = strip.Q<Button>("on");
             int at = on != null ? strip.IndexOf(on) + 1 : strip.childCount;
             strip.Insert(Mathf.Clamp(at, 0, strip.childCount), transport);
+            strip.Insert(Mathf.Clamp(strip.IndexOf(transport) + 1, 0, strip.childCount), viewing);
             // The bar is wider now: its column across the whole foot, the bar in its middle (held at the
             // middle by a translate of half its own width, a column that began halfway across squeezed it
             // against the right edge).
@@ -326,6 +350,11 @@ namespace RootView.Player.Hud
         private void RefreshBar()
         {
             if (!barBuilt || transport == null) return;
+            cameras.Refresh();
+            drawn.Refresh();
+            // the field's switch only where there is a field to draw
+            DisplayStyle withField = PlayControls.HasField ? DisplayStyle.Flex : DisplayStyle.None;
+            if (fieldSwitch.style.display != withField) fieldSwitch.style.display = withField;
             int kept = PlayControls.Kept;
             Physics.Event current = EventQueue.Current;
             // (No event to play: the bar is the toolkit's alone.)

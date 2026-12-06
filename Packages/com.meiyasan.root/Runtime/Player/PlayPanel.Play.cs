@@ -18,7 +18,7 @@ namespace RootView.Player
         private Vector2 pressedAt;
         private bool pressing;
         private float lookedAt;
-        private bool showNames, openPicked = true, openParticles;
+        private bool openPicked = true, openParticles;
         private Vector2 particlesScroll;
 
         // Gone with play: nothing over the game for the caption to keep clear of, and nothing picked out.
@@ -89,8 +89,8 @@ namespace RootView.Player
             else LetGo(detector);
         }
 
-        /// <summary>Whether the parts' names are written over the view (the one under the pointer and the one picked out always are).</summary>
-        public bool ShowNames { get => showNames; set => showNames = value; }
+        /// <summary>Whether the parts' names are written over the view: the one under the pointer, the one picked out, the others faint (<see cref="PlayControls.ShowNames"/>); off, none is.</summary>
+        public bool ShowNames { get => PlayControls.ShowNames; set => PlayControls.ShowNames = value; }
 
         /// <summary>The picked part lit whole, not its one solid.</summary>
         public void PickWholePart(DetectorRenderer detector)
@@ -127,8 +127,8 @@ namespace RootView.Player
                 GUILayout.Label("Click a part to pick it out; click nothing to let go." + (hoverPart >= 0 && hoverPart < detector.Subsystems.Count ? "   Under the pointer: " + detector.Subsystems[hoverPart].Name : ""), small);
                 using (new GUILayout.HorizontalScope())
                 {
-                    bool names = GUILayout.Toggle(showNames, " the parts' names over the view");
-                    if (names != showNames) showNames = names;
+                    bool names = GUILayout.Toggle(ShowNames, " the parts' names over the view");
+                    if (names != ShowNames) ShowNames = names;
                 }
                 return;
             }
@@ -141,8 +141,8 @@ namespace RootView.Player
                 if (GUILayout.Button("Hide it", GUILayout.Width(70))) HidePicked(detector);
                 if (GUILayout.Button("Let go", GUILayout.Width(70))) LetGo(detector);
             }
-            bool showAll = GUILayout.Toggle(showNames, " the parts' names over the view");
-            if (showAll != showNames) showNames = showAll;
+            bool showAll = GUILayout.Toggle(ShowNames, " the parts' names over the view");
+            if (showAll != ShowNames) ShowNames = showAll;
         }
 
         /// <summary>
@@ -167,13 +167,13 @@ namespace RootView.Player
             return lines.ToArray();
         }
 
-        // The name under the pointer, the picked part's, and — when asked — every part's at its middle,
-        // faint, one that would cover another left out.
+        // When asked for (PlayControls.ShowNames): the name under the pointer, the picked part's, and every
+        // part's at its middle, faint, one that would cover another left out. Otherwise none.
         private void Names(PlayDirector director, float scale)
         {
             DetectorRenderer detector = director.Detector;
             Camera camera = director.Camera;
-            if (detector == null || camera == null || UnityEngine.Event.current.type != EventType.Repaint) return;
+            if (detector == null || camera == null || !PlayControls.ShowNames || UnityEngine.Event.current.type != EventType.Repaint) return;
             var taken = new List<Rect>();
             var style = new GUIStyle(small) { wordWrap = false, alignment = TextAnchor.MiddleCenter, fontSize = 11 };
             void Write(int part, float alpha, bool strong)
@@ -196,7 +196,6 @@ namespace RootView.Player
             }
             Write(pickedPart, 1f, true);
             if (hoverPart != pickedPart) Write(hoverPart, 1f, false);
-            if (!showNames) return;
             for (int i = 0; i < detector.Subsystems.Count; i++)
                 if (i != pickedPart && i != hoverPart && detector.Subsystems[i].Solids > 0 && !detector.Subsystems[i].Hidden) Write(i, 0.55f, false);
         }

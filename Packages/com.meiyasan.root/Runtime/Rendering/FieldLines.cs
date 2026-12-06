@@ -30,6 +30,13 @@ namespace RootView.Rendering
 
         private void OnDisable() => Discard();
 
+        /// <summary>Whether the lines drawn are seen; hidden, they are kept, to be seen again as they were.</summary>
+        public bool Shown
+        {
+            get => drawn != null && drawn.activeSelf;
+            set { if (drawn != null && drawn.activeSelf != value) drawn.SetActive(value); }
+        }
+
         /// <summary>Draws lines of <paramref name="field"/> from <paramref name="seeds"/> (cm), within the box, coloured up to <paramref name="scaleTop"/> tesla.</summary>
         public void Show(IField field, IReadOnlyList<Vec3> seeds, Vec3 boxMin, Vec3 boxMax, float scaleTop)
         {

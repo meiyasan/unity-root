@@ -67,11 +67,30 @@ namespace RootView.Rendering
         /// </summary>
         public bool TowersOfEveryParticle;
 
-        /// <summary>A small glowing point where the collision happens (<see cref="InteractionPoint"/>), lit when the clock reaches it.</summary>
+        /// <summary>A small glowing point where the collision happens (<see cref="InteractionPoint"/>): a flash when the clock reaches it, dying away in about <see cref="VertexSeconds"/>.</summary>
         public bool ShowVertex;
         public Color VertexColour = new Color(1f, 0.9f, 0.6f, 1f);
         /// <summary>The glow's diameter on screen, pixels; its white core is an eighth of it.</summary>
         public float VertexPixels = 80f;
+        /// <summary>About how long the flash lasts as the event plays, seconds (at the pace it is played).</summary>
+        public float VertexSeconds = 0.5f;
+
+        private static readonly int GlowFadeId = Shader.PropertyToID("_RVGlowFade");
+
+        // The flash's fading in nanoseconds of the event: the seconds asked for at the pace the event is
+        // played (a nanosecond is a tenth of a second at the slow-down set first), within a quarter of it.
+        private float FadeNs
+        {
+            get
+            {
+                double span = current.TimeMax - current.TimeMin;
+                double perSecond = EventPlayer.SecondsPerMicrosecond > 0 ? System.Math.Abs(EventPlayer.Speed) * 1000.0 / EventPlayer.SecondsPerMicrosecond
+                    : span > 0 ? span / System.Math.Max(EventPlayer.Duration, 0.05) : 10.0;
+                double fade = VertexSeconds / 2.0 * perSecond; // gone by about twice its fade
+                if (span > 0) fade = System.Math.Min(fade, 0.25 * span);
+                return (float)System.Math.Max(0.05, fade);
+            }
+        }
         public float JetRadius = 0.7f, JetMinimumGeV = 2f;
         /// <summary>The narrowest cone drawn (radians, about 1°): a jet of one particle would be a line.</summary>
         public const float NarrowestJet = 0.02f;
@@ -126,7 +145,11 @@ namespace RootView.Rendering
         {
             clock = timeNs;
             if (material != null) material.SetFloat(ClockId, (float)clock);
-            if (vertexMaterial != null) vertexMaterial.SetFloat(ClockId, (float)clock);
+            if (vertexMaterial != null)
+            {
+                vertexMaterial.SetFloat(ClockId, (float)clock);
+                vertexMaterial.SetFloat(GlowFadeId, FadeNs);
+            }
         }
 
         public void OnStyleChanged() => Rebuild();
@@ -262,6 +285,7 @@ namespace RootView.Rendering
             local.Expand(0.5f);
             vertexMesh.bounds = local;
             vertexMaterial.SetFloat(ClockId, (float)clock);
+            vertexMaterial.SetFloat(GlowFadeId, FadeNs);
         }
 
         private bool NamedCalorimeter(string collection)

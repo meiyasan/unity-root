@@ -8,9 +8,10 @@ namespace RootView.Player.Hud
 {
     /// <summary>
     /// How to move round a detector in play, in four short steps on the Forge Toolkit's step tour, behind
-    /// the player bar's Learn button: look round by dragging, walk with W A S D, bring the panels in
-    /// with Tab, and play a collision (the next one with ], more fired in the editor). Nothing is
-    /// changed by a step but the last, which plays the event shown.
+    /// the player bar's Learn button: turn round the collision by dragging, walk with W A S D, bring the
+    /// panels in with Tab, and play a collision (the next one with ], more fired in the editor). The
+    /// first step puts the camera in Orbit, the second in Walk (what each teaches), the last plays the
+    /// event shown.
     /// </summary>
     [AddComponentMenu("")]
     public sealed class PlayTour : HudTour
@@ -22,13 +23,13 @@ namespace RootView.Player.Hud
 
         public override IReadOnlyList<TourStep> Steps => steps ??= new List<TourStep>
         {
-            new TourStep("Look around", "Look", "Drag    look around\nWheel   nearer, further",
-                "Hold the left button (or the right) and drag in the picture: the view turns round the figure.",
-                "The wheel brings the camera nearer the figure or further behind it.",
-                "A click on a part picks it out, its name over it; a click on nothing lets go."),
-            new TourStep("Walk", "Walk", "W A S D       walk\nSpace  Shift  up, down\nCtrl          fast\nV             through its eyes",
-                "W A S D (or the arrows) walk the figure round the detector, and into it.",
-                "Space rises, Shift comes down, Ctrl goes fast. H takes it back to where it began.",
+            new TourStep("Look around", "Look", "Drag    turn round\nWheel   nearer, further\nN       part names",
+                "The camera turns round the collision (Orbit): hold the left button (or the right) and drag in the picture.",
+                "The wheel brings it nearer or further. Attract, on the bar, turns it by itself and plays the events one after another.",
+                "A click on a part picks it out; N, or Names on the bar, writes the parts' names over them."),
+            new TourStep("Walk", "Walk", "W A S D       walk\nSpace  Shift  up, down\nCtrl          fast\nV             through its eyes\nC             orbit, walk, attract",
+                "Walk, on the bar (or C), hands the camera to the figure: W A S D (or the arrows) walk it round the detector, and into it.",
+                "Space rises, Shift comes down, Ctrl goes fast; a drag looks round. H takes it back to where it began.",
                 "Walked into the detector, the figure can carry a cut round itself: the Human figure row of the panel."),
             new TourStep("The panels", "Panels", "Tab   the panels in and out",
                 "The picture comes first. Every setting waits in the panel: the cuts, the events, the field, the plots.",
@@ -78,6 +79,9 @@ namespace RootView.Player.Hud
         protected override void Enter(int step)
         {
             if (!Application.isPlaying) return;
+            // The camera as the step teaches it: turned round the collision, then the figure walked.
+            if (step == 0) PlayControls.Camera = PlayControls.CameraMode.Orbit;
+            else if (step == 1) PlayControls.Camera = PlayControls.CameraMode.Walk;
             // The last step plays the event shown, from where it is.
             if (step == 3 && !EventPlayer.Playing && PlayControls.Playable) EventPlayer.Play();
         }
