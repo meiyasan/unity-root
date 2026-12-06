@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace RootView.Physics
+{
+    /// <summary>
+    /// What the generator statuses of an event's particles say, decoded with the scene's experiment's
+    /// scheme (<see cref="GeneratorStatusCode"/>): each particle's process and collision, the processes of
+    /// the event, and the background apart from them. The ground truth a reconstruction's verdict
+    /// (<see cref="Verdict"/>) is held against.
+    ///
+    /// The statuses are the numbers the reader gives beside the particles (field "generatorStatus" of
+    /// a particles collection). A particle the simulation made (status 0) is its parent's.
+    /// </summary>
+    public sealed class Truth
+    {
+        /// <summary>The field the reader gives the statuses in.</summary>
+        public const string StatusField = "generatorStatus";
+
+        /// <summary>The scheme of the scene's experiment; null when it has none (then no event has a truth).</summary>
+        public static GeneratorStatusCode Code;
+
+        /// <summary>Each particle's origin, by its index.</summary>
+        public GeneratorStatusCode.Origin[] Origins = Array.Empty<GeneratorStatusCode.Origin>();
+        /// <summary>Each particle's collision: 1, 2, 3… the collisions of the event in order; 0 the background or unknown.</summary>
+        public int[] Slots = Array.Empty<int>();
+        /// <summary>The processes of the event, by collision: the name of collision k at k − 1.</summary>
+        public readonly List<string> Processes = new List<string>();
+        /// <summary>How many statuses had lost their high bits and were recovered.</summary>
+        public int Recovered;
+
+        public bool HasProcess => Processes.Count > 0;
+
+        /// <summary>"Process: ncdisq10", or, for several collisions, "Processes: ncdisq10 · upsilon"; empty without one.</summary>
+        public string Line
+        {
+            get
+            {
+                if (!HasProcess) return string.Empty;
+                if (Processes.Count == 1) return "Process: " + Processes[0];
+                var b = new StringBuilder("Processes: ");
+                for (int i = 0; i < Processes.Count; i++) b.Append(i == 0 ? "" : " · ").Append(Processes[i]);
+                return b.ToString();
+            }
+        }
+
+        /// <summary>
+        /// "Process: …" of an event: what its file's parameters name, else what its particles' statuses say
+        /// (several collisions: "Processes: … · …"), else what its beams and scattered lepton say
+        /// (<see cref="Kinematics"/>: "Process: neutral-current DIS (ncdisq1)"); empty when none says.
+        /// </summary>
+        public static string ProcessLine(Event e)
+        {
+            if (e == null) return string.Empty;
+            if (!string.IsNullOrEmpty(e.Header.Process)) return "Process: " + e.Header.Process;
+            string said = Of(e)?.Line ?? string.Empty;
+            if (said.Length > 0) return said;
+            Kinematics k = Kinematics.Of(e);
+            return k != null ? "Process: " + k.Description : string.Empty;
+        }
+
+        /// <summary>The collision of a hit's particle: 1, 2, 3…; 0 the background or unknown; -1 a hit of no particle.</summary>
+        public int SlotOfHit(Event e, int hit)
+        {
+            if (hit < 0 || hit >= e.Hits.Count) return -1;
+            int p = e.Hits.Particle[hit];
+            return p >= 0 && p < Slots.Length ? Slots[p] : -1;
+        }
+
+        private static Event lastEvent;
+        private static GeneratorStatusCode lastCode;
+        private static Truth last;
+
+        /// <summary>The truth of an event with the scene's scheme; null if there is none. Kept for the last event asked about.</summary>
+        public static Truth Of(Event e)
+        {
+            if (ReferenceEquals(e, lastEvent) && ReferenceEquals(Code, lastCode)) return last;
+            lastEvent = e;
+            lastCode = Code;
+            return last = Of(e, Code);
+        }
+
+        /// <summary>
+        /// The truth of an event with a scheme; null if the event's file gave no statuses, or none says a
+        /// process. The particles' background is set from it (<see cref="ParticleTable.IsBackground"/>): a
+        /// band of background is the source of that number, every other particle the event's own.
+        /// </summary>
+        public static Truth Of(Event e, GeneratorStatusCode code)
+        {
+            EventValues values = e?.Header.Values;
+            if (code == null || values == null || values.Columns.Count == 0) return null;
+            ParticleTable p = e.Particles;
+            var statuses = new int[p.Count];
+            bool any = false;
+            Dictionary<(string, long), int> index = null;
+            foreach (ValueColumn column in values.Columns)
+            {
+                if (!string.Equals(column.Field, StatusField, StringComparison.Ordinal) || column.Of.Length != column.Values.Length) continue;
+                if (index == null)
+                {
+                    index = new Dictionary<(string, long), int>(p.Count);
+                    for (int i = 0; i < p.Count; i++) index[(e.CollectionName(ItemKind.Particle, i), p.Id[i])] = i;
+                }
+                for (int k = 0; k < column.Values.Length; k++)
+                {
+                    ItemKey key = column.Of[k];
+                    if (key.Kind != ItemKind.Particle || !index.TryGetValue((key.Collection, key.Id), out int i)) continue;
+                    statuses[i] = (int)column.Values[k];
+                    any = true;
+                }
+            }
+            if (!any) return null;
+
+            var truth = new Truth { Origins = new GeneratorStatusCode.Origin[p.Count], Slots = new int[p.Count] };
+            var decoded = new bool[p.Count];
+            for (int i = 0; i < p.Count; i++) Decode(truth, code, p, statuses, decoded, i);
+
+            // the collisions: the slots the statuses name, in order; without any, each process one collision
+            var slotOf = new Dictionary<(int Slot, int Class), int>();
+            bool named = false;
+            foreach (GeneratorStatusCode.Origin o in truth.Origins) named |= o.Class > 0 && o.Slot > 0;
+            var sources = new byte[p.Count];
+            for (int i = 0; i < p.Count; i++)
+            {
+                GeneratorStatusCode.Origin o = truth.Origins[i];
+                if (o.IsBackground) sources[i] = (byte)Math.Min(o.Band, 255);
+                if (o.Class <= 0) continue;
+                var key = (named ? o.Slot : 0, o.Class);
+                if (!slotOf.TryGetValue(key, out int slot))
+                {
+                    slot = slotOf.Count + 1;
+                    slotOf[key] = slot;
+                    truth.Processes.Add(code.Name(o));
+                }
+                truth.Slots[i] = slot;
+            }
+            if (truth.Processes.Count == 0 && !Array.Exists(truth.Origins, o => o.IsBackground)) return null;
+            e.SetSources(sources);
+            return truth;
+        }
+
+        // A particle's origin: its own status's, or (made by the simulation, status 0) its parent's.
+        private static void Decode(Truth truth, GeneratorStatusCode code, ParticleTable p, int[] statuses, bool[] decoded, int i)
+        {
+            if (decoded[i]) return;
+            int at = i, guard = 0;
+            var chain = new List<int>();
+            while (!decoded[at] && statuses[at] == 0 && p.Parent[at] >= 0 && p.Parent[at] < p.Count && guard++ < 1024)
+            {
+                chain.Add(at);
+                at = p.Parent[at];
+            }
+            if (!decoded[at])
+            {
+                truth.Origins[at] = code.Decode(statuses[at]);
+                if (truth.Origins[at].Recovered) truth.Recovered++;
+                decoded[at] = true;
+            }
+            foreach (int c in chain)
+            {
+                truth.Origins[c] = truth.Origins[at];
+                truth.Origins[c].Recovered = false;
+                decoded[c] = true;
+            }
+        }
+    }
+}

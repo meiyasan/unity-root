@@ -76,6 +76,11 @@ namespace RootView.Tests
             unnamed.ClassNames = new string[0];
             Assert.AreEqual("class 5", Verdict.Of(e, unnamed).Class);
 
+            // a classifier named: it is said what made the verdict
+            VerdictLayout named = Layout();
+            named.Classifier = "GNN";
+            Assert.AreEqual("Classified by the GNN as DIS (p = 0.87)", Verdict.Of(e, named).Line);
+
             // nothing of it: no verdict, so no label anywhere
             Assert.IsNull(Verdict.Of(e, null), "no layout");
             Assert.IsNull(Verdict.Of(Scored(null), Layout()), "no numbers in the file");

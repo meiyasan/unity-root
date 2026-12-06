@@ -7,12 +7,16 @@
 //        [--types FILE.json ...]                              how an experiment's own types are read
 //        [--values NAME,NAME]                                 the numbers of these collections, as they are
 //        [--source-step N]                                    generator status N*k + s: merged source k's particle of status s
+//        [--statuses]                                         each particle's generator status, as the file has it
 //
 // podio files — EDM4hep (key4hep's common model: npsim, ddsim, k4run, any experiment), and models
 // built on it by an experiment — read with ROOT alone: no podio, EDM4hep or experiment library is
 // loaded. Both of podio's layouts are read: a TTree, where each collection is split and every field is
 // a leaf of its own ("MCParticles.momentum.x"), and an RNTuple, where it is a sub-field
 // ("MCParticles._0.momentum.x") read with ROOT's emulation of classes it has no dictionary for.
+// With --statuses, each particles collection also gives a column of numbers (its name, field
+// "generatorStatus", one per particle, related to it): the generator status as the file has it, for an
+// experiment that writes more than the generator's code there (the process, the collision) to decode.
 // Collections are recognised by the type of their elements, never by their names. EDM4hep's types
 // are known here; an experiment's are mapped to the EDM4hep kind they are read as in a JSON file —
 // share/rootview/podio-types.json beside the executable, then any --types file, later ones winning
@@ -779,6 +783,7 @@ int CmdPodio(const Args &args)
    // Events merged from several sources (a collision and the background laid over it): the merging marks
    // each source's particles by adding k times the step to their generator status. 0: nothing is merged.
    const long long sourceStep = std::max(0LL, std::atoll(OptionValue(args, "--source-step", "0").c_str()));
+   const bool statuses = HasFlag(args, "--statuses");
 
    Writer w;
    w.file = std::fopen(out.c_str(), "wb");
@@ -819,6 +824,9 @@ int CmdPodio(const Args &args)
       std::vector<OutTrack> tracks;
       std::vector<OutLink> links;
       std::map<std::string, Placed> placed;
+      // with --statuses: each particles collection's generator statuses, as the file has them
+      struct OutStatuses { std::string collection; int base; std::vector<double> values; };
+      std::vector<OutStatuses> rawStatuses;
 
       // Older podio numbered collections in order: what MCParticles' own relations carry is its id.
       std::map<int64_t, std::string> idName = nameOfId;
@@ -862,9 +870,11 @@ int CmdPodio(const Args &args)
                px = Leaf(n + ".momentum.x"), py = Leaf(n + ".momentum.y"), pz = Leaf(n + ".momentum.z"),
                pBegin = Leaf(n + ".parents_begin"), pEnd = Leaf(n + ".parents_end"), parents = Leaf("_" + n + "_parents.index");
          const int collection = collectionIndex(n), base = int(particles.size());
+         if (statuses) rawStatuses.push_back({n, base, {}});
          for (int i = 0; i < pdg.Size(); ++i) {
             OutParticle p{};
             int status = int(gen.At(i)), from = 0;
+            if (statuses) rawStatuses.back().values.push_back(double(status));
             if (sourceStep > 0 && status >= sourceStep) {
                from = int(status / sourceStep);
                status = int(status % sourceStep);
@@ -1240,6 +1250,11 @@ int CmdPodio(const Args &args)
          for (OutValues &column : values)
             if (column.collection == n && int(column.values.size()) == size)
                for (int i = 0; i < size; ++i) column.of.push_back(resolve(best, i));
+      }
+      for (OutStatuses &raw : rawStatuses) {
+         OutValues column{raw.collection, "generatorStatus", std::move(raw.values), {}};
+         for (int i = 0; i < int(column.values.size()); ++i) column.of.push_back({kItemParticle, int32_t(raw.base + i)});
+         values.push_back(std::move(column));
       }
       auto keyOf = [&](const ItemRef &r, int32_t &collection, int64_t &id) {
          collection = -1;

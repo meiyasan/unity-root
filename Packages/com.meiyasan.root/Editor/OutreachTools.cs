@@ -223,7 +223,7 @@ namespace RootView.EditorTools
                 using (new EditorGUI.DisabledScope(!look.Caption))
                 {
                     look.Title = EditorGUILayout.TextField("Title", look.Title);
-                    const string Words = "{process} {reconstructed} {runevent} {file} {date} {time} {particles} {hits} {run} {event}";
+                    const string Words = "{process} {reconstructed} {kinematics} {beams} {runevent} {file} {date} {time} {particles} {hits} {run} {event}";
                     PanelStyle.ValueRow("Lines", Words, "The caption's lines below the title. Words in braces are replaced by the event's: " + Words);
                     // as tall as its lines, and one more to type in: none cut at its foot
                     float lines = EditorStyles.textArea.CalcHeight(new GUIContent((look.Lines ?? string.Empty) + "\n "), Mathf.Max(60f, PanelStyle.LineWidth - 8f));

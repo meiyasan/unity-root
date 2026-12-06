@@ -601,7 +601,7 @@ namespace RootView.Rendering
         protected virtual void OnValidate()
         {
             ForgetCommandIfDefault();
-            if (isActiveAndEnabled) RootView.Physics.Verdict.Layout = Classifier; // its names as just edited
+            if (isActiveAndEnabled) { RootView.Physics.Verdict.Layout = Classifier; RootView.Physics.Truth.Code = StatusCode; RootView.Physics.Kinematics.ClassesOf = ClassesOf; } // its names as just edited
         }
 
         /// <summary>
@@ -788,16 +788,36 @@ namespace RootView.Rendering
         /// </summary>
         public virtual RootView.Physics.VerdictLayout Classifier => null;
 
+        /// <summary>
+        /// What the experiment writes into each particle's generator status beyond the generator's own code:
+        /// the process it comes from, the collision of the frame, the band of background
+        /// (<see cref="RootView.Physics.GeneratorStatusCode"/>). The ground truth of each event, shown beside what
+        /// the reconstruction made of it. Null: the status is the generator's code alone (and the background, if
+        /// any, is told apart by <see cref="SourceStatusStep"/>).
+        /// </summary>
+        public virtual RootView.Physics.GeneratorStatusCode StatusCode => null;
+
+        /// <summary>
+        /// The experiment's classes of physics a collision of these true kinematics can be (its Q², a charged
+        /// or neutral current, a hadron come out whole: <see cref="RootView.Physics.Kinematics"/>), named beside
+        /// the process when nothing else says it. None: the process is said alone.
+        /// </summary>
+        public virtual IReadOnlyList<string> ClassesOf(RootView.Physics.Kinematics kinematics) => null;
+
         protected virtual void OnEnable()
         {
             RootView.Physics.RecoQuality.NoiseIn = HoldsNoise;
             RootView.Physics.Verdict.Layout = Classifier;
+            RootView.Physics.Truth.Code = StatusCode;
+            RootView.Physics.Kinematics.ClassesOf = ClassesOf;
         }
 
         protected virtual void OnDisable()
         {
             if (RootView.Physics.RecoQuality.NoiseIn == (Func<string, bool>)HoldsNoise) RootView.Physics.RecoQuality.NoiseIn = null;
+            if (RootView.Physics.Kinematics.ClassesOf == (Func<RootView.Physics.Kinematics, IReadOnlyList<string>>)ClassesOf) RootView.Physics.Kinematics.ClassesOf = null;
             RootView.Physics.Verdict.Layout = null;
+            RootView.Physics.Truth.Code = null;
         }
 
         /// <summary>Why <see cref="Reconstruction"/> gives nothing, for the user.</summary>

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using RootView.EditorTools;
+using RootView.Physics;
 using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
@@ -52,6 +53,41 @@ namespace EIC.Tests
             string line = CommandTemplate.Expand(template, display.Placeholders(Output), out string problem);
             Assert.That(problem, Is.Null);
             return line;
+        }
+
+        [Test]
+        public void TheCampaignsStatusesSayTheirProcessEvenAfterNpsimKeptTheirLow16Bits()
+        {
+            GeneratorStatusCode code = EICEventDisplay.Campaign;
+            // what npsim wrote of them, from DD4hep's report of the truncation
+            Assert.That(code.Name(code.Decode(4465)), Is.EqualTo("ddis"), "70001");
+            Assert.That(code.Name(code.Decode(8929)), Is.EqualTo("tcs"), "140001");
+            Assert.That(code.Name(code.Decode(3393)), Is.EqualTo("upsilon"), "200001");
+            Assert.That(code.Name(code.Decode(63393)), Is.EqualTo("photoprod"), "260001");
+            Assert.That(code.Name(code.Decode(10001)), Is.EqualTo("ncdisq1"), "below the limit, as it was");
+            Assert.That(code.Name(code.Decode(60001)), Is.EqualTo("ccdisq1000"));
+            // the background, in its bands
+            Assert.That(code.Name(code.Decode(3001)), Is.EqualTo("electron beam gas"));
+            Assert.That(code.Name(code.Decode(6001)), Is.EqualTo("proton beam gas"));
+            Assert.That(code.Name(code.Decode(1001)), Is.EqualTo("noise"), "what timeframe_builder lays over the simulation here");
+            Assert.That(code.Decode(3001).IsBackground, Is.True);
+            // a plain generator's file: nothing said
+            Assert.That(code.Decode(1).Known, Is.False);
+            Assert.That(code.Decode(4).Known, Is.False);
+        }
+
+        [Test]
+        public void ACollisionsTrueQ2SaysWhichOfTheCampaignsClassesItCanBe()
+        {
+            IReadOnlyList<string> Of(double q2, bool cc = false, bool whole = false) =>
+                EICEventDisplay.CampaignClasses(new Kinematics { Q2 = q2, ChargedCurrent = cc, HadronWhole = whole });
+            Assert.That(Of(7.4), Is.EqualTo(new[] { "ncdisq1" }));
+            Assert.That(Of(50), Is.EqualTo(new[] { "ncdisq1", "ncdisq10" }), "the samples overlap: both said");
+            Assert.That(Of(2000), Is.EqualTo(new[] { "ncdisq1", "ncdisq10", "ncdisq100", "ncdisq1000" }));
+            Assert.That(Of(0.3), Is.EqualTo(new[] { "photoprod" }));
+            Assert.That(Of(500, cc: true), Is.EqualTo(new[] { "ccdisq100" }));
+            Assert.That(Of(50, cc: true), Is.Empty);
+            Assert.That(Of(50, whole: true), Is.Empty, "exclusive or diffractive: not told by Q² alone");
         }
 
         [Test]

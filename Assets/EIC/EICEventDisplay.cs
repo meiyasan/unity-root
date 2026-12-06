@@ -47,6 +47,22 @@ namespace EIC
 
         public override string Experiment => "EIC";
 
+        // The streaming-readout campaign's classes (the GNN's classes too), by their number: 0 the background,
+        // then the processes of physics, each the directory name of its samples.
+        private static readonly string[] Classes =
+        {
+            "background", "ncdisq1", "ncdisq10", "ncdisq100", "ncdisq1000", "ccdisq100", "ccdisq1000", "ddis", "dvcs", "ddvcs",
+            "dvmp", "dempq3to10", "dempq10to20", "dempq20to35", "tcs", "jpsi", "jpsiphoto", "urho", "cohrho", "upi0",
+            "upsilon", "mesonsf", "cohphi", "rho", "spectroscopy", "omega", "photoprod",
+        };
+
+        // The background's sources, by their band of 1000: the noise timeframe_builder lays over the
+        // simulation here (StatusStep), then the machine's (synchrotron radiation 2000 … hadron beam gas 6000).
+        private static readonly string[] Bands =
+        {
+            "noise", "synchrotron radiation", "electron beam gas", "Coulomb", "Touschek", "proton beam gas",
+        };
+
         // The event builder's candidate GNN (vendor/sro-gnn, CandidateGNN_factory in EICrecon's event
         // builder): its class of physics for each candidate, and its collision for each hit. Kept here
         // rather than as settings of the display, so that a saved setup does not change with them.
@@ -59,15 +75,58 @@ namespace EIC
         //   CandidateGNNSegmentation    one element per hit, related to its hit, with the hit's slot
         //                               (0 reject, 1, 2, 3+) as its one field (or named in SlotField);
         //                               plain numbers in the order of the hits of SegmentationHits.
-        // The class names are the model's, in its order (the JSON sidecar of
-        // share/models/candidate-gnn-*.json lists them); without them a class is shown by its number.
+        // The class names are the 27 of the SRO campaign (Classes), by their number, 0 the background:
+        // assumed to be the model's order too (the JSON sidecar of share/models/candidate-gnn-*.json would say).
         private static readonly VerdictLayout CandidateGNN = new VerdictLayout
         {
-            ClassCollection = "CandidateGNNClassification", ClassField = "", ProbabilityField = "", ClassNames = new string[0],
+            Classifier = "GNN",
+            ClassCollection = "CandidateGNNClassification", ClassField = "", ProbabilityField = "", ClassNames = Classes,
             SegmentationCollection = "CandidateGNNSegmentation", SlotField = "", SegmentationHits = new string[0],
         };
 
         public override VerdictLayout Classifier => CandidateGNN;
+
+        /// <summary>
+        /// The streaming-readout campaign's ground truth, in each particle's generator status: its code
+        /// + 10 000 × its class + 1 000 000 × its collision of the frame (the background's sources in bands
+        /// of 1000 within class 0). npsim keeps the status in 16 bits (DD4hep's Geant4Particle::genStatus),
+        /// so a file it wrote holds it modulo 65 536: recovered as the one value of the scheme it can come
+        /// from (a generator's codes: HepMC's and Pythia's to 200, RAPGAP's 999; with them there is only one).
+        /// A collision is not recovered (the campaign's files never said one); each process is then
+        /// a collision of its own.
+        /// </summary>
+        public static readonly GeneratorStatusCode Campaign = new GeneratorStatusCode
+        {
+            ClassStep = 10000, SlotStep = 1000000, BandStep = StatusStep, LargestCode = 200, MoreCodes = new[] { 999 }, Through16Bits = true,
+            ClassNames = Classes, BandNames = Bands,
+        };
+
+        public override GeneratorStatusCode StatusCode => Campaign;
+
+        /// <summary>
+        /// The campaign's classes of deep inelastic scattering a collision's true kinematics fall in, by the
+        /// least Q² of each class's samples (its name: ncdisq10 from 10 GeV²). The samples overlap, so a
+        /// collision of Q² 50 GeV² can be of ncdisq1 or ncdisq10: both are said. Under 1 GeV², photoproduction.
+        /// A hadron come out whole (exclusive or diffractive: ddis, dvcs, dvmp, tcs…) is not told by its
+        /// kinematics alone: none is said.
+        /// </summary>
+        public static IReadOnlyList<string> CampaignClasses(Kinematics k)
+        {
+            var classes = new List<string>();
+            if (k == null || k.HadronWhole) return classes;
+            if (k.ChargedCurrent)
+            {
+                if (k.Q2 >= 100) classes.Add("ccdisq100");
+                if (k.Q2 >= 1000) classes.Add("ccdisq1000");
+                return classes;
+            }
+            if (k.Q2 < Kinematics.PhotoproductionQ2) classes.Add("photoprod");
+            foreach (int least in new[] { 1, 10, 100, 1000 })
+                if (k.Q2 >= least) classes.Add("ncdisq" + least);
+            return classes;
+        }
+
+        public override IReadOnlyList<string> ClassesOf(Kinematics k) => CampaignClasses(k);
         public override string EventFile => SimulationFile;
 
         // The collisions Fire takes: the scene's event file, EICrecon's output of deep inelastic

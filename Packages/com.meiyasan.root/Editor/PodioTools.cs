@@ -75,12 +75,27 @@ namespace RootView.EditorTools
             return words;
         }
 
-        // "--source-step N": how the scene's experiment marks what its chain merges into an event
-        // (EventDisplay.SourceStatusStep), for the reader to tell the background apart; none if it merges nothing.
+        // "--statuses": the particles' generator statuses as the file has them, when the scene's experiment
+        // says what else they hold (EventDisplay.StatusCode: the process, the collision, the band of background),
+        // decoded here (Truth) rather than by the reader. Otherwise "--source-step N": how its chain marks what it
+        // merges into an event (EventDisplay.SourceStatusStep), for the reader to tell the background apart;
+        // none if it merges nothing.
         private static IEnumerable<string> SourceArguments()
         {
-            int step = RootView.Rendering.EventDisplay.OfActiveScene()?.SourceStatusStep ?? 0;
+            RootView.Rendering.EventDisplay display = RootView.Rendering.EventDisplay.OfActiveScene();
+            if (display?.StatusCode != null) return new[] { "--statuses" };
+            int step = display?.SourceStatusStep ?? 0;
             return step > 0 ? new[] { "--source-step", step.ToString(CultureInfo.InvariantCulture) } : new string[0];
+        }
+
+        // Events as read, their particles' statuses decoded with the scene's experiment's scheme (Truth): the
+        // background told apart by its band, before anything is drawn of them.
+        private static List<Event> Decoded(List<Event> events)
+        {
+            RootView.Physics.GeneratorStatusCode code = RootView.Rendering.EventDisplay.OfActiveScene()?.StatusCode;
+            if (code != null)
+                foreach (Event one in events) RootView.Physics.Truth.Of(one, code);
+            return events;
         }
 
         // "--values A,B": the collections where the scene's experiment says its reconstruction writes
@@ -358,7 +373,7 @@ namespace RootView.EditorTools
                 if (!result.Ok) { problem = "The event file could not be read: " + result.Error; return null; }
                 var made = new List<Event>();
                 IField field = FieldTools.Current;
-                foreach (Event one in EventIO.Load(path))
+                foreach (Event one in Decoded(EventIO.Load(path)))
                 {
                     // the generation alone: the file's simulation is what Fire makes again, and its
                     // reconstruction belongs to the simulation left behind
@@ -389,12 +404,13 @@ namespace RootView.EditorTools
             var words = new List<string> { "podio", file };
             words.AddRange(TypesArguments());
             words.AddRange(ValuesArguments());
+            words.AddRange(SourceArguments());
             words.AddRange(new[] { "--first", first.ToString(number), "--count", count.ToString(number), "--out", path });
             try
             {
                 BridgeResult result = Toolchain.RunBridge(words.ToArray());
                 if (!result.Ok) { problem = Path.GetFileName(file) + " could not be read: " + result.Error; return null; }
-                return EventIO.Load(path);
+                return Decoded(EventIO.Load(path));
             }
             finally
             {
@@ -552,7 +568,7 @@ namespace RootView.EditorTools
                     Debug.LogWarning("RootView: " + Status + "\n" + result.Stderr);
                     return;
                 }
-                List<Event> read = EventIO.Load(output);
+                List<Event> read = Decoded(EventIO.Load(output));
                 var before = new List<Event>(EventPlayer.Events);
                 if (readInPlace && read.Count > 0)
                 {

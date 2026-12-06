@@ -286,6 +286,38 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void TheParticlesStatusesAreGivenAsTheFileHasThemForAnExperimentToDecode()
+        {
+            Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
+            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("podioStatuses") ?? false, "this bridge does not give the statuses");
+            string why = MakeSamples();
+            Assume.That(why, Is.Null, why);
+            var files = new List<string> { TreeSample };
+            if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
+            foreach (string file in files)
+            {
+                Event e = ReadAll(file, out _, "--statuses")[1];
+                Assert.That(e.HasBackground, Is.False, file + ": nothing decoded by the reader");
+                ValueColumn statuses = null;
+                foreach (ValueColumn c in e.Header.Values.Columns)
+                    if (c.Field == Truth.StatusField) statuses = c;
+                Assert.That(statuses, Is.Not.Null, file);
+                Assert.That(statuses.Values.Length, Is.EqualTo(e.Particles.Count), file + ": one a particle");
+                Assert.That(statuses.Of[3], Is.EqualTo(ItemKey.Of(e, ItemKind.Particle, 3)), file + ": related to its particle");
+                Assert.That((statuses.Values[3], statuses.Values[4], statuses.Values[5]), Is.EqualTo((1001.0, 1000.0, 2001.0)), file + ": source 1's particle of status 1, of status 0, source 2's");
+
+                // decoded as bands of background: what the reader's step made of them
+                var code = new GeneratorStatusCode { BandStep = 1000, BandNames = new[] { "first", "second" } };
+                Truth truth = Truth.Of(e, code);
+                Assert.That(truth, Is.Not.Null, file);
+                Assert.That(e.Particles.Source.ToArray(), Is.EqualTo(new byte[] { 0, 0, 0, 1, 1, 2, 2 }), file + ": what the particles of a band made is that band's too");
+                Assert.That(e.BackgroundParticles, Is.EqualTo(4), file);
+                Assert.That(code.Name(truth.Origins[6]), Is.EqualTo("second"), file);
+                Assert.That(truth.HasProcess, Is.False, file + ": no class of process in this scheme");
+            }
+        }
+
+        [Test]
         public void AnRNTupleFileIsReadAsTheSameTTreeFile()
         {
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");

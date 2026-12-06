@@ -773,7 +773,8 @@ namespace RootView.EditorTools
         {
             if (one == null || one.IsEmpty) return string.Empty;
             var parts = new List<string>();
-            if (!string.IsNullOrEmpty(one.Header.Process)) parts.Add("Process: " + one.Header.Process);
+            string process = Truth.ProcessLine(one);
+            if (process.Length > 0) parts.Add(process);
             string verdict = Verdict.Of(one)?.Line ?? string.Empty;
             if (verdict.Length > 0) parts.Add(verdict);
             return string.Join("  ·  ", parts);

@@ -258,6 +258,11 @@ namespace RootView.Rendering
             // per collision of the reconstructed hits, grey for what it rejected.
             Verdict verdict = Verdict.Of(current);
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
+            // The ground truth's collisions, when the particles' statuses say their process (Truth): the
+            // simulated hits in the colour of their collision, the background's grey, as the reconstructed
+            // ones are by the reconstruction's segmentation.
+            Truth truth = Truth.Of(current);
+            if (truth != null && !truth.HasProcess) truth = null;
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -284,7 +289,8 @@ namespace RootView.Rendering
                 }
                 if (ColourOverride.a > 0) colour = ColourOverride;
                 // the collision a reconstructed hit was put in (rejected: grey); a hit the segmentation does not hold keeps its colour
-                int slot = verdict != null && table.Stage[i] == Stage.Reconstruction ? verdict.SlotOf(current, i) : -1;
+                int slot = table.Stage[i] == Stage.Reconstruction ? (verdict != null ? verdict.SlotOf(current, i) : -1)
+                    : truth != null ? truth.SlotOfHit(current, i) : -1;
                 bool missed = false;
                 if (quality != null)
                 {

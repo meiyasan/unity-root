@@ -25,6 +25,9 @@ namespace RootView.Physics
     [Serializable]
     public sealed class VerdictLayout
     {
+        /// <summary>What makes the verdict, as the public is told it ("GNN": "Classified by the GNN as …"); empty: "Reconstructed as …".</summary>
+        public string Classifier = string.Empty;
+
         public string ClassCollection = string.Empty;
         public string ClassField = string.Empty;
         public string ProbabilityField = string.Empty;
@@ -57,6 +60,8 @@ namespace RootView.Physics
 
         /// <summary>The class the event was taken for; empty if the file says none.</summary>
         public string Class = string.Empty;
+        /// <summary>What took it for that (<see cref="VerdictLayout.Classifier"/>); empty if not said.</summary>
+        public string By = string.Empty;
         /// <summary>Its probability, 0 to 1; NaN if not known.</summary>
         public double Probability = double.NaN;
         /// <summary>The collision each hit was put in: 0 rejected, 1, 2, 3…; a hit not in it was not segmented.</summary>
@@ -65,9 +70,10 @@ namespace RootView.Physics
         public bool HasClass => Class.Length > 0;
         public bool HasSegmentation => Slots.Count > 0;
 
-        /// <summary>"Reconstructed as: DIS (p = 0.87)"; empty without a class.</summary>
+        /// <summary>"Classified by the GNN as DIS (p = 0.87)", or without a classifier named "Reconstructed as: DIS (p = 0.87)"; empty without a class.</summary>
         public string Line => !HasClass ? string.Empty
-            : "Reconstructed as: " + Class + (double.IsNaN(Probability) ? string.Empty : " (p = " + Probability.ToString("0.00", CultureInfo.InvariantCulture) + ")");
+            : (By.Length > 0 ? "Classified by the " + By + " as " : "Reconstructed as: ") + Class
+              + (double.IsNaN(Probability) ? string.Empty : " (p = " + Probability.ToString("0.00", CultureInfo.InvariantCulture) + ")");
 
         private static Event lastEvent;
         private static VerdictLayout lastLayout;
@@ -87,7 +93,7 @@ namespace RootView.Physics
         {
             EventValues values = e?.Header.Values;
             if (layout == null || values == null || values.Columns.Count == 0) return null;
-            var verdict = new Verdict();
+            var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
             ReadClass(values, layout, verdict);
             ReadSegmentation(e, values, layout, verdict);
             return verdict.HasClass || verdict.HasSegmentation ? verdict : null;

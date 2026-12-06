@@ -1,0 +1,159 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using RootView.Physics;
+using Event = RootView.Physics.Event;
+
+namespace RootView.Tests
+{
+    /// <summary>
+    /// The ground truth an experiment writes into its particles' generator statuses: the process and the
+    /// collision of each particle, the background's bands, recovered when the status went through a 16-bit
+    /// field; the event's processes, its background, and its hits' collisions.
+    /// </summary>
+    public sealed class TruthTests
+    {
+        // code + 100 × class + 10 000 × slot; background in bands of 10 within class 0; three classes of physics
+        private static GeneratorStatusCode Small(bool through16Bits = false) => new GeneratorStatusCode
+        {
+            ClassStep = 100, SlotStep = 10000, BandStep = 10, LargestCode = 9, Through16Bits = through16Bits,
+            ClassNames = new[] { "background", "alpha", "beta", "gamma" }, BandNames = new[] { "band one", "band two" },
+        };
+
+        // A scheme as wide as a real one: codes to 200 and 999, class × 10 000 up to 26, bands of 1000.
+        private static GeneratorStatusCode Wide()
+        {
+            var names = new string[27];
+            for (int i = 0; i < names.Length; i++) names[i] = "c" + i;
+            return new GeneratorStatusCode
+            {
+                ClassStep = 10000, SlotStep = 1000000, BandStep = 1000, LargestCode = 200, MoreCodes = new[] { 999 }, Through16Bits = true,
+                ClassNames = names, BandNames = new[] { "b1", "b2", "b3", "b4", "b5", "b6" },
+            };
+        }
+
+        [Test]
+        public void AStatusSaysItsClassBandSlotAndCode()
+        {
+            GeneratorStatusCode code = Small();
+            GeneratorStatusCode.Origin o = code.Decode(20201);
+            Assert.That((o.Slot, o.Class, o.Band, o.Code), Is.EqualTo((2, 2, 0, 1)));
+            Assert.That(code.Name(o), Is.EqualTo("beta"));
+            o = code.Decode(21);
+            Assert.That((o.Class, o.Band, o.Code, o.IsBackground), Is.EqualTo((0, 2, 1, true)));
+            Assert.That(code.Name(o), Is.EqualTo("band two"));
+            o = code.Decode(4);
+            Assert.That((o.Known, code.Name(o)), Is.EqualTo((false, "")), "the generator's own code: nothing said");
+            Assert.That(code.Decode(0).Known, Is.False, "made by the simulation");
+        }
+
+        [Test]
+        public void AStatusThatLostItsHighBitsIsRecoveredAsTheOneValueItCanComeFrom()
+        {
+            GeneratorStatusCode code = Wide();
+            // 200001 % 65536 = 3393: not band 3's code 393, but class 20's code 1
+            GeneratorStatusCode.Origin o = code.Decode(200001 % 65536);
+            Assert.That((o.Class, o.Code, o.Recovered), Is.EqualTo((20, 1, true)));
+            Assert.That(code.Decode(70001 % 65536).Class, Is.EqualTo(7));
+            Assert.That(code.Decode(260001 % 65536).Class, Is.EqualTo(26));
+            Assert.That(code.Decode(260999 % 65536).Class, Is.EqualTo(26), "the largest value of the scheme");
+            Assert.That(code.Decode(70999 % 65536).Class, Is.EqualTo(7), "5463: band 5 would leave 463, no generator's code");
+            // what never went over stays as it is
+            o = code.Decode(3001);
+            Assert.That((o.Class, o.Band, o.Code, o.Recovered), Is.EqualTo((0, 3, 1, false)));
+            Assert.That(code.Decode(10001).Class, Is.EqualTo(1));
+            Assert.That(code.Decode(1).Known, Is.False);
+            Assert.That(code.Decode(999).Known, Is.False, "a generator's large code of its own");
+            // every value of the scheme comes back as itself
+            for (int c = 1; c <= 26; c++)
+                for (int s = 0; s <= 1000; s++)
+                {
+                    if (s > 200 && s != 999) continue;
+                    if (s == 0 && c == 0) continue;
+                    GeneratorStatusCode.Origin back = code.Decode((10000 * c + s) % 65536);
+                    Assert.That((back.Class, back.Code), Is.EqualTo((c, s)), $"class {c}, code {s}");
+                }
+            for (int b = 1; b <= 6; b++)
+                for (int s = 0; s <= 1000; s++)
+                {
+                    if (s > 200 && s != 999) continue;
+                    GeneratorStatusCode.Origin back = code.Decode(1000 * b + s);
+                    Assert.That((back.Class, back.Band, back.Code), Is.EqualTo((0, b, s)), $"band {b}, code {s}");
+                }
+            // a status written whole keeps its collision
+            o = code.Decode(2 * 1000000 + 140001);
+            Assert.That((o.Slot, o.Class, o.Code), Is.EqualTo((2, 14, 1)));
+        }
+
+        // Two collisions of the frame and a band of background, each a particle and what the simulation
+        // made of it (status 0), and a hit of each.
+        private static Event Frame(params int[] statuses)
+        {
+            var b = new EventBuilder();
+            var of = new List<ItemKey>();
+            var values = new List<double>();
+            for (int i = 0; i < statuses.Length; i++)
+            {
+                b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Id = 2 * i, Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+                b.Add(new Particle { Stage = Stage.Simulation, Collection = "MCParticles", Id = 2 * i + 1, Pdg = 11, Charge = -1, Status = ParticleStatus.Secondary, Momentum = new Vec3(0, 1, 0), Parent = 2 * i });
+                b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerHits", Id = i, Position = new Vec3(10, i, 0), Energy = 1e-4, Particle = 2 * i + 1 });
+                of.Add(new ItemKey(ItemKind.Particle, "MCParticles", 2 * i));
+                of.Add(new ItemKey(ItemKind.Particle, "MCParticles", 2 * i + 1));
+                values.Add(statuses[i]);
+                values.Add(0);
+            }
+            b.Header = new EventHeader { Source = "frame.root", Values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "MCParticles", Field = Truth.StatusField, Values = values.ToArray(), Of = of.ToArray() } }) };
+            return b.Build();
+        }
+
+        [Test]
+        public void TheEventsProcessesAreItsCollisionsAndItsBackgroundIsToldApart()
+        {
+            GeneratorStatusCode code = Small();
+            Event e = Frame(10101, 20301, 11);
+            Truth truth = Truth.Of(e, code);
+            Assert.That(truth.Processes, Is.EqualTo(new[] { "alpha", "gamma" }));
+            Assert.That(truth.Line, Is.EqualTo("Processes: alpha · gamma"));
+            Assert.That(truth.Slots, Is.EqualTo(new[] { 1, 1, 2, 2, 0, 0 }), "what the simulation made is its parent's");
+            Assert.That(e.Particles.Source.ToArray(), Is.EqualTo(new byte[] { 0, 0, 0, 0, 1, 1 }), "the band of background is its source");
+            Assert.That(e.BackgroundParticles, Is.EqualTo(2));
+            Assert.That(new[] { truth.SlotOfHit(e, 0), truth.SlotOfHit(e, 1), truth.SlotOfHit(e, 2) }, Is.EqualTo(new[] { 1, 2, 0 }));
+
+            // without collisions said, each process is one
+            e = Frame(201, 301, 201);
+            truth = Truth.Of(e, code);
+            Assert.That(truth.Line, Is.EqualTo("Processes: beta · gamma"));
+            Assert.That(truth.Slots, Is.EqualTo(new[] { 1, 1, 2, 2, 1, 1 }));
+            Assert.That(Truth.Of(Frame(201), code).Line, Is.EqualTo("Process: beta"));
+        }
+
+        [Test]
+        public void AnEventWhoseStatusesSayNothingHasNoTruth()
+        {
+            Assert.That(Truth.Of(Frame(1, 2), Small()), Is.Null, "the generator's own codes");
+            Assert.That(Truth.Of(Frame(201), null), Is.Null, "no scheme");
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Status = ParticleStatus.Primary, Parent = -1 });
+            Assert.That(Truth.Of(b.Build(), Small()), Is.Null, "no statuses read");
+        }
+
+        [Test]
+        public void TheProcessLineIsTheFilesElseTheStatuses()
+        {
+            GeneratorStatusCode before = Truth.Code;
+            try
+            {
+                Truth.Code = Small();
+                Assert.That(Truth.ProcessLine(Frame(201)), Is.EqualTo("Process: beta"));
+                Event named = Frame(201);
+                var header = named.Header;
+                Assert.That(Truth.ProcessLine(new EventBuilder { Header = new EventHeader { Process = "DIS" } }.Build()), Is.EqualTo("Process: DIS"));
+                Truth.Code = null;
+                Assert.That(Truth.ProcessLine(Frame(201)), Is.Empty);
+            }
+            finally
+            {
+                Truth.Code = before;
+            }
+        }
+    }
+}

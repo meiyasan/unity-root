@@ -82,8 +82,8 @@ namespace RootView.Rendering
 
         public bool Caption = true;
         public string Title = string.Empty;
-        [Tooltip("One line each. {process} {reconstructed} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title; without {reconstructed}, what the reconstruction took the event for goes under the process.")]
-        [TextArea(2, 6)] public string Lines = "{process}\n{reconstructed}\n{runevent}\n{date}\n{file}";
+        [Tooltip("One line each. {process} {reconstructed} {kinematics} {beams} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title; without {reconstructed}, what the reconstruction took the event for goes under the process; without {kinematics} or {beams}, the collision's Q², x, y and its beams go under them.")]
+        [TextArea(2, 6)] public string Lines = "{process}\n{reconstructed}\n{kinematics}\n{beams}\n{runevent}\n{date}\n{file}";
         [Tooltip("The process named when the event does not name one.")]
         public string Process = string.Empty;
         public CaptionCorner Corner = CaptionCorner.TopLeft;
@@ -431,10 +431,13 @@ namespace RootView.Rendering
             var lines = new List<string>();
             EventHeader header = shown != null ? shown.Header : default;
             bool any = shown != null && !shown.IsEmpty;
-            string process = any && !string.IsNullOrEmpty(header.Process) ? header.Process : look.Process ?? string.Empty;
-            if (process.Length > 0) process = "Process: " + process;
+            // what the event's file names, else what its particles' statuses say (Truth), else the look's own
+            string process = any ? Truth.ProcessLine(shown) : string.Empty;
+            if (process.Length == 0 && !string.IsNullOrEmpty(look.Process)) process = "Process: " + look.Process;
             // what the experiment's reconstruction took it for, when its file says (a classifier's verdict)
             string reconstructed = any ? Verdict.Of(shown)?.Line ?? string.Empty : string.Empty;
+            // the collision's true kinematics and beams, from the generator's record (none for a particle gun)
+            Kinematics kinematics = any ? Kinematics.Of(shown) : null;
             string file = any ? header.Source ?? string.Empty : string.Empty;
             if (file.IndexOf('/') >= 0 || file.IndexOf('\\') >= 0) file = Path.GetFileName(file);
             long number = header.Number != 0 ? header.Number : header.Entry;
@@ -451,6 +454,7 @@ namespace RootView.Rendering
                 { "{event}", eventNumber }, { "{file}", file }, { "{date}", date }, { "{time}", time },
                 { "{particles}", any ? shown.Particles.Count + " particles" : string.Empty }, { "{hits}", any && shown.Hits.Count > 0 ? shown.Hits.Count + " hits" : string.Empty },
                 { "{view}", view }, { "{reconstructed}", reconstructed },
+                { "{kinematics}", kinematics?.Line ?? string.Empty }, { "{beams}", kinematics?.Beams ?? string.Empty },
             };
             string text = look.Lines ?? string.Empty;
             // How the detector is shown is said under the title unless the lines place it themselves:
@@ -462,6 +466,14 @@ namespace RootView.Rendering
                 int at = text.IndexOf("{process}", StringComparison.Ordinal);
                 int end = at < 0 ? -1 : text.IndexOf('\n', at);
                 text = at < 0 ? "{reconstructed}\n" + text : end < 0 ? text + "\n{reconstructed}" : text.Insert(end + 1, "{reconstructed}\n");
+            }
+            // Lines written before the kinematics were worked out: they go under the process and the verdict.
+            if (text.IndexOf("{kinematics}", StringComparison.Ordinal) < 0 && text.IndexOf("{beams}", StringComparison.Ordinal) < 0 && kinematics != null)
+            {
+                int at = Math.Max(text.IndexOf("{process}", StringComparison.Ordinal), text.IndexOf("{reconstructed}", StringComparison.Ordinal));
+                int end = at < 0 ? -1 : text.IndexOf('\n', at);
+                const string Block = "{kinematics}\n{beams}";
+                text = at < 0 ? Block + "\n" + text : end < 0 ? text + "\n" + Block : text.Insert(end + 1, Block + "\n");
             }
             foreach (string raw in text.Replace("\r", string.Empty).Split('\n'))
             {

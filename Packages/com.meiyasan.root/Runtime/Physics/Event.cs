@@ -260,6 +260,9 @@ namespace RootView.Physics
         /// <summary>Whether particle <paramref name="i"/> was merged into the event from another source (background).</summary>
         public bool IsBackground(int i) => i >= 0 && i < source.Length && source[i] > 0;
 
+        // Where a particle comes from, as decoded after the event was read (Truth): before anyone draws it.
+        internal void SetSource(int i, byte value) => source[i] = value;
+
         internal static ParticleTable From(List<Particle> rows, CollectionNames names)
         {
             var t = new ParticleTable();
@@ -595,9 +598,22 @@ namespace RootView.Physics
         public void FreeClock() => windowed = false;
 
         /// <summary>How many of its particles were merged into it from other sources (background).</summary>
-        public int BackgroundParticles { get; }
+        public int BackgroundParticles { get; private set; }
         /// <summary>Whether anything was merged into the event from another source.</summary>
         public bool HasBackground => BackgroundParticles > 0;
+
+        private void CountBackground()
+        {
+            BackgroundParticles = 0;
+            foreach (byte from in Particles.Source) if (from > 0) BackgroundParticles++;
+        }
+
+        /// <summary>Sets where each particle comes from (<see cref="Particle.Source"/>), as decoded from what the file says of it.</summary>
+        internal void SetSources(byte[] sources)
+        {
+            for (int i = 0; i < sources.Length && i < Particles.Count; i++) Particles.SetSource(i, sources[i]);
+            CountBackground();
+        }
 
         public bool IsEmpty => ItemCount == 0;
         public int ItemCount => Particles.Count + TrackPoints.Count + Hits.Count + Clusters.Count + Tracks.Count + Links.Count;
@@ -613,7 +629,7 @@ namespace RootView.Physics
             Tracks = tracks;
             Links = links;
             Collections = collections;
-            foreach (byte from in particles.Source) if (from > 0) BackgroundParticles++;
+            CountBackground();
 
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             Extend(trackPoints.Time, ref min, ref max);

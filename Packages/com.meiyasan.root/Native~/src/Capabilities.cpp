@@ -34,6 +34,7 @@ int CmdCapabilities(const Args &)
    features["raycastSpheres"] = true; // raycast --spheres: the reference for cut objects
    features["raycastCutDepth"] = true; // raycast --cut-depth: the reference for the camera's cut
    features["podioSources"] = true; // podio --source-step N: the particles of sources merged into an event told apart
+   features["podioStatuses"] = true; // podio --statuses: each particle's generator status as the file has it, as numbers
 
    Json commands = Json::array();
    for (const Command &command : Commands())
