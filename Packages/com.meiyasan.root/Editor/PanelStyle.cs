@@ -171,31 +171,118 @@ namespace RootView.EditorTools
 
         private static GUIStyle sectionTitle;
 
+        /// <summary>What a section's bar was asked: nothing, to open or fold, to be the one open, or to draw or leave out what it stands for.</summary>
+        public enum BarAsked { Nothing, Fold, Alone, Display }
+
+        private static GUIStyle sectionSummary, sectionGroup, barButton;
+        private static GUIContent eyeOpen, eyeShut;
+
+        // The editor's own eye, open and shut (the Hierarchy's "shown in the scene"), for its skin; a sign where this Unity has none.
+        private static GUIContent Eye(bool open)
+        {
+            if (eyeOpen == null)
+            {
+                Texture Find(string name) => EditorGUIUtility.FindTexture((EditorGUIUtility.isProSkin ? "d_" : "") + name) ?? EditorGUIUtility.FindTexture(name);
+                Texture shown = Find("scenevis_visible_hover"), hidden = Find("scenevis_hidden_hover");
+                eyeOpen = shown != null ? new GUIContent(shown) : new GUIContent("●");
+                eyeShut = hidden != null ? new GUIContent(hidden) : new GUIContent("○");
+            }
+            return open ? eyeOpen : eyeShut;
+        }
+
         /// <summary>
-        /// A window's section, as its title across the window: a click opens or folds it. Returns whether
-        /// it is open now; <paramref name="alone"/> is true on an Alt click (that section alone).
+        /// A window's section, as a bar across the window: a fold arrow and its title; at their right a line
+        /// saying how the section stands (<paramref name="summary"/>: grey, cut at its edge, whole in its
+        /// tooltip), read whether the section is open or folded; and at the far right, where the section stands
+        /// for something drawn in the scene, its display button (<paramref name="displayed"/>: an eye, open
+        /// while it is drawn; null: no button). A click on the bar opens or folds it, an Alt click asks for it alone.
         /// </summary>
-        public static bool Section(bool open, GUIContent title, out bool alone, out Rect bar)
+        public static BarAsked SectionBar(bool open, GUIContent title, string summary, bool? displayed, string displayTip, out Rect bar)
         {
             if (sectionTitle == null) sectionTitle = new GUIStyle(EditorStyles.boldLabel) { fontSize = EditorStyles.label.fontSize, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(22, 4, 0, 0) };
-            alone = false;
+            if (sectionSummary == null) sectionSummary = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0), normal = { textColor = Grey } };
+            if (barButton == null) barButton = new GUIStyle(EditorStyles.iconButton) { fixedWidth = 0f, fixedHeight = 0f, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(2, 2, 1, 1) };
             bar = GUILayoutUtility.GetRect(10f, 24f, GUILayout.ExpandWidth(true));
             Event e = Event.current;
+            bool pro = EditorGUIUtility.isProSkin;
+            var eye = new Rect(bar.xMax - 26f, bar.y + 3f, 22f, 18f);
+            bool over = bar.Contains(e.mousePosition), overEye = displayed.HasValue && eye.Contains(e.mousePosition);
             if (e.type == EventType.Repaint)
             {
-                bool pro = EditorGUIUtility.isProSkin;
-                EditorGUI.DrawRect(bar, pro ? new Color(1f, 1f, 1f, bar.Contains(e.mousePosition) ? 0.10f : 0.06f) : new Color(0f, 0f, 0f, bar.Contains(e.mousePosition) ? 0.12f : 0.07f));
+                EditorGUI.DrawRect(bar, pro ? new Color(1f, 1f, 1f, over && !overEye ? 0.10f : 0.06f) : new Color(0f, 0f, 0f, over && !overEye ? 0.12f : 0.07f));
                 EditorGUI.DrawRect(new Rect(bar.x, bar.y, bar.width, 1f), pro ? new Color(0f, 0f, 0f, 0.35f) : new Color(0f, 0f, 0f, 0.2f));
                 EditorStyles.foldout.Draw(new Rect(bar.x + 6f, bar.y + 4f, 14f, 16f), GUIContent.none, false, false, open, false);
             }
-            GUI.Label(bar, new GUIContent(title.text, string.IsNullOrEmpty(title.tooltip) ? string.Empty : title.tooltip + "\n\nClick: open or fold. Alt click: this one alone."), sectionTitle);
-            if (e.type == EventType.MouseDown && e.button == 0 && bar.Contains(e.mousePosition))
+            // the display button first: a click on it is its own, not the bar's
+            if (displayed.HasValue)
             {
-                alone = e.alt;
-                e.Use();
-                return alone || !open;
+                GUIContent icon = Eye(displayed.Value);
+                var content = new GUIContent(icon.text, icon.image, (displayTip ?? string.Empty) + (displayed.Value ? "\n\nDrawn. Click: leave it out." : "\n\nLeft out. Click: draw it."));
+                Color was = GUI.contentColor;
+                if (!displayed.Value) GUI.contentColor = new Color(was.r, was.g, was.b, 0.55f);
+                bool pressed = GUI.Button(eye, content, barButton);
+                GUI.contentColor = was;
+                if (pressed) return BarAsked.Display;
             }
-            return open;
+            float titleWidth = sectionTitle.CalcSize(title).x;
+            string hint = string.IsNullOrEmpty(title.tooltip) ? string.Empty : title.tooltip + "\n\nClick: open or fold. Alt click: this one alone.";
+            GUI.Label(new Rect(bar.x, bar.y, Mathf.Min(titleWidth, bar.width), bar.height), new GUIContent(title.text, hint), sectionTitle);
+            if (!string.IsNullOrEmpty(summary))
+            {
+                var room = Rect.MinMaxRect(bar.x + titleWidth + 6f, bar.y, (displayed.HasValue ? eye.x : bar.xMax) - 6f, bar.yMax);
+                if (room.width > 24f)
+                {
+                    string cut = Elided(summary, sectionSummary, room.width);
+                    GUI.Label(room, new GUIContent(cut, summary + (hint.Length > 0 ? "\n\n" + hint : string.Empty)), sectionSummary);
+                }
+            }
+            if (e.type == EventType.MouseDown && e.button == 0 && over && !overEye)
+            {
+                bool alone = e.alt;
+                e.Use();
+                return alone ? BarAsked.Alone : BarAsked.Fold;
+            }
+            return BarAsked.Nothing;
+        }
+
+        /// <summary>The name of a group of sections, small and grey over the first of them.</summary>
+        public static void SectionGroup(string name)
+        {
+            if (sectionGroup == null) sectionGroup = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.LowerLeft, padding = new RectOffset(8, 4, 0, 2), normal = { textColor = Grey } };
+            Rect at = GUILayoutUtility.GetRect(10f, 20f, GUILayout.ExpandWidth(true));
+            GUI.Label(at, name.ToUpperInvariant(), sectionGroup);
+        }
+
+        private static GUIStyle expandRow;
+
+        /// <summary>
+        /// The row at the foot of a section's everyday rows: "Expand: " and what the section holds besides
+        /// them, or "Compact" once those are shown under it. The whole row is the button; a thin line sets
+        /// it off from the rows above. True when it is pressed.
+        /// </summary>
+        public static bool ExpandRow(bool expanded, string what)
+        {
+            if (expandRow == null) expandRow = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, padding = new RectOffset(2, 2, 0, 0), normal = { textColor = Grey } };
+            EditorGUILayout.Space(3);
+            Rect row = GUILayoutUtility.GetRect(10f, 18f, GUILayout.ExpandWidth(true));
+            Event e = Event.current;
+            bool over = row.Contains(e.mousePosition);
+            if (e.type == EventType.Repaint)
+            {
+                bool pro = EditorGUIUtility.isProSkin;
+                EditorGUI.DrawRect(new Rect(row.x, row.y, row.width, 1f), pro ? new Color(1f, 1f, 1f, 0.08f) : new Color(0f, 0f, 0f, 0.12f));
+                if (over) EditorGUI.DrawRect(row, pro ? new Color(1f, 1f, 1f, 0.05f) : new Color(0f, 0f, 0f, 0.05f));
+            }
+            string text = expanded ? "▾ Compact" : "▸ Expand: " + what;
+            string tip = expanded ? "Show only this section's everyday rows." : "Show the rest of this section: " + what + ".";
+            GUI.Label(row, new GUIContent(CutAtEnd(text, expandRow, row.width), tip), expandRow);
+            EditorGUIUtility.AddCursorRect(row, MouseCursor.Link);
+            if (e.type == EventType.MouseDown && e.button == 0 && over)
+            {
+                e.Use();
+                return true;
+            }
+            return false;
         }
 
         /// <summary>A small button at the end of a row, of the one width.</summary>
@@ -536,6 +623,20 @@ namespace RootView.EditorTools
                 else most = kept - 1;
             }
             return best;
+        }
+
+        /// <summary>A text cut to <paramref name="width"/> in <paramref name="style"/> with "…" at its end: its beginning is what says what it is.</summary>
+        public static string CutAtEnd(string text, GUIStyle style, float width)
+        {
+            if (string.IsNullOrEmpty(text) || Fits(text, style, width)) return text ?? string.Empty;
+            int fewest = 0, most = text.Length - 1;
+            while (fewest < most)
+            {
+                int kept = (fewest + most + 1) / 2;
+                if (Fits(text.Substring(0, kept).TrimEnd() + "…", style, width)) fewest = kept;
+                else most = kept - 1;
+            }
+            return text.Substring(0, fewest).TrimEnd() + "…";
         }
 
         private static bool Fits(string text, GUIStyle style, float width)

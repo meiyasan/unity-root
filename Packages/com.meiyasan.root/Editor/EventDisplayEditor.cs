@@ -26,10 +26,10 @@ namespace RootView.EditorTools
         {
             var display = (EventDisplay)target;
             serializedObject.Update();
-            PanelStyle.Header("Setup", "The same as " + Where.EventDisplaySetup + ".", () =>
+            PanelStyle.Header("Setup", "The same as " + Where.ViewerExperiment + ".", () =>
             {
-                if (GUILayout.Button(new GUIContent("Open the window", "The Event Display, on its Setup section: " + Where.EventDisplaySetup + "."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                    EventDisplayWindow.Open(EventDisplayWindow.Tab.Setup);
+                if (GUILayout.Button(new GUIContent("Open the window", "The ROOT Viewer, on its Experiment section: " + Where.ViewerExperiment + "."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    RootWindow.Open(RootWindow.Section.Experiment);
             }, true);
             EventDisplaySetup.Row();
             PanelStyle.Header("Files", "The files this experiment's display reads. The geometry and the field are the scene's (" + nameof(ExperimentScene) + ", above).");
@@ -40,7 +40,7 @@ namespace RootView.EditorTools
         }
 
         /// <summary>What the Reconstruction header says of it.</summary>
-        internal const string ReconstructionSaid = "The experiment's reconstruction of the event file, as a command line: run here, or in a terminal of yours. Show file shows the file as it is, with each stage it holds.";
+        internal const string ReconstructionSaid = "The experiment's reconstruction of the event file, as a command line: run here, or in a terminal of yours. Read file reads the file as it is, with each stage it holds.";
 
         /// <summary>
         /// The reconstruction, whole: the display's settings, the command's variables, its command (the
@@ -248,7 +248,7 @@ namespace RootView.EditorTools
             else
                 PanelStyle.CommandBlock(asked.Line, asked.Filled, new GUIContent("Runs in " + shellName,
                     $"The command with its variables filled in (in colour), as Reconstruct runs it: through your login shell ({shell ?? "none found"}), in the project's folder ({Toolchain.ProjectDirectory}). Selected and copied, it runs as it is."), ref lineScroll);
-            PanelStyle.Note("Reconstruct runs it here. Or run it yourself in a terminal, then press Show result."
+            PanelStyle.Note("Reconstruct runs it here. Or run it yourself in a terminal, then press Read result."
                 + (string.IsNullOrEmpty(display.CommandNote) ? string.Empty : " " + display.CommandNote));
         }
 
@@ -298,18 +298,28 @@ namespace RootView.EditorTools
                 // the three share the row's width, however narrow: none asks for more than its share
                 using (new EditorGUI.DisabledScope(busy || missing != null))
                 {
-                    if (GUILayout.Button(new GUIContent("Show file", missing ?? $"Reads {display.Events} events of {Path.GetFileName(display.EventFile ?? string.Empty)} as they are, in place of the events kept."), GUILayout.MinWidth(0)))
+                    if (GUILayout.Button(new GUIContent("Read file", missing ?? $"Reads {display.Events} events of {Path.GetFileName(display.EventFile ?? string.Empty)} as they are, in place of the events kept."), GUILayout.MinWidth(0)))
+                    {
+                        TopLine.Clear();
                         EventDisplayRun.Show(display);
+                    }
                 }
                 using (new EditorGUI.DisabledScope(busy || !reconstructs))
                 {
                     string tip = missing ?? (reconstructs ? $"Runs the command above in your login shell, then shows what it wrote ({output}) with the generation and the simulation it was made from." : asked?.Problem ?? display.NoReconstruction);
-                    if (GUILayout.Button(new GUIContent("Reconstruct", tip), GUILayout.MinWidth(0))) EventDisplayRun.Reconstruct(display);
+                    if (GUILayout.Button(new GUIContent("Reconstruct", tip), GUILayout.MinWidth(0)))
+                    {
+                        TopLine.Clear();
+                        EventDisplayRun.Reconstruct(display);
+                    }
                 }
                 using (new EditorGUI.DisabledScope(busy || !made))
                 {
-                    if (GUILayout.Button(new GUIContent("Show result", made ? "Reads the reconstruction made before, with the generation and the simulation it was made from: " + output : "No reconstruction has been made yet."), GUILayout.MinWidth(0)))
+                    if (GUILayout.Button(new GUIContent("Read result", made ? "Reads the reconstruction made before, with the generation and the simulation it was made from: " + output : "No reconstruction has been made yet."), GUILayout.MinWidth(0)))
+                    {
+                        TopLine.Clear();
                         EventDisplayRun.ShowReconstruction(display);
+                    }
                 }
             }
             if (missing != null) PanelStyle.Warning(missing);

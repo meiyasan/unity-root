@@ -21,6 +21,8 @@ namespace RootView.EditorTools
     {
         public static bool Running => task != null;
         public static bool LastFailed { get; private set; }
+        /// <summary>How many reconstructions were asked for (this session of scripts), those that could not start included.</summary>
+        internal static int Runs { get; private set; }
         /// <summary>What is going on, or how the last run ended, in a line.</summary>
         public static string Status { get; private set; } = string.Empty;
         /// <summary>More about <see cref="Status"/>, for its tooltip.</summary>
@@ -99,6 +101,8 @@ namespace RootView.EditorTools
         public static bool Reconstruct(EventDisplay display)
         {
             if (Running) return false;
+            Runs++;
+            FailingSoFar("The reconstruction could not start."); // until said better (or it starts)
             // of the setup, not of an event: so is what it says, failing before it starts included
             replacing = null;
             OfAnEvent = false;
@@ -159,7 +163,7 @@ namespace RootView.EditorTools
             if (e == null || e.IsEmpty) return "No event.";
             if (!FireRun.OfTheGun(e)) return "An event of a file is shown as the file has it: a reconstruction is run here only on what the particle gun fired and Geant4 simulated.";
             if (!PodioTools.HasStage(e, Physics.Stage.Simulation)) return "Simulate it first (the S): a reconstruction starts from the simulated hits.";
-            if (display == null) return "This scene has no experiment's event display, so there is no reconstruction to run (" + Where.EventDisplaySetup + ").";
+            if (display == null) return "This scene has no experiment's event display, so there is no reconstruction to run (" + Where.ViewerExperiment + ").";
             if (string.IsNullOrWhiteSpace(display.Command)) return display.NoReconstruction;
             return PodioWriter.Unavailable();
         }
@@ -173,6 +177,8 @@ namespace RootView.EditorTools
         public static bool Reconstruct(EventDisplay display, Physics.Event one)
         {
             if (Running || PodioWriter.Writing) return false;
+            Runs++;
+            FailingSoFar("The reconstruction could not start."); // until said better (or it starts)
             OfAnEvent = true;
             string cannot = CannotReconstruct(one, display);
             if (cannot != null) return Fail(cannot);
@@ -225,9 +231,9 @@ namespace RootView.EditorTools
         private static bool Start(EventDisplay display, EventDisplayCommand asked)
         {
             string shell = Shell();
-            if (shell == null) return Fail("No shell to run the line in (bash, zsh). Copy the line above, run it in a terminal, then press Show result.");
+            if (shell == null) return Fail("No shell to run the line in (bash, zsh). Copy the line above, run it in a terminal, then press Read result.");
             // the reconstruction made before stays until the line writes a new one: a line that fails
-            // (its program not found here) leaves it to Show result
+            // (its program not found here) leaves it to Read result
             Directory.CreateDirectory(Path.GetDirectoryName(asked.Output));
 
             // a login shell: the user's profile is read, as a terminal reads it
@@ -336,6 +342,14 @@ namespace RootView.EditorTools
             return null;
         }
 
+        // A failure said, the run not yet given up (what Fail says, without its answer).
+        private static void FailingSoFar(string why)
+        {
+            LastFailed = true;
+            Status = why;
+            StatusMore = string.Empty;
+        }
+
         private static bool Fail(string why, string more = null)
         {
             LastFailed = true;
@@ -402,7 +416,7 @@ namespace RootView.EditorTools
             made = Physics.Paths.Fill(made, FieldTools.Current, out _, out _);
             if (!Physics.EventPlayer.Replace(original, made)) Physics.EventPlayer.Add(made); // forgotten meanwhile: added
             for (int i = 0; i < Physics.EventPlayer.Events.Count; i++)
-                if (ReferenceEquals(Physics.EventPlayer.Events[i], made)) { Physics.EventPlayer.Show(i); break; }
+                if (ReferenceEquals(Physics.EventPlayer.Events[i], made)) { Physics.EventPlayer.Show(i, Physics.EventPlayer.KeepTime); break; } // brought by the run, not gone to by hand
             if (!Physics.EventFilter.Current.Reconstruction)
             {
                 Physics.EventFilter.Current.Reconstruction = true;
@@ -449,7 +463,7 @@ namespace RootView.EditorTools
                 if (match.Success) program = match.Groups[1].Value;
             }
             return (program != null ? $"{program} was not found (exit code {NotFound}): it is not on this shell's PATH." : $"A program of the command was not found (exit code {NotFound}).")
-                + " Copy the line above, run it in a terminal where it is found, then press Show result.";
+                + " Copy the line above, run it in a terminal where it is found, then press Read result.";
         }
 
         // The last thing the command said that says something.

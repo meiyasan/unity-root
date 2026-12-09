@@ -142,7 +142,7 @@ namespace RootView.EditorTools
             EditorGUILayout.Space(6);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button(new GUIContent("Parts…", Where.ViewerGeometry + ": the whole tree, the material list, the changes and the export."), GUILayout.ExpandWidth(false))) GeometryWindow.ShowWindow();
+                if (GUILayout.Button(new GUIContent("Geometry…", Where.ViewerGeometry + ": the whole tree, the materials and the changes."), GUILayout.ExpandWidth(false))) RootWindow.Open(RootWindow.Section.Geometry);
                 if (GUILayout.Button(new GUIContent("Select the detector", "The detector's own object: its geometry file, its views, its tracks, hits and field."), GUILayout.ExpandWidth(false))) Selection.activeGameObject = renderer.gameObject;
             }
         }

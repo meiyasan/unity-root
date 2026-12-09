@@ -59,6 +59,7 @@ namespace RootView.EditorTools
                 DetectorRenderer detector = TheDetector();
                 return detector == null ? -1 : CollectionPlaces.SubsystemAt(detector, at);
             };
+            KeepHiddenAcrossReloads();
         }
 
         private static DetectorRenderer TheDetector()
@@ -155,6 +156,7 @@ namespace RootView.EditorTools
         // ---- which system each part is in -------------------------------------------------------------
 
         private static DetectorRenderer classifiedFor;
+        private static Geometry.DetectorBundle classifiedBundle;
         private static MagnetFields classifiedFrom;
         private static Physics.IField classifiedWithMap;
         private static int partsThen;
@@ -178,8 +180,10 @@ namespace RootView.EditorTools
             LoadRules();
             MagnetFields description = string.IsNullOrEmpty(FieldTools.Settings.MagnetsPath) ? null : FieldTools.Magnets;
             Physics.IField baseField = FieldTools.Base;
-            if (ReferenceEquals(detector, classifiedFor) && ReferenceEquals(description, classifiedFrom) && ReferenceEquals(baseField, classifiedWithMap) && partsThen == detector.Subsystems.Count) return;
+            // (the bundle too: a detector given another file of as many parts is sorted again)
+            if (ReferenceEquals(detector, classifiedFor) && ReferenceEquals(detector.Bundle, classifiedBundle) && ReferenceEquals(description, classifiedFrom) && ReferenceEquals(baseField, classifiedWithMap) && partsThen == detector.Subsystems.Count) return;
             classifiedFor = detector;
+            classifiedBundle = detector.Bundle;
             classifiedFrom = description;
             classifiedWithMap = baseField;
             int n = partsThen = detector.Subsystems.Count;
@@ -487,18 +491,20 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// The systems not drawn: none to begin with. One state for every surface (the Detector view's
-        /// Geometry line, the Detector window, the Physics window).
+        /// Geometry line, the Viewer's Geometry section and its eye).
         /// </summary>
         public static readonly HashSet<string> Hidden = new HashSet<string>();
 
         public static bool IsShown(string system) => !Hidden.Contains(system) && !Hidden.Contains(Top(system));
 
-        /// <summary>True while every system is drawn.</summary>
+        /// <summary>True while every system with parts in the detector shown is drawn.</summary>
         public static bool AllShown
         {
             get
             {
-                foreach (string system in Groups) if (!IsShown(system)) return false;
+                DetectorRenderer detector = DetectorImport.Shown;
+                foreach (string system in Groups)
+                    if (!IsShown(system) && (detector == null || Count(detector, system) > 0)) return false; // one without parts shows nothing either way
                 return true;
             }
         }
@@ -506,6 +512,7 @@ namespace RootView.EditorTools
         /// <summary>Shows or hides a system.</summary>
         public static void Toggle(DetectorRenderer detector, string system)
         {
+            hiddenBefore = null;
             if (!Hidden.Remove(system)) Hidden.Add(system);
             Apply(detector);
         }
@@ -513,13 +520,154 @@ namespace RootView.EditorTools
         /// <summary>Every system if any is missing; none if all are drawn.</summary>
         public static void ToggleAll(DetectorRenderer detector)
         {
+            hiddenBefore = null;
             if (AllShown) foreach (string system in Tops) Hidden.Add(system);
             else Hidden.Clear();
             Apply(detector);
         }
 
         /// <summary>Every system drawn again (the state only; <see cref="Apply"/> shows the parts).</summary>
-        public static void ShowEvery() => Hidden.Clear();
+        public static void ShowEvery()
+        {
+            hiddenBefore = null;
+            Hidden.Clear();
+        }
+
+        /// <summary>One system drawn alone, every other hidden.</summary>
+        public static void ShowOnly(DetectorRenderer detector, string system)
+        {
+            hiddenBefore = null;
+            Hidden.Clear();
+            foreach (string other in Tops) if (other != Top(system)) Hidden.Add(other);
+            Apply(detector);
+        }
+
+        // the systems hidden before the whole detector was (the Viewer's Geometry eye), to bring back as they were
+        private static HashSet<string> hiddenBefore;
+
+        private const string HiddenKey = "RootView.DetectorKinds.Hidden", HiddenBeforeKey = "RootView.DetectorKinds.HiddenBefore";
+
+        // Which systems are hidden, and those to bring back, outlive a script reload (until the editor quits).
+        // The detector is rebuilt by the reload with every part drawn: once it is, it is given the set back, so
+        // that what is drawn, the Viewer's eye and the band's buttons agree.
+        private static void KeepHiddenAcrossReloads()
+        {
+            Hidden.UnionWith(Lines(UnityEditor.SessionState.GetString(HiddenKey, string.Empty)));
+            string before = UnityEditor.SessionState.GetString(HiddenBeforeKey, null);
+            if (before != null) hiddenBefore = new HashSet<string>(Lines(before));
+            if (Hidden.Count > 0)
+                UnityEditor.EditorApplication.delayCall += () =>
+                {
+                    foreach (DetectorRenderer detector in DetectorRenderer.All)
+                        if (TheUsers(detector))
+                        {
+                            Apply(detector);
+                            partsHad.Remove(detector);
+                            partsHad.Add(detector, PartNames(detector));
+                        }
+                    UnityEditor.SceneView.RepaintAll();
+                };
+            DetectorRenderer.AnyRebuilt -= HideHiddenSystems;
+            DetectorRenderer.AnyRebuilt += HideHiddenSystems;
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += () =>
+            {
+                UnityEditor.SessionState.SetString(HiddenKey, string.Join("\n", Hidden));
+                if (hiddenBefore != null) UnityEditor.SessionState.SetString(HiddenBeforeKey, string.Join("\n", hiddenBefore));
+                else UnityEditor.SessionState.EraseString(HiddenBeforeKey);
+            };
+        }
+
+        // A detector made anew (leaving Play mode, another scene opened) draws every part: the systems kept hidden
+        // are hidden in it again — at the next update, once the scene it comes with has put its description and
+        // field in place, which tell its parts' systems. Only the parts it did not have before: one made again
+        // (Reload, another level of detail) keeps each of its parts as it was, shown or hidden on its own. Only
+        // hidden, never shown. (At the next update, not by delayCall: that waits for the editor to be focused.)
+        private static void HideHiddenSystems(DetectorRenderer detector)
+        {
+            if (!TheUsers(detector)) return;
+            if (!rebuilt.Contains(detector)) rebuilt.Add(detector);
+            UnityEditor.EditorApplication.update -= HideInRebuilt;
+            UnityEditor.EditorApplication.update += HideInRebuilt;
+        }
+
+        private static void HideInRebuilt()
+        {
+            UnityEditor.EditorApplication.update -= HideInRebuilt;
+            var those = new List<DetectorRenderer>(rebuilt);
+            rebuilt.Clear();
+            bool any = false;
+            foreach (DetectorRenderer detector in those)
+            {
+                if (detector == null || !TheUsers(detector)) continue;
+                partsHad.TryGetValue(detector, out HashSet<string> had);
+                partsHad.Remove(detector);
+                partsHad.Add(detector, PartNames(detector));
+                if (Hidden.Count == 0) continue;
+                string[] all = Of(detector);
+                for (int i = 0; i < detector.Subsystems.Count && i < all.Length; i++)
+                    if (!IsShown(all[i]) && (had == null || !had.Contains(detector.Subsystems[i].Name)) && !detector.Subsystems[i].Hidden)
+                    {
+                        detector.SetSubsystemVisible(i, false);
+                        any = true;
+                    }
+            }
+            if (any) UnityEditor.SceneView.RepaintAll();
+        }
+
+        // The detectors rebuilt since the last update, and the part names each had at its last look (a rebuild, or the reload's Apply).
+        private static readonly List<DetectorRenderer> rebuilt = new List<DetectorRenderer>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DetectorRenderer, HashSet<string>> partsHad = new System.Runtime.CompilerServices.ConditionalWeakTable<DetectorRenderer, HashSet<string>>();
+
+        private static HashSet<string> PartNames(DetectorRenderer detector)
+        {
+            var names = new HashSet<string>();
+            foreach (DetectorRenderer.Subsystem part in detector.Subsystems) names.Add(part.Name);
+            return names;
+        }
+
+        // A detector of the user's scene, listed in the Hierarchy: not one a test (or anything) makes for a moment,
+        // which the systems the user hid have nothing to do with.
+        private static bool TheUsers(DetectorRenderer detector) =>
+            detector != null && (detector.gameObject.hideFlags & UnityEngine.HideFlags.HideInHierarchy) == 0;
+
+        private static IEnumerable<string> Lines(string text)
+        {
+            foreach (string line in text.Split('\n'))
+                if (line.Length > 0) yield return line;
+        }
+
+        /// <summary>True while every system with parts in the detector shown is hidden: it is not drawn.</summary>
+        public static bool AllHidden => AllHiddenIn(DetectorImport.Shown);
+
+        // Every system with parts in this detector hidden (with none given, every system).
+        private static bool AllHiddenIn(DetectorRenderer detector)
+        {
+            bool any = false;
+            foreach (string system in Tops)
+            {
+                if (detector != null && Count(detector, system) == 0) continue; // drawn or not, nothing shows
+                if (!Hidden.Contains(system)) return false;
+                any = true;
+            }
+            return any;
+        }
+
+        /// <summary>Hides every system, keeping which were hidden for <see cref="ShowBack"/>.</summary>
+        public static void HideAll(DetectorRenderer detector)
+        {
+            if (!AllHiddenIn(detector ?? DetectorImport.Shown)) hiddenBefore = new HashSet<string>(Hidden);
+            foreach (string system in Tops) Hidden.Add(system);
+            Apply(detector);
+        }
+
+        /// <summary>Brings back the systems as they were before <see cref="HideAll"/>, or every one.</summary>
+        public static void ShowBack(DetectorRenderer detector)
+        {
+            Hidden.Clear();
+            if (hiddenBefore != null) Hidden.UnionWith(hiddenBefore);
+            hiddenBefore = null;
+            Apply(detector);
+        }
 
         /// <summary>Shows the parts of the systems drawn, hides the rest.</summary>
         public static void Apply(DetectorRenderer detector)

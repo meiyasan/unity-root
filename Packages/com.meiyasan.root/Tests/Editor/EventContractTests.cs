@@ -53,9 +53,14 @@ namespace RootView.Tests
 
         private KeptSession kept;
 
-        // What the user was looking at is put back when these are done.
+        // What the user was looking at is put back when these are done. (The editor moves on between these tests:
+        // a run of the user's going on would end into the tests' session.)
         [OneTimeSetUp]
-        public void KeepTheSession() => kept = new KeptSession();
+        public void KeepTheSession()
+        {
+            KeptSession.NoRunOfTheUsers();
+            kept = new KeptSession();
+        }
 
         [OneTimeTearDown]
         public void GiveTheSessionBack() => kept?.Dispose();

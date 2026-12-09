@@ -473,15 +473,6 @@ namespace RootView.EditorTools
             PutBack++;
         }
 
-        [MenuItem("ROOT/Geometry/Close", true)]
-        private static bool CloseMenuValidate()
-        {
-            foreach (DetectorRenderer renderer in DetectorRenderer.All)
-                if (renderer != null && renderer.gameObject.name == DetectorObjectName) return true;
-            return false;
-        }
-
-        [MenuItem("ROOT/Geometry/Close")]
         private static void CloseMenu()
         {
             foreach (DetectorRenderer renderer in new System.Collections.Generic.List<DetectorRenderer>(DetectorRenderer.All))
@@ -587,8 +578,8 @@ namespace RootView.EditorTools
             return full.StartsWith(project, StringComparison.Ordinal) ? full.Substring(project.Length) : full;
         }
 
-        [MenuItem("ROOT/Geometry/Open GDML Or ROOT File…")]
-        private static void OpenMenu()
+        /// <summary>Asks for a geometry file (GDML, or a ROOT file holding one) and opens it.</summary>
+        internal static void OpenAsked()
         {
             string file = EditorUtility.OpenFilePanelWithFilters("Open detector geometry", string.Empty,
                 new[] { "Detector geometry", "gdml,root", "All files", "*" });

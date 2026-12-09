@@ -1,63 +1,43 @@
-using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
 
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// The Geant4 Viewer: the particle gun and the simulation run here, in the geometry and field shown,
-    /// with their own events — never mixed with what is read from a file. Fire stays in sight above the sections.
+    /// What a layout saved with the Geant4 Viewer brings back: the ROOT Viewer, which now has its pages,
+    /// takes its place, on the section that holds what it showed, and it closes. (Kept under its name so
+    /// that such layouts still find it.)
     /// </summary>
-    public sealed class Geant4Window : RootViewWindow
+    public sealed class Geant4Window : EditorWindow
     {
-        public enum Tab { Events, Gun, Scoring, Simulation }
+        // the Geant4 Viewer's section, as the layout saved it (Events, Gun, Scoring, Simulation)
+        [SerializeField] private int tab;
 
-        private static readonly GUIContent[] Names =
+        private static readonly RootWindow.Section[] Sections =
         {
-            new GUIContent("Events", "The events the gun fired; simulating one again; what the last Fire did."),
-            new GUIContent("Gun", "What the gun fires: the particle, its momentum and direction, how many; the beams."),
-            new GUIContent("Scoring", "Surfaces that score hits where particles cross them, without a simulation."),
-            new GUIContent("Simulation", "Whether the gun's events are simulated here by Geant4, and how: the physics list, thresholds, seed, threads."),
+            RootWindow.Section.Events, RootWindow.Section.Gun, RootWindow.Section.Gun, RootWindow.Section.Geant4,
         };
 
-        protected override string Title => "Geant4 Viewer";
-        protected override string Purpose => "The particle gun and the simulation run here (Geant4), with their own events.";
-        protected override GUIContent[] TabNames => Names;
+        /// <summary>The Viewer's section that holds what this window showed.</summary>
+        internal RootWindow.Section Replacement => Sections[Mathf.Clamp(tab, 0, Sections.Length - 1)];
 
-        [MenuItem("ROOT/Geant4 Viewer", priority = 2)]
-        public static void ShowWindow() => Open<Geant4Window>();
+        /// <summary>For a test: the section the layout saved.</summary>
+        internal int Tab { get => tab; set => tab = value; }
 
-        /// <summary>Opens the Geant4 Viewer on a section.</summary>
-        public static Geant4Window Open(Tab tab) => Open<Geant4Window>((int)tab);
+        private bool asked;
 
-        protected override bool TopRows()
+        private void OnEnable() => titleContent = new GUIContent("ROOT Viewer", "The Geant4 Viewer is now part of the ROOT Viewer.");
+
+        private void OnGUI()
         {
-            if (DetectorImport.Shown == null
-                && PanelStyle.Callout("No geometry: the gun fires through the field alone, and nothing is simulated.", "Geometry…",
-                    "Open a geometry in " + Where.ViewerGeometry + "."))
-                RootWindow.Open(RootWindow.Tab.Geometry);
-            HostedPages.Instance<EventsWindow>().GunHead();
-            return true;
-        }
-
-        protected override void Page(int tab)
-        {
-            EventsWindow events = HostedPages.Instance<EventsWindow>();
-            switch ((Tab)tab)
+            if (asked || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            asked = true;
+            EditorApplication.delayCall += () =>
             {
-                case Tab.Events:
-                    events.GunEventsPage();
-                    break;
-                case Tab.Gun:
-                    events.GunPage();
-                    break;
-                case Tab.Scoring:
-                    events.ScoringPage();
-                    break;
-                default:
-                    events.SimulationPage();
-                    break;
-            }
+                if (this == null) return;
+                RootViewWindow.OpenInPlaceOf<RootWindow>(this, (int)Replacement);
+                Close();
+            };
         }
     }
 }

@@ -109,6 +109,8 @@ namespace RootView.EditorTools
         }
         public static string Status { get; private set; } = string.Empty;
         public static bool LastFailed { get; private set; }
+        /// <summary>How many reads were started (this session of scripts), those that could not start included.</summary>
+        internal static int Reads { get; private set; }
         public static bool Reading => task != null;
 
         /// <summary>Which events are read: an RDataFrame expression on the file's columns, or empty for all.</summary>
@@ -430,6 +432,7 @@ namespace RootView.EditorTools
         public static bool Read(long first, int count, bool inPlace)
         {
             if (Reading || string.IsNullOrEmpty(File)) return false;
+            Reads++;
             lastRead = new List<Event>();
             readInPlace = inPlace;
             if (!System.IO.File.Exists(File))
@@ -482,8 +485,7 @@ namespace RootView.EditorTools
         }
 
         /// <summary>Whether an event holds anything of a stage: particles, tracks, hits or clusters.</summary>
-        public static bool HasStage(Event e, Stage s) =>
-            e != null && (e.Count(ItemKind.Particle, s) > 0 || e.Count(ItemKind.Track, s) > 0 || e.Count(ItemKind.Hit, s) > 0 || e.Count(ItemKind.Cluster, s) > 0);
+        public static bool HasStage(Event e, Stage s) => e != null && EventsWindow.ItemsOf(e, s) > 0;
 
         /// <summary>
         /// A stage that events just read hold and none kept before did is switched on: a file with a
@@ -595,7 +597,7 @@ namespace RootView.EditorTools
                 EventTools.HitsOnDetector();
                 ShowStagesNew(read, readInPlace ? new List<Event>() : before);
                 ShowStagesHeld(read);
-                if (EventPlayer.Events.Count > at) EventPlayer.Show(at);
+                if (EventPlayer.Events.Count > at) EventPlayer.Show(at, EventPlayer.KeepTime); // brought by the read, not gone to by hand: never plays on
                 JObject j = result.Json;
                 long tracks = j.Value<long>("tracks"), links = j.Value<long>("links");
                 // the whole of it: the bridge's reading, then the paths traced through the field

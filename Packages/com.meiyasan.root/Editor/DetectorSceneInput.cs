@@ -166,15 +166,5 @@ namespace RootView.EditorTools
             }
             return nearest < double.MaxValue;
         }
-
-        [MenuItem("ROOT/View/Zoom To Pointer")]
-        private static void Toggle() => Enabled = !Enabled;
-
-        [MenuItem("ROOT/View/Zoom To Pointer", true)]
-        private static bool ToggleValidate()
-        {
-            Menu.SetChecked("ROOT/View/Zoom To Pointer", Enabled);
-            return true;
-        }
     }
 }

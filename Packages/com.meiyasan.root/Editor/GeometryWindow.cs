@@ -23,14 +23,13 @@ namespace RootView.EditorTools
         private const int RowsPerLevel = 150;
 
         private Vector2 scroll, detailScroll, materialScroll;
+        // the page behind Expand: 2 the changes, else the materials
         [SerializeField] private int tab;
         [SerializeField] private int materialSort = 3;
-        [SerializeField] private bool exportWithoutHidden = true;
         private string selectedMaterial;
-        private string lastExport;
-        // a failed export or load is said in amber, not as a note; a path goes in the tooltip, not the line
-        private bool lastExportFailed;
-        private string lastExportTip;
+        // what stood in the way of the last file picked, or of the last changes loaded: said in amber, not as a
+        // note, until the next try or until another file is shown; a path goes in the tooltip, not the line
+        private string pickProblem, pickProblemTip, pickProblemShown, loadProblem, loadProblemTip, loadProblemShown;
         private string search = string.Empty;
         private readonly HashSet<string> open = new HashSet<string>();
         private string selectedPath;
@@ -41,32 +40,32 @@ namespace RootView.EditorTools
         private string lastClicked;
 
         public const int GeometryTab = 0, FieldsTab = 1, ScoredTab = 2, StyleTab = 3;
-        /// <summary>The Fields tab (it was called Magnets).</summary>
+        /// <summary>The old Fields page (it was called Magnets): the Viewer's Field section.</summary>
         public const int MagnetsTab = FieldsTab;
-        // The geometry file chosen at the top of the Geometry tab.
-        [SerializeField] private string geometryFile;
+        // The detail level set behind Expand: -1 until it is set, and a file then opens at its own.
         [SerializeField] private int visLevel = -1;
+        // the level a detector opened with none set is drawn at: DetectorRenderer's own detail depth
+        private const int NewDetectorLevel = 3;
 
-        // These pages are now the ROOT Viewer's tabs (RootWindow); these open them there.
+        // These pages are now sections of the ROOT Viewer (RootWindow); these open them there.
         public static void ShowWindow() => ShowWindow(GeometryTab);
 
-        /// <summary>Opens the ROOT window where this tab's content now is (<see cref="GeometryTab"/>, <see cref="FieldsTab"/>, <see cref="ScoredTab"/>, <see cref="StyleTab"/>).</summary>
+        /// <summary>Opens the ROOT Viewer on the section that holds what this old page showed (<see cref="GeometryTab"/>, <see cref="FieldsTab"/>, <see cref="ScoredTab"/>, <see cref="StyleTab"/>).</summary>
         public static void ShowWindow(int onTab)
         {
-            if (onTab == StyleTab) EventDisplayWindow.Open(EventDisplayWindow.Tab.Style);
-            else RootWindow.Open(onTab == FieldsTab ? RootWindow.Tab.Field : onTab == ScoredTab ? RootWindow.Tab.Maps : RootWindow.Tab.Geometry);
+            RootWindow.Open(onTab == StyleTab ? RootWindow.Section.Style : onTab == FieldsTab ? RootWindow.Section.Field : onTab == ScoredTab ? RootWindow.Section.Maps : RootWindow.Section.Geometry);
         }
 
         private void OnEnable() => titleContent = new GUIContent("Geometry", "The detector's geometry: its file, its parts, its materials, the changes made to it.");
 
-        // Never shown as a window of its own any more: its page is the ROOT Viewer's Geometry tab. One
+        // Never shown as a window of its own any more: its page is the ROOT Viewer's Geometry section. One
         // brought back by an old layout opens the viewer there and closes.
         private void OnGUI()
         {
             EditorApplication.delayCall += () =>
             {
                 if (this == null) return;
-                RootWindow.Open(RootWindow.Tab.Geometry);
+                RootViewWindow.OpenInPlaceOf<RootWindow>(this, (int)RootWindow.Section.Geometry);
                 Close();
             };
         }
@@ -76,10 +75,14 @@ namespace RootView.EditorTools
         private static DetectorRenderer Shown => DetectorImport.Shown;
 
 
-        /// <summary>The window's content; <paramref name="hosted"/> inside the Inspector, where the tree gets a height of its own.</summary>
+        /// <summary>The window's content; <paramref name="hosted"/> inside the Viewer or the Inspector, where the lists get a height of their own.</summary>
         public void DrawContent(bool hosted) => DrawContent(hosted, false);
 
-        /// <summary>As <see cref="DrawContent(bool)"/>; <paramref name="withFile"/>: the file line too when hosted (the ROOT Viewer's Geometry tab).</summary>
+        /// <summary>
+        /// As <see cref="DrawContent(bool)"/>; <paramref name="withFile"/>: the file's rows too when hosted (the
+        /// ROOT Viewer's Geometry section). In a window's section, the everyday rows — the file, the parts —
+        /// then, behind Expand, the rest: the detail level, reload and close, the materials and the changes.
+        /// </summary>
         public void DrawContent(bool hosted, bool withFile)
         {
             if (row == null)
@@ -90,102 +93,151 @@ namespace RootView.EditorTools
                 faint = new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft, fixedHeight = 0 };
             }
             DetectorRenderer renderer = Shown;
-            // Two sections: the file, and what is in it (its parts, its materials, the changes made).
+            // Two parts: the file, and what is in it. With no geometry, the section's bar says so and the
+            // file's row is where one is opened.
             bool withFileBlock = !hosted || withFile;
-            if (withFileBlock)
+            if (RootViewWindow.Everyday)
             {
-                PanelStyle.Header("File", "The geometry shown: a GDML file, or a ROOT file holding a TGeoManager.", first: true);
-                FileBlock(renderer);
+                if (withFileBlock)
+                {
+                    PanelStyle.Header("File", "The geometry shown: a GDML file, or a ROOT file holding a TGeoManager. A file picked is opened at once; in an experiment's scene, it becomes the scene's own geometry file.", first: true);
+                    FileRow(renderer);
+                }
+                if (renderer != null) PartsPage(renderer, renderer.Bundle, hosted, !withFileBlock);
             }
-            if (renderer == null)
+            if (RootViewWindow.More)
             {
-                PanelStyle.Note("No geometry is open: choose its file above.");
-                return;
+                if (withFileBlock) FileSettings(renderer);
+                if (renderer != null)
+                {
+                    if (withFileBlock) PanelStyle.Rule();
+                    MaterialsAndChanges(renderer, renderer.Bundle, hosted);
+                }
             }
-            DetectorBundle bundle = renderer.Bundle;
-            DetectorRenderer.Report report = renderer.LastReport;
-
-            DrawRest(renderer, bundle, report, hosted, !withFileBlock);
         }
 
-        // The file shown, another to open (a recent one, or browsed for), the level of detail, close,
-        // export — one line of buttons — and what is shown, in a line of figures.
-        private void FileBlock(DetectorRenderer shown)
+        // The file shown, or another to open — a recent one, or one browsed for — opened as soon as it is
+        // picked; what is shown, in a line of figures; and what stands in the way of reading one.
+        private void FileRow(DetectorRenderer shown)
         {
+            string current = shown != null ? shown.Bundle.Source : null;
+            if (shown != null && visLevel < 0) visLevel = shown.VisLevel;
+            if (pickProblem != null && pickProblemShown != current) pickProblem = null;
             ToolchainSettings settings = ToolchainSettings.Load();
-            if (shown != null)
-            {
-                if (string.IsNullOrEmpty(geometryFile)) geometryFile = shown.Bundle.Source;
-                if (visLevel < 0) visLevel = shown.VisLevel;
-            }
-            // the file: a choice among the recent ones, or another browsed for
             var paths = new List<string>();
-            if (!string.IsNullOrEmpty(geometryFile)) paths.Add(geometryFile);
+            if (!string.IsNullOrEmpty(current)) paths.Add(current);
             foreach (string recent in settings.RecentGeometry)
-                if (!paths.Contains(recent)) paths.Add(recent);
+                if (!string.IsNullOrEmpty(recent) && !paths.Contains(recent)) paths.Add(recent);
+            // The popup shows the file shown; with none shown, "none", so that every file listed can be
+            // picked (a popup takes no pick of the entry it shows).
+            int first = string.IsNullOrEmpty(current) ? 1 : 0;
             var names = new List<GUIContent>();
-            foreach (string path in paths) names.Add(new GUIContent(System.IO.Path.GetFileName(path) + (shown != null && path == shown.Bundle.Source ? "  (shown)" : ""), path));
-            names.Add(new GUIContent("Another file…"));
-            bool exists = !string.IsNullOrEmpty(geometryFile) && System.IO.File.Exists(geometryFile);
-            bool compact = exists && System.IO.Path.GetExtension(geometryFile).ToLowerInvariant() == ".xml";
-            bool same = shown != null && geometryFile == shown.Bundle.Source;
-            // the file across the whole row (its name is long more often than not); what to do with it on the next
-            int at = paths.Count == 0 ? names.Count - 1 : 0;
-            int picked = EditorGUILayout.Popup(at, names.ToArray(), GUILayout.MinWidth(0));
-            if (picked != at)
-            {
-                if (picked == names.Count - 1)
-                {
-                    string start = exists ? System.IO.Path.GetDirectoryName(geometryFile) : string.Empty;
-                    string chosen = EditorUtility.OpenFilePanelWithFilters("Detector geometry", start, new[] { "Detector geometry", "gdml,root,xml", "All files", "*" });
-                    if (!string.IsNullOrEmpty(chosen)) geometryFile = chosen;
-                    GUIUtility.ExitGUI();
-                }
-                else geometryFile = paths[picked];
-            }
+            if (first == 1) names.Add(new GUIContent("none", "No geometry is shown: pick a file to open it."));
+            foreach (string path in paths) names.Add(new GUIContent(System.IO.Path.GetFileName(path) + (path == current ? "  (shown)" : ""), path));
+            names.Add(new GUIContent("Another file…", "Browse for a geometry file and open it."));
+            string chosen = null;
+            bool browsed = false;
+            // the file across the row (its name is long more often than not), Open… at its right
             using (new EditorGUILayout.HorizontalScope())
             {
-                bool levelChanged = shown != null && same && visLevel != shown.VisLevel;
-                string open = shown == null || !same ? "Open" : levelChanged ? "Apply level" : "Reload";
-                string openTip = shown == null ? "Open this file." : !same ? "Open this file in place of the one shown." : "Read the file again at the level of detail set.";
-                using (new EditorGUI.DisabledScope(!exists || compact || !Toolchain.BridgeIsBuilt))
-                    if (GUILayout.Button(new GUIContent(open, openTip), GUILayout.ExpandWidth(false)))
-                    {
-                        DetectorImport.OpenWithProgress(geometryFile, visLevel);
-                        GUIUtility.ExitGUI();
-                    }
-                GUILayout.FlexibleSpace();
-                using (new EditorGUI.DisabledScope(shown == null))
+                int picked = EditorGUILayout.Popup(0, names.ToArray(), GUILayout.MinWidth(0));
+                if (picked == names.Count - 1)
                 {
-                    if (PanelStyle.RowButton("Close", "Take the detector out of the scene."))
-                    {
-                        DetectorImport.Close();
-                        GUIUtility.ExitGUI();
-                    }
-                    if (PanelStyle.RowButton("Export…", "Write the geometry out through ROOT — GDML (what Geant4 reads), a ROOT file, or a ROOT macro — with the changes made here in it.") && shown != null)
-                        Export(shown, shown.Bundle, GeometryEdits.For(shown.Bundle.Source));
+                    chosen = Browse(current);
+                    browsed = true;
+                }
+                else if (picked > 0) chosen = paths[picked - first];
+                if (PanelStyle.RowButton("Open…", "Browse for a geometry file — a GDML file, or a ROOT file holding one — and open it."))
+                {
+                    chosen = Browse(current);
+                    browsed = true;
                 }
             }
-            visLevel = EditorGUILayout.IntSlider(new GUIContent("Detail level", "How many levels of the volume tree are drawn, as ROOT's SetVisLevel. Applied by Open / Apply level."), Mathf.Max(visLevel, 1), 1, 8);
+            if (chosen != null || browsed)
+            {
+                if (chosen != null) Take(chosen, current);
+                GUIUtility.ExitGUI(); // after a file panel or a file read, not on with the layout they interrupted
+            }
             if (shown != null)
             {
                 DetectorRenderer.Report report = shown.LastReport;
                 int hidden = 0;
                 foreach (DetectorRenderer.Subsystem part in shown.Subsystems)
                     if (part.Hidden) hidden++;
-                PanelStyle.Note($"{shown.Subsystems.Count} parts" + (hidden > 0 ? $" ({hidden} hidden)" : "") + $" · {report.SolidsDrawn:N0} solids · {report.Triangles:N0} triangles",
-                    $"Drawn at detail level {report.VisLevel}. Read with ROOT {shown.Bundle.RootVersion}.");
+                PanelStyle.Note($"{shown.Subsystems.Count} parts" + (hidden > 0 ? $" ({hidden} hidden)" : "") + $" · {report.SolidsDrawn:N0} solids · {Count(report.Triangles)} triangles",
+                    $"Drawn at detail level {report.VisLevel}: {report.Triangles:N0} triangles. Read with ROOT {shown.Bundle.RootVersion}.");
             }
-            if (compact)
-                PanelStyle.Warning("A DD4hep compact file (.xml) cannot be read.", "ROOT cannot open it without DD4hep. Convert it with DD4hep's own tools and open the TGeo (.root) or GDML export of it.");
             if (!Toolchain.BridgeIsBuilt)
                 PanelStyle.Warning("The bridge to ROOT is not built: " + Where.BuildBridge + ".");
-            else if (!string.IsNullOrEmpty(geometryFile) && !exists)
-                PanelStyle.Warning("No file at that path.", geometryFile);
-            if (!string.IsNullOrEmpty(lastExport))
+            if (pickProblem != null) PanelStyle.Warning(pickProblem, pickProblemTip);
+        }
+
+        // A count in a line of figures: "12,340", or "1.2 M" from a million on.
+        private static string Count(long n) => n >= 1000000 ? $"{n / 1e6:0.#} M" : $"{n:N0}";
+
+        // The file panel for a geometry, in the folder of the file shown, else of the last one opened. Null: none chosen.
+        private static string Browse(string current)
+        {
+            List<string> recent = ToolchainSettings.Load().RecentGeometry;
+            string near = !string.IsNullOrEmpty(current) ? current : recent.Count > 0 ? recent[0] : null;
+            string start = !string.IsNullOrEmpty(near) && System.IO.File.Exists(near) ? System.IO.Path.GetDirectoryName(near) : string.Empty;
+            string chosen = EditorUtility.OpenFilePanelWithFilters("Open detector geometry", start, new[] { "Detector geometry", "gdml,root", "All files", "*" });
+            return string.IsNullOrEmpty(chosen) ? null : chosen;
+        }
+
+        // A file picked or browsed for, opened at once at the detail level set. In an experiment's scene it
+        // becomes the scene's own geometry file, as a file dropped on the scene does: the file the scene reads
+        // and the one shown never differ. Without the bridge, a plain scene's file waits (the row says why).
+        private void Take(string path, string current)
+        {
+            pickProblem = pickProblemTip = null;
+            pickProblemShown = current;
+            if (!System.IO.File.Exists(path))
             {
-                if (lastExportFailed) PanelStyle.Warning(lastExport, lastExportTip);
-                else PanelStyle.Note(lastExport, lastExportTip);
+                pickProblem = System.IO.Path.GetFileName(path) + " is no longer where it was.";
+                pickProblemTip = "Looked for at " + path;
+            }
+            else if (System.IO.Path.GetExtension(path).ToLowerInvariant() == ".xml")
+            {
+                pickProblem = System.IO.Path.GetFileName(path) + " is a DD4hep compact file (.xml): it cannot be read.";
+                pickProblemTip = "ROOT cannot open it without DD4hep. Convert it with DD4hep's own tools and open the TGeo (.root) or GDML export of it.";
+            }
+            else if (ExperimentScene.OfActiveScene() != null) FileDrop.Take(path, FileDrop.Role.Geometry);
+            else if (Toolchain.BridgeIsBuilt) DetectorImport.OpenWithProgress(path, visLevel);
+        }
+
+        // Behind Expand: how the file is read — its level of detail, and reading it again at it — closing it,
+        // and the way to where it is written out.
+        private void FileSettings(DetectorRenderer shown)
+        {
+            int level = Mathf.Clamp(visLevel >= 1 ? visLevel : shown != null ? shown.VisLevel : NewDetectorLevel, 1, 8);
+            int set = EditorGUILayout.IntSlider(new GUIContent("Detail level", "How many levels of the volume tree are drawn, as ROOT's SetVisLevel. Applied by Apply level, and to the next file opened here."), level, 1, 8);
+            // kept only when moved: a slider showing a level it was never given would otherwise set it
+            if (set != level) visLevel = set;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool there = shown != null && System.IO.File.Exists(shown.Bundle.Source);
+                bool levelChanged = shown != null && visLevel >= 1 && visLevel != shown.VisLevel;
+                string readTip = shown == null ? "No geometry is open."
+                    : !Toolchain.BridgeIsBuilt ? "The bridge to ROOT is not built: " + Where.BuildBridge + "."
+                    : !there ? "Its file is no longer where it was: " + shown.Bundle.Source
+                    : levelChanged ? "Read the file again at the level of detail set." : "Read the file again.";
+                using (new EditorGUI.DisabledScope(!there || !Toolchain.BridgeIsBuilt))
+                    if (GUILayout.Button(new GUIContent(levelChanged ? "Apply level" : "Reload", readTip), GUILayout.ExpandWidth(false)))
+                    {
+                        DetectorImport.OpenWithProgress(shown.Bundle.Source, visLevel);
+                        GUIUtility.ExitGUI();
+                    }
+                GUILayout.FlexibleSpace();
+                // writing the geometry out, with the changes or the changes alone, is the Writer's
+                if (PanelStyle.RowButton("Writer…", "Write the geometry out through ROOT — GDML, a ROOT file or a ROOT macro — with the changes made here, or the changes alone: " + Where.WriterGeometry + "."))
+                    WriterWindow.Open(WriterWindow.Section.Geometry);
+                using (new EditorGUI.DisabledScope(shown == null))
+                    if (PanelStyle.RowButton("Close", "Take the detector out of the scene."))
+                    {
+                        DetectorImport.Close();
+                        GUIUtility.ExitGUI();
+                    }
             }
         }
 
@@ -194,31 +246,26 @@ namespace RootView.EditorTools
         // narrower in a narrow window: the parts' names keep the room
         private static float SystemWidth => PanelStyle.LineWidth < 340f ? 76f : 96f;
 
-        private void DrawRest(DetectorRenderer renderer, DetectorBundle bundle, DetectorRenderer.Report report, bool hosted, bool first = false)
+        // Every day: the parts — by system, with the systems' switches and the parts' names in the scene — the
+        // list (each part shown or hidden, picked out, gone to, put in a system), the volumes the search finds,
+        // and the volume picked, in three lines.
+
+        // What the page draws besides its two lists, the parts and the materials, when both are shown: the
+        // everyday rows with the Expand row, then the rows behind it.
+        private const float BothListsBesides = 420f;
+
+        // How tall a list of the page is: in the Viewer, in the room its section leaves it (the window, when it is
+        // the one section open); once expanded, the parts and the materials share that room, each half of it.
+        private static float ListHeight(float elsewhere, float besides) => RootViewWindow.ExpandedNow
+            ? Mathf.Max(160f, RootViewWindow.ListRoom(2f * elsewhere, BothListsBesides) / 2f)
+            : RootViewWindow.ListRoom(elsewhere, besides);
+        private void PartsPage(DetectorRenderer renderer, DetectorBundle bundle, bool hosted, bool first)
         {
-            GeometryEdits edits = GeometryEdits.For(bundle.Source);
-            int changes = edits.Materials.Count + edits.Remove.Count + edits.Moves.Count + edits.Turns.Count;
-            // the section's header carries the search that narrows its lists; the sub-pages under it
-            PanelStyle.Header("Detector", "Its parts, its materials, and the changes made to it. The search narrows the list shown.",
+            // the header carries the search that narrows the list (and the materials, behind Expand)
+            PanelStyle.Header("Parts", "The world's daughters, and under each what is placed in it. The search narrows the list shown, and the materials behind Expand.",
                 () => search = GUILayout.TextField(search, EditorStyles.toolbarSearchField, GUILayout.MinWidth(60), GUILayout.MaxWidth(150)), first);
-            tab = PanelStyle.Segmented(tab, new[]
-            {
-                new GUIContent("Parts", "The world's daughters, and under each what is placed in it."),
-                new GUIContent("Materials", "Every material of the geometry, as ROOT holds it."),
-                new GUIContent(changes == 0 ? "Changes" : $"Changes ({changes})", "What has been changed here, kept beside the geometry's file."),
-            });
             string wanted = search.Trim();
-            if (tab == 1)
-            {
-                Materials(bundle, edits, wanted, hosted);
-                return;
-            }
-            if (tab == 2)
-            {
-                Changes(renderer, bundle, edits);
-                return;
-            }
-            // One tab per system, as the rules group the parts (a sub-system under its system); Other
+            // One entry per system, as the rules group the parts (a sub-system under its system); Other
             // holds what no rule places, each with its system's button to put it in one.
             List<string> systemTabs = new List<string> { AllParts };
             foreach (string system in DetectorKinds.Tops)
@@ -228,10 +275,10 @@ namespace RootView.EditorTools
             foreach (string system in systemTabs)
                 tabContents.Add(new GUIContent(system == AllParts ? $"All {renderer.Subsystems.Count}" : $"{system} {DetectorKinds.Count(renderer, system)}",
                     system == DetectorKinds.Other ? "Parts no rule places. Each row's system button puts it in one." : null));
-            // a choice in a line, not one more row of tabs under the section's, the page's and the list's own
+            // a choice in one line, not one more row of segments over the list
             shownTab = EditorGUILayout.Popup(new GUIContent("System", "The parts listed: all of them, or those of one system."), shownTab, tabContents.ToArray());
             systemTab = systemTabs[shownTab];
-            SystemSwitches(renderer, systemTab, systemTabs);
+            SystemSwitches(renderer, systemTab);
 
             if (chosenParts.Count > 1)
             {
@@ -253,7 +300,7 @@ namespace RootView.EditorTools
                 if (systemTab != AllParts && DetectorKinds.Top(DetectorKinds.SystemOf(renderer, i)) != systemTab) continue;
                 rows.Add(i);
                 string brief = DetectorKinds.FieldBrief(renderer, i, out _);
-                // the field column only in a system's own tab (on All it would be dashes beside every tracker)
+                // the field column only in a system's own list (on All it would be dashes beside every tracker)
                 if (brief != null && systemTab != AllParts) fieldWidth = Mathf.Max(fieldWidth, Mathf.Min(FieldMaxWidth, faint.CalcSize(new GUIContent(brief)).x + 6f));
             }
             // titles over the columns of the rows below
@@ -266,7 +313,8 @@ namespace RootView.EditorTools
                 GUILayout.Label("System", PanelStyle.ColumnTitle, GUILayout.Width(SystemWidth));
                 GUILayout.Space(14); // the scrollbar
             }
-            scroll = hosted ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(RootViewWindow.ListRoom(380f, 330f))) : EditorGUILayout.BeginScrollView(scroll);
+            // besides the list: the file's rows, the header, the system's rows, the volume picked, the Expand row
+            scroll = hosted ? EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(ListHeight(380f, 270f))) : EditorGUILayout.BeginScrollView(scroll);
             foreach (int i in rows) SubsystemRow(renderer, bundle, i, renderer.Subsystems[i], fieldWidth);
             // fields the description defines that stand round no part: listed with the parts that have fields
             if (fieldWidth > 0 && wanted.Length == 0)
@@ -293,7 +341,28 @@ namespace RootView.EditorTools
                 Repaint();
             }
 
-            Details(renderer, bundle);
+            Picked(bundle);
+        }
+
+        // Behind Expand: every material of the geometry, or the changes made to it.
+        private void MaterialsAndChanges(DetectorRenderer renderer, DetectorBundle bundle, bool hosted)
+        {
+            GeometryEdits edits = GeometryEdits.For(bundle.Source);
+            int changes = edits.Materials.Count + edits.Remove.Count + edits.Moves.Count + edits.Turns.Count;
+            int page = tab == 2 ? 1 : 0;
+            int now = PanelStyle.Segmented(page, new[]
+            {
+                new GUIContent("Materials", "Every material of the geometry, as ROOT holds it."),
+                new GUIContent(changes == 0 ? "Changes" : $"Changes ({changes})", "What has been changed here, kept beside the geometry's file."),
+            });
+            if (now != page)
+            {
+                // the other page is drawn from its own layout pass
+                tab = now + 1;
+                GUIUtility.ExitGUI();
+            }
+            if (page == 0) Materials(bundle, edits, search.Trim(), hosted);
+            else Changes(renderer, bundle, edits);
         }
 
         // One of the world's daughters: shown or hidden, picked out by a click, gone to by two.
@@ -386,28 +455,27 @@ namespace RootView.EditorTools
         private const string AllParts = "";
         [SerializeField] private string systemTab = AllParts;
 
-        // Whether the parts of the tab shown are drawn: the systems' switches, for that system alone.
-        private static void SystemSwitches(DetectorRenderer renderer, string system, List<string> systems)
+        // Whether the parts of the system listed are drawn: the systems' switches, for that system alone; and
+        // whether the parts' names are written on them in the scene.
+        private static void SystemSwitches(DetectorRenderer renderer, string system)
         {
             var pills = new List<PanelStyle.Pill>();
             if (system == AllParts)
             {
                 // two plain actions, not a switch whose state has to be guessed
                 pills.Add(PanelStyle.Pill.Switch("Show all", "Draw every part.", false, () => { DetectorKinds.ShowEvery(); renderer.ShowAllSubsystems(); DetectorKinds.Apply(renderer); SceneView.RepaintAll(); }));
-                pills.Add(PanelStyle.Pill.Switch("Hide all", "Draw no part of the detector.", false, () => { DetectorKinds.Hidden.Clear(); foreach (string other in systems) if (other != AllParts) DetectorKinds.Hidden.Add(other); DetectorKinds.Apply(renderer); SceneView.RepaintAll(); }));
+                pills.Add(PanelStyle.Pill.Switch("Hide all", "Draw no part of the detector. The Geometry bar's eye brings back the systems that were drawn.", false, () => { DetectorKinds.HideAll(renderer); SceneView.RepaintAll(); }));
             }
             else
             {
                 pills.Add(PanelStyle.Pill.Switch("Shown", DetectorKinds.IsShown(system) ? $"The {system} are drawn. Click to hide them." : $"The {system} are hidden. Click to draw them.", DetectorKinds.IsShown(system), () => DetectorKinds.Toggle(renderer, system)));
                 pills.Add(PanelStyle.Pill.Switch("Only these", $"Draw the {system} alone; every other system hidden.", false, () =>
                 {
-                    DetectorKinds.Hidden.Clear();
-                    foreach (string other in systems)
-                        if (other != AllParts && other != system) DetectorKinds.Hidden.Add(other);
-                    DetectorKinds.Apply(renderer);
+                    DetectorKinds.ShowOnly(renderer, system);
                     SceneView.RepaintAll();
                 }));
             }
+            pills.Add(PanelStyle.Pill.Switch("Part names", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", DetectorLabels.Enabled, () => { DetectorLabels.Enabled = !DetectorLabels.Enabled; SceneView.RepaintAll(); }));
             if (DetectorKinds.Problem != null) PanelStyle.Warning(DetectorKinds.Problem);
             PanelStyle.Pills(new GUIContent("Show"), pills);
         }
@@ -557,27 +625,6 @@ namespace RootView.EditorTools
             selectedNode = node;
         }
 
-        // Where to write the geometry, and writing it: with the changes, and without what is hidden if asked.
-        private void Export(DetectorRenderer renderer, DetectorBundle bundle, GeometryEdits edits)
-        {
-            if (!System.IO.File.Exists(bundle.Source))
-            {
-                lastExport = "The geometry's own file is no longer where it was.";
-                lastExportTip = "Looked for at " + bundle.Source;
-                lastExportFailed = true;
-                return;
-            }
-            string name = System.IO.Path.GetFileNameWithoutExtension(bundle.Source) + (edits.IsEmpty ? "" : "-changed");
-            string output = EditorUtility.SaveFilePanel("Export the geometry", System.IO.Path.GetDirectoryName(bundle.Source), name, "gdml");
-            if (string.IsNullOrEmpty(output)) return;
-            List<string> hidden = exportWithoutHidden ? GeometryEdits.HiddenParts(renderer) : null;
-            GeometryEdits.ExportResult done = edits.Export(bundle.Source, output, hidden);
-            lastExport = "Export — " + done;
-            lastExportTip = done.Ok ? "At " + done.Path : null;
-            lastExportFailed = !done.Ok;
-            if (!done.Ok) Debug.LogWarning("RootView: " + done);
-        }
-
         // Every material of the geometry, as ROOT holds it: what it is made of, how dense, how
         // many volumes are of it. A click shows the rest; the headings sort.
         private void Materials(DetectorBundle bundle, GeometryEdits edits, string wanted, bool hosted)
@@ -610,7 +657,7 @@ namespace RootView.EditorTools
             }
             int by = materialSort;
             shown.Sort((a, b) => by == 0 ? string.CompareOrdinal(a.Name, b.Name) : by == 1 ? b.Density.CompareTo(a.Density) : by == 2 ? a.RadiationLengthCm.CompareTo(b.RadiationLengthCm) : b.Volumes != a.Volumes ? b.Volumes.CompareTo(a.Volumes) : string.CompareOrdinal(a.Name, b.Name));
-            materialScroll = hosted ? EditorGUILayout.BeginScrollView(materialScroll, GUILayout.Height(RootViewWindow.ListRoom(320f, 420f))) : EditorGUILayout.BeginScrollView(materialScroll);
+            materialScroll = hosted ? EditorGUILayout.BeginScrollView(materialScroll, GUILayout.Height(ListHeight(320f, BothListsBesides))) : EditorGUILayout.BeginScrollView(materialScroll);
             foreach (MaterialInfo one in shown)
             {
                 Rect line = EditorGUILayout.GetControlRect(false, 17f);
@@ -666,9 +713,10 @@ namespace RootView.EditorTools
         // What has been changed, and keeping it: the changes are a file of their own.
         private void Changes(DetectorRenderer renderer, DetectorBundle bundle, GeometryEdits edits)
         {
-            PanelStyle.Note("The geometry's own file is never changed.", "What is changed here is kept beside it, as a small file of its own, and goes into whatever is exported: a GDML file for Geant4, a ROOT file.");
+            PanelStyle.Note("The geometry's own file is never changed.", "What is changed here is kept beside it, as a small file of its own, and goes into the geometry written from " + Where.WriterGeometry + ": a GDML file for Geant4, a ROOT file.");
             PanelStyle.Group("Materials", "Volumes given another of the geometry's materials.");
-            if (edits.Materials.Count == 0) PanelStyle.Note("None changed.", "Pick a volume in the tree and choose another material for it.");
+            PickedMaterial(bundle, edits);
+            if (edits.Materials.Count == 0) PanelStyle.Note("None changed.", "Pick a volume in the list above, and choose another material for it here.");
             string revert = null;
             foreach (KeyValuePair<string, string> change in edits.Materials)
                 using (new EditorGUILayout.HorizontalScope())
@@ -710,28 +758,21 @@ namespace RootView.EditorTools
                         renderer.SetSubsystemTurned(i, RootView.Physics.Rotation3.Identity, false);
                         renderer.SetSubsystemMoved(i, RootView.Physics.Vec3.Zero);
                     }
-            PanelStyle.Group("Export and keep", "What Export… (under File) leaves out, and the changes as a file of their own.");
-            List<string> hidden = GeometryEdits.HiddenParts(renderer);
-            exportWithoutHidden = EditorGUILayout.ToggleLeft(new GUIContent($"Export without the hidden parts ({hidden.Count} now)", "What is hidden in the scene is left out of the exported geometry: what you see is what is written."), exportWithoutHidden);
-            if (exportWithoutHidden && hidden.Count > 0) PanelStyle.Note(string.Join(", ", hidden));
-            // three buttons sharing the row's width: they fit a docked window
+            // two buttons sharing the row's width: they fit a docked window (the changes written as a file of
+            // their own are the Writer's, with the geometry)
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(edits.IsEmpty))
-                    if (GUILayout.Button(new GUIContent("Save as…", "The changes as a file of their own, to keep or to hand on."), GUILayout.MinWidth(0)))
-                    {
-                        string path = EditorUtility.SaveFilePanel("Save the geometry's changes", Toolchain.VarDirectory, System.IO.Path.GetFileNameWithoutExtension(bundle.Source) + ".edits", "json");
-                        if (!string.IsNullOrEmpty(path)) edits.Save(path);
-                    }
                 if (GUILayout.Button(new GUIContent("Load…", "Replace the changes with those in a file."), GUILayout.MinWidth(0)))
                 {
                     string path = EditorUtility.OpenFilePanel("Load changes for this geometry", Toolchain.VarDirectory, "json");
+                    loadProblem = loadProblemTip = null;
+                    loadProblemShown = bundle.Source;
                     if (!string.IsNullOrEmpty(path) && !GeometryEdits.Import(bundle.Source, path))
                     {
-                        lastExport = "That file holds no changes that could be read.";
-                        lastExportTip = path;
-                        lastExportFailed = true;
+                        loadProblem = "That file holds no changes that could be read.";
+                        loadProblemTip = path;
                     }
+                    GUIUtility.ExitGUI(); // after a file panel, not on with the layout it interrupted
                 }
                 using (new EditorGUI.DisabledScope(edits.IsEmpty))
                     if (GUILayout.Button(new GUIContent("Revert all", "The geometry as in its file."), GUILayout.MinWidth(0)))
@@ -748,8 +789,36 @@ namespace RootView.EditorTools
                         edits.Keep(bundle.Source);
                     }
             }
+            if (loadProblem != null && loadProblemShown == bundle.Source) PanelStyle.Warning(loadProblem, loadProblemTip);
             string kept = GeometryEdits.PathFor(bundle.Source);
             PanelStyle.Note("Kept in " + System.IO.Path.GetFileName(kept), "At " + kept);
+        }
+
+        // The volume picked in the list, given another of the geometry's materials: every volume of its name
+        // (a change kept apart from the file, and in the geometry written out).
+        private void PickedMaterial(DetectorBundle bundle, GeometryEdits edits)
+        {
+            if (selectedVolume < 0 || selectedVolume >= bundle.Volumes.Length) return;
+            BundleVolume volume = bundle.Volumes[selectedVolume];
+            if (volume.Material < 0 || volume.Material >= bundle.Materials.Length) return;
+            string name = bundle.Name(volume.Name);
+            List<MaterialInfo> all = edits.MaterialList(bundle.Source, out string problem);
+            if (all.Count > 0)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    edits.Materials.TryGetValue(name, out string given);
+                    var names = new List<string> { "as in the file: " + bundle.Name(bundle.Materials[volume.Material].Name) };
+                    foreach (MaterialInfo one in all) names.Add(one.Name);
+                    int at = given != null ? Mathf.Max(0, names.IndexOf(given)) : 0;
+                    int chosen = EditorGUILayout.Popup(new GUIContent(name, "The volume picked in the list above. Give every volume of this name another of the geometry's materials. The file is not touched: the change is kept beside it and goes into the geometry written from " + Where.WriterGeometry + "."), at, names.ToArray());
+                    if (chosen != at)
+                    {
+                        if (chosen == 0) edits.Materials.Remove(name);
+                        else edits.Materials[name] = names[chosen];
+                        edits.Keep(bundle.Source);
+                    }
+                }
+            else if (problem != null) PanelStyle.Warning(problem);
         }
 
         private static string What(DetectorBundle bundle, BundleVolume volume)
@@ -770,66 +839,38 @@ namespace RootView.EditorTools
             EditorGUI.DrawRect(area, new Color(colour.r, colour.g, colour.b, 1f));
         }
 
-        // What the selected volume is: its solid, what it is made of, what is placed in it.
-        private void Details(DetectorRenderer renderer, DetectorBundle bundle)
+        // What the picked volume is, in three lines: its solid, what it is made of, where it is placed and what
+        // is placed in it. One value to a line, cut at its edge and whole in its tooltip: the window is narrow.
+        // (Its material is changed behind Expand, on the Changes page.)
+        private void Picked(DetectorBundle bundle)
         {
             if (selectedVolume < 0 || selectedVolume >= bundle.Volumes.Length) return;
             BundleVolume volume = bundle.Volumes[selectedVolume];
             string name = bundle.Name(volume.Name);
-            PanelStyle.Group(name, "The volume picked in the list above: its solid, what it is made of, what is placed in it.");
-            detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(132));
-            // one value to a row: the window is narrow, and a row cuts what it cannot hold
-            if (selectedNode >= 0 && selectedNode < bundle.Nodes.Length)
-            {
-                BundleNode node = bundle.Nodes[selectedNode];
-                PanelStyle.ValueRow("Placed as", $"{bundle.Name(node.Name)}, copy {node.CopyNumber}");
-                PanelStyle.ValueRow("At", $"({node.Tx:G5}, {node.Ty:G5}, {node.Tz:G5}) cm", "In its mother volume.");
-            }
+            Color colour = ColourOf(volume.Rgba);
+            PanelStyle.Group(name, "The volume picked in the list above: its solid, what it is made of, where it is placed. Its colour: opacity " + colour.a.ToString("F2") + (volume.RootColor != 0 ? $", ROOT colour {volume.RootColor}" : "") + ".");
             if (volume.Shape >= 0 && volume.Shape < bundle.Shapes.Length)
             {
                 BundleShape shape = bundle.Shapes[volume.Shape];
-                string solid = $"{bundle.Name(shape.ClassName)}  “{bundle.Name(shape.Name)}”";
-                PanelStyle.ValueRow("Solid", solid);
-                PanelStyle.ValueRow("Size", $"{shape.MaxX - shape.MinX:G4} × {shape.MaxY - shape.MinY:G4} × {shape.MaxZ - shape.MinZ:G4} cm, {shape.IndexCount / 3:N0} triangles",
-                    "Its box, and the triangles it is drawn with.");
+                string solid = $"{bundle.Name(shape.ClassName)}  “{bundle.Name(shape.Name)}”, {shape.MaxX - shape.MinX:G4} × {shape.MaxY - shape.MinY:G4} × {shape.MaxZ - shape.MinZ:G4} cm";
+                PanelStyle.ValueRow("Solid", solid, solid + $", {shape.IndexCount / 3:N0} triangles: its box, and the triangles it is drawn with.");
             }
             else PanelStyle.ValueRow("Solid", "none: an assembly", "An assembly: a grouping of what is placed in it.");
             if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
             {
                 BundleMaterial material = bundle.Materials[volume.Material];
-                PanelStyle.ValueRow("Material", $"{bundle.Name(material.Name)}: {material.Density:G4} g/cm³");
-                PanelStyle.ValueRow("Z, A", $"{material.Z:G4}, {material.A:G4}");
-                PanelStyle.ValueRow("X₀, λ", $"{material.RadiationLength:G4} cm, {material.InteractionLength:G4} cm", "Radiation length and nuclear interaction length.");
-                // Given another material: a change kept apart from the file, and in whatever is exported.
-                GeometryEdits edits = GeometryEdits.For(bundle.Source);
-                List<MaterialInfo> all = edits.MaterialList(bundle.Source, out string problem);
-                if (all.Count > 0)
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        edits.Materials.TryGetValue(name, out string given);
-                        var names = new List<string> { "as in the file: " + bundle.Name(material.Name) };
-                        foreach (MaterialInfo one in all) names.Add(one.Name);
-                        int at = given != null ? Mathf.Max(0, names.IndexOf(given)) : 0;
-                        int chosen = EditorGUILayout.Popup(new GUIContent("Changed to", "Give every volume of this name another of the geometry's materials. The file is not touched: the change is kept beside it and goes into what is exported."), at, names.ToArray());
-                        if (chosen != at)
-                        {
-                            if (chosen == 0) edits.Materials.Remove(name);
-                            else edits.Materials[name] = names[chosen];
-                            edits.Keep(bundle.Source);
-                        }
-                    }
-                else if (problem != null) PanelStyle.Warning(problem);
+                GeometryEdits.For(bundle.Source).Materials.TryGetValue(name, out string given);
+                string made = $"{bundle.Name(material.Name)}: {material.Density:G4} g/cm³, X₀ {material.RadiationLength:G4} cm, λ {material.InteractionLength:G4} cm" + (given != null ? $"; changed to {given}" : "");
+                PanelStyle.ValueRow("Material", made, made + $". Z {material.Z:G4}, A {material.A:G4}. X₀ is its radiation length, λ its nuclear interaction length.");
             }
-            using (new EditorGUILayout.HorizontalScope())
+            string holds = volume.NodeCount == 0 ? "nothing placed in it" : $"{volume.NodeCount:N0} placed in it";
+            if (selectedNode >= 0 && selectedNode < bundle.Nodes.Length)
             {
-                GUILayout.Label("Colour", GUILayout.Width(PanelStyle.NameWidth)); // the column of the rows about it
-                Swatch(volume.Rgba);
-                Color colour = ColourOf(volume.Rgba);
-                GUILayout.Label($"opacity {colour.a:F2}" + (volume.RootColor != 0 ? $", ROOT colour {volume.RootColor}" : ""), PanelStyle.Value, GUILayout.MinWidth(0));
-                GUILayout.FlexibleSpace();
+                BundleNode node = bundle.Nodes[selectedNode];
+                string placed = $"{bundle.Name(node.Name)}, copy {node.CopyNumber}, at ({node.Tx:G5}, {node.Ty:G5}, {node.Tz:G5}) cm; {holds}";
+                PanelStyle.ValueRow("Placed as", placed, placed + ". Where it is in its mother volume, and what is placed in it.");
             }
-            PanelStyle.ValueRow("Holds", volume.NodeCount == 0 ? "nothing placed in it" : $"{volume.NodeCount:N0} placed in it");
-            EditorGUILayout.EndScrollView();
+            else PanelStyle.ValueRow("Holds", holds);
         }
 
         // The Scene view's camera: held to orbiting the detector or Unity's own, about which axis, and
@@ -860,7 +901,7 @@ namespace RootView.EditorTools
             else if (orbit) PanelStyle.Note("Turning round " + OrbitCamera.CentreName + (axis < 0 ? ", freely" : ", about " + "xyz"[axis]) + ". A drag turns the view; Alt (Option) + drag slides it.");
         }
 
-        /// <summary>The parts chosen in the Geometry tab's list let go (a click on nothing in the Scene view).</summary>
+        /// <summary>The parts chosen in the Geometry section's list let go (a click on nothing in the Scene view).</summary>
         public static void ChooseNone()
         {
             foreach (GeometryWindow window in Resources.FindObjectsOfTypeAll<GeometryWindow>())
@@ -871,9 +912,11 @@ namespace RootView.EditorTools
                 }
         }
 
-        // The outreach display: on, towers, cones, its settings.
+        // The outreach look's row: what it shows — the clean collision, towers, jets — attract mode, and its
+        // settings in the Inspector. The look is put on elsewhere (the eye on the Viewer's Outreach bar, the
+        // Inspector's switch); these are set while it is off too, for when it is on.
         /// <summary>What the outreach look's clean collision does, for its switches.</summary>
-        public const string MajesticTip = "The event as a clean collision: a bright point where it happens, the particles leaving it as clear, wider tracks with their hits, the towers and the beams; showers, curling low-momentum tracks, background and the reconstruction left out. Its own filter stands in for yours; off, yours is back as it was.";
+        public const string MajesticTip = "The event as a clean collision: a bright point where it happens, the particles leaving it as clear, wider tracks with their hits, the towers and the beams; showers, curling low-momentum tracks, background and the reconstruction left out. An event with a reconstruction and nothing simulated (a time frame of the reconstruction read alone) shows what was measured instead: its hits and towers in the colours of the collisions the reconstruction separated them into, what it did not score left out. Its own filter stands in for yours; off, yours is back as it was.";
 
         public static void OutreachRow(bool settingsButton = true)
         {
@@ -881,24 +924,23 @@ namespace RootView.EditorTools
             bool on = display != null && display.On;
             OutreachLook look = display != null ? display.Look : null;
             OutreachLayer drawn = display != null ? display.GetComponent<OutreachLayer>() : null;
-            bool towers = look != null && look.Towers, cones = look != null && look.Jets;
+            bool majestic = look != null && look.Majestic, towers = look != null && look.Towers, jets = look != null && look.Jets;
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("On", "The events as experiments show them to the public: on black, the detector as glass, tracks in one colour, a logo and a caption. One stage at a time.", on, () => { OutreachTools.Switch(!on); SceneView.RepaintAll(); }),
-                PanelStyle.Pill.Switch("Majestic", MajesticTip, on && look.Majestic, () => { look.Majestic = !look.Majestic; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
-                PanelStyle.Pill.Switch(on && drawn != null && towers ? $"Towers ({drawn.Towers})" : "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", on && towers, () => { look.Towers = !look.Towers; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
-                PanelStyle.Pill.Switch(on && drawn != null && cones ? $"Cones ({drawn.Jets})" : "Cones", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", on && cones, () => { look.Jets = !look.Jets; OutreachTools.Changed(display); SceneView.RepaintAll(); }, on && look != null),
-                PanelStyle.Pill.Switch("Attract", "Attract mode: the simulated events kept, played one after another in a random order, in the outreach look with towers and cones, each in the time given, then the next. The view is left as it is. A pause, End or a choice of what happens at the end ends it; off, everything is as it was.",
+                PanelStyle.Pill.Switch("Majestic", MajesticTip, majestic, () => { look.Majestic = !look.Majestic; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
+                PanelStyle.Pill.Switch(on && drawn != null && towers ? $"Towers ({drawn.Towers})" : "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", towers, () => { look.Towers = !look.Towers; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
+                PanelStyle.Pill.Switch(on && drawn != null && jets ? $"Jets ({drawn.Jets})" : "Jets", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", jets, () => { look.Jets = !look.Jets; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
+                PanelStyle.Pill.Switch("Attract", "Attract mode: the simulated events kept, played one after another in a random order, in the outreach look with towers and jets, each in the time given, then the next. The view is left as it is. A pause, End or a choice of what happens at the end ends it; off, everything is as it was.",
                     AttractMode.On, () => { AttractMode.Switch(!AttractMode.On); SceneView.RepaintAll(); }, RootView.Physics.EventPlayer.Events.Count > 0),
             };
-            // the look's settings in the Inspector (the Event Display has them in its Outreach section)
+            // the look's settings in the Inspector (the Viewer has them in its Outreach section, behind Expand)
             if (settingsButton)
-                pills.Add(PanelStyle.Pill.MenuButton("Settings", "The outreach look: colours, logo, caption, towers and cones, in the Inspector.", () =>
+                pills.Add(PanelStyle.Pill.MenuButton("Settings", "The outreach look: colours, logo, caption, towers and jets, in the Inspector.", () =>
                 {
                     foreach (DetectorRenderer renderer in DetectorRenderer.All)
                         if (renderer != null) { DetectorViewPanel.Show(DetectorImport.ViewOf(renderer), ViewPanelKind.Outreach); break; }
                 }));
-            PanelStyle.Pills(new GUIContent("Outreach", "The public's view: the detector as glass, the event in one colour, towers, cones, a logo and a caption; attract mode plays the events in it by themselves."), pills);
+            PanelStyle.Pills(new GUIContent("Outreach", "The public's view: the detector as glass, the event in one colour, towers, jets, a logo and a caption; attract mode plays the events in it by themselves. Set while the look is off too: it shows them once it is on."), pills);
             if (AttractMode.On)
                 using (new EditorGUILayout.HorizontalScope())
                 {

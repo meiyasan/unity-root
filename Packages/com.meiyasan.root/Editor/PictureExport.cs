@@ -1,16 +1,18 @@
 #if FORGE_TOOLKIT
+using System.IO;
 using Forge.Toolkit;
 using RootView.Rendering;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace RootView.EditorTools
 {
     /// <summary>
     /// A picture of the detector as a Scene view shows it, as a PNG or an SVG, on no background unless asked:
-    /// the Forge Toolkit's Scene Picture (Forge.Toolkit.ScenePicture, which takes it and says how), here from
-    /// ROOT > View, the Cameras menu, the detector's Inspector and its line in the Hierarchy. Only where the
-    /// toolkit is in the project.
+    /// the Forge Toolkit's Scene Picture (Forge.Toolkit.ScenePicture, which takes it and says how), written
+    /// from Writer > Picture (<see cref="Where.WriterPicture"/>, whose rows set it), the Cameras menu and the
+    /// detector's Inspector, and taken from its line in the Hierarchy. Only where the toolkit is in the project.
     ///
     /// What is the detector's own is set for each picture: the same cuts (a camera tab's own found by the
     /// camera that stands for it), no grid unless asked, tracks and hits as wide as on the screen whatever the
@@ -21,10 +23,7 @@ namespace RootView.EditorTools
     [InitializeOnLoad]
     public static class PictureExport
     {
-        private const string GridPref = "RootView.Picture.Grid";
-        private const string SaveItem = "ROOT/View/Save Picture…", SaveSvgItem = "ROOT/View/Save Picture As SVG…";
-        private const string TransparentItem = "ROOT/View/Picture/Transparent Background", GridItem = "ROOT/View/Picture/With The Grid";
-        private const string OnceItem = "ROOT/View/Picture/As Large As The View", TwiceItem = "ROOT/View/Picture/Twice As Large", FourItem = "ROOT/View/Picture/Four Times As Large";
+        private const string GridPref = "RootView.Picture.Grid", FolderPref = "RootView.Writer.PictureFolder";
         private static readonly int PictureScaleId = Shader.PropertyToID("_RVPictureScale");
 
         /// <summary>No background behind the detector (else the view's own): the toolkit's setting.</summary>
@@ -40,7 +39,8 @@ namespace RootView.EditorTools
             set => EditorPrefs.SetBool(GridPref, value);
         }
 
-        private static SceneView View => SceneView.lastActiveSceneView != null ? SceneView.lastActiveSceneView : ExtraViews.Main;
+        /// <summary>The Scene view a picture is of when none is said: the one last used, else the main one.</summary>
+        internal static SceneView View => SceneView.lastActiveSceneView != null ? SceneView.lastActiveSceneView : ExtraViews.Main;
         private static Texture tracks;
 
         static PictureExport()
@@ -114,53 +114,51 @@ namespace RootView.EditorTools
             DetectorView.OwnCutFor = ownCut;
         }
 
-        [MenuItem(SaveItem, priority = 40)]
-        private static void SaveMenu() => SaveAs(View);
-
-        [MenuItem(SaveItem, true)]
-        private static bool SaveMenuValidate() => View != null;
-
-        [MenuItem(SaveSvgItem, priority = 40)]
-        private static void SaveSvgMenu() => SaveAs(View, "svg");
-
-        [MenuItem(SaveSvgItem, true)]
-        private static bool SaveSvgMenuValidate() => View != null;
-
-        [MenuItem(TransparentItem, priority = 41)]
-        private static void ToggleTransparent() => Transparent = !Transparent;
-
-        [MenuItem(TransparentItem, true)]
-        private static bool ToggleTransparentValidate() { Menu.SetChecked(TransparentItem, Transparent); return true; }
-
-        [MenuItem(GridItem, priority = 42)]
-        private static void ToggleGrid() => WithGrid = !WithGrid;
-
-        [MenuItem(GridItem, true)]
-        private static bool ToggleGridValidate() { Menu.SetChecked(GridItem, WithGrid); return true; }
-
-        [MenuItem(OnceItem, priority = 60)]
-        private static void Once() => Scale = 1;
-
-        [MenuItem(OnceItem, true)]
-        private static bool OnceValidate() { Menu.SetChecked(OnceItem, Scale == 1); return true; }
-
-        [MenuItem(TwiceItem, priority = 61)]
-        private static void Twice() => Scale = 2;
-
-        [MenuItem(TwiceItem, true)]
-        private static bool TwiceValidate() { Menu.SetChecked(TwiceItem, Scale == 2); return true; }
-
-        [MenuItem(FourItem, priority = 62)]
-        private static void Four() => Scale = 4;
-
-        [MenuItem(FourItem, true)]
-        private static bool FourValidate() { Menu.SetChecked(FourItem, Scale == 4); return true; }
-
-        /// <summary>Asks where, and saves a picture of that Scene view there as a PNG, as the menu's settings have it.</summary>
-        public static void SaveAs(SceneView view) => SaveAs(view, "png");
-
-        /// <summary>The same, as a PNG ("png") or an SVG ("svg"), from where the view looks or through a camera of the scene.</summary>
-        public static void SaveAs(SceneView view, string extension, Camera through = null) => ScenePicture.SaveAs(view, extension, through);
+        /// <summary>
+        /// Asks where (the folder last written to; the Desktop at first), then writes a picture of that Scene
+        /// view there: a PNG ("png") or an SVG ("svg"), from where the view looks or through a camera of the
+        /// scene, as large and on the background set in Writer > Picture. What came of it, in a line — what was
+        /// written, or what went wrong — with the file; null when no file was chosen.
+        /// </summary>
+        public static string Write(SceneView view, string extension, Camera through, out string path, out bool failed)
+        {
+            path = null;
+            failed = false;
+            if (view == null)
+            {
+                failed = true;
+                return "No Scene view is open: a picture is of one.";
+            }
+            string folder = EditorPrefs.GetString(FolderPref, string.Empty);
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) folder = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Desktop);
+            // named as the toolkit names its own: the scene (or the camera) and when
+            string scene = EditorSceneManager.GetActiveScene().name;
+            string name = through != null ? through.name : string.IsNullOrEmpty(scene) ? "Scene" : scene;
+            string chosen = EditorUtility.SaveFilePanel("Write a picture of the Scene view", folder, name + " " + System.DateTime.Now.ToString("yyyy-MM-dd HHmmss"), extension);
+            if (string.IsNullOrEmpty(chosen)) return null;
+            EditorPrefs.SetString(FolderPref, Path.GetDirectoryName(chosen));
+            path = chosen;
+            int width, height;
+            string problem;
+            bool written;
+            try
+            {
+                // the toolkit's own drawing, which raises Taking and Taken: the detector's cuts and grid are set for it
+                written = ScenePicture.Save(view, chosen, Scale, Transparent, out width, out height, out problem, through);
+            }
+            catch (System.Exception e) when (e is IOException || e is System.UnauthorizedAccessException)
+            {
+                written = false;
+                width = height = 0;
+                problem = e.Message;
+            }
+            if (!written)
+            {
+                failed = true;
+                return "The picture could not be written: " + problem;
+            }
+            return $"Written: {Path.GetFileName(chosen)}, {width} × {height}" + (Transparent ? ", no background" : string.Empty) + ".";
+        }
     }
 }
 #endif

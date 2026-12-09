@@ -16,7 +16,8 @@ namespace RootView.EditorTools
     /// (<c>root-bridge write-podio</c>): what the particle gun fired and Geant4 simulated here, for an
     /// experiment's own programs (its reconstruction) and for any EDM4hep reader. Each event's primaries
     /// are written once (<see cref="EventMerge.FoldPrimaries"/>); the background merged into an event is not
-    /// the event's own and is left out; the gun's beams are written as beams.
+    /// the event's own and is left out; the gun's beams are written as beams. Asked for in Writer > Events
+    /// and by the Viewer's Write… (<see cref="WriterWindow.WriteEvents"/>); what the last write did is said there.
     /// </summary>
     [InitializeOnLoad]
     public static class PodioWriter
@@ -26,17 +27,49 @@ namespace RootView.EditorTools
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             EditorApplication.update -= Poll;
             EditorApplication.update += Poll;
+            // A write still going on when scripts reloaded is not heard of again: said so, not left at "Writing…".
+            string cut = SessionState.GetString(WritingKey, string.Empty);
+            if (cut.Length == 0) return;
+            SessionState.EraseString(WritingKey);
+            LastFailed = true;
+            Status = "Scripts reloaded while " + Path.GetFileName(cut) + " was being written: it may not be whole. Write it again.";
         }
 
         /// <summary>What the file is not, said wherever it is written: its collections are named for RootView's parts, not the experiment's.</summary>
         public const string NamesNote = "The file keeps RootView's own part names, and writes hits with an energy as calorimeter hits: an experiment's reconstruction may find none of its collections in it.";
 
+        // What the last write did is kept for the session, as the Writer's other results are: a script reload keeps it.
+        private const string StatusKey = "RootView.PodioWriter.Status", FailedKey = "RootView.PodioWriter.Failed", FileKey = "RootView.PodioWriter.File", WritingKey = "RootView.PodioWriter.Writing";
+
         public static bool Writing => task != null;
+
         /// <summary>What is going on, or what the last write did, in a line.</summary>
-        public static string Status { get; private set; } = string.Empty;
-        public static bool LastFailed { get; private set; }
+        public static string Status
+        {
+            get => SessionState.GetString(StatusKey, string.Empty);
+            private set => SessionState.SetString(StatusKey, value ?? string.Empty);
+        }
+
+        /// <summary>How many writes were started (this session of scripts), those that could not start included.</summary>
+        internal static int Writes { get; private set; }
+
+        /// <summary>Whether the last write failed, or could not start (<see cref="Status"/> says why).</summary>
+        public static bool LastFailed
+        {
+            get => SessionState.GetBool(FailedKey, false);
+            private set => SessionState.SetBool(FailedKey, value);
+        }
+
         /// <summary>The file last written, or null.</summary>
-        public static string LastFile { get; private set; }
+        public static string LastFile
+        {
+            get
+            {
+                string kept = SessionState.GetString(FileKey, string.Empty);
+                return kept.Length > 0 ? kept : null;
+            }
+            private set => SessionState.SetString(FileKey, value ?? string.Empty);
+        }
 
         private static Task<BridgeResult> task;
         private static string writing, input;
@@ -60,8 +93,7 @@ namespace RootView.EditorTools
         public static string Unavailable()
         {
             if (!Toolchain.BridgeIsBuilt) return "Build the bridge first: " + Where.BuildBridge + ".";
-            Capabilities capabilities = Toolchain.BridgeCapabilities;
-            if (capabilities == null || !capabilities.Supports("write-podio")) return "Build the bridge again (" + Where.BuildBridge + ") to write files.";
+            if (!Toolchain.BridgeSupports("write-podio")) return "Build the bridge again (" + Where.BuildBridge + ") to write files.";
             return null;
         }
 
@@ -88,7 +120,9 @@ namespace RootView.EditorTools
         public static bool Write(IReadOnlyList<Event> events, string path)
         {
             if (Writing) return false;
+            Writes++;
             LastFailed = true;
+            Status = "The write could not start."; // until said better (or the write starts)
             string why = Unavailable();
             if (why != null) { Status = why; return false; }
             if (string.IsNullOrEmpty(path)) { Status = "No file to write to."; return false; }
@@ -110,6 +144,7 @@ namespace RootView.EditorTools
             count = written;
             LastFailed = false;
             Status = $"Writing {count} event" + (count == 1 ? "" : "s") + $" to {Path.GetFileName(path)}…";
+            SessionState.SetString(WritingKey, path);
             task = Task.Run(() => BridgeClient.Run(bridge, words, 10 * 60 * 1000));
             return true;
         }
@@ -146,22 +181,14 @@ namespace RootView.EditorTools
         /// <summary>Asks where, then writes those events there.</summary>
         public static void WriteAsked(IReadOnlyList<Event> events)
         {
-            string path = EditorUtility.SaveFilePanel("Write events as EDM4hep", LastFolder, "gun.edm4hep.root", "root");
+            string path = EditorUtility.SaveFilePanel("Write events as EDM4hep", LastFolder, "fired.edm4hep.root", "root");
             if (string.IsNullOrEmpty(path)) return;
             LastFolder = Path.GetDirectoryName(path);
             Write(events, path);
             RootViewWindow.RepaintAll();
         }
 
-        /// <summary>The file last written, read in the viewer's Events as any event file is.</summary>
-        public static void Open()
-        {
-            if (string.IsNullOrEmpty(LastFile) || !File.Exists(LastFile)) return;
-            PodioTools.Choose(LastFile);
-            RootWindow.Open(RootWindow.Tab.Events);
-        }
-
-        /// <summary>The events the particle gun fired that are kept: what the menu writes.</summary>
+        /// <summary>The events the particle gun fired that are kept: what Writer > Events writes as All fired.</summary>
         public static List<Event> GunEvents()
         {
             var those = new List<Event>();
@@ -169,13 +196,6 @@ namespace RootView.EditorTools
                 if (FireRun.OfTheGun(one)) those.Add(one);
             return those;
         }
-
-        [MenuItem("ROOT/Write Events…", true)]
-        private static bool WriteFromMenuValidate() => !Writing && Unavailable() == null && GunEvents().Count > 0;
-
-        // (Unity's menus carry no tooltip: NamesNote is said by the Write… row and by the line the write leaves.)
-        [MenuItem("ROOT/Write Events…", priority = 3)]
-        private static void WriteFromMenu() => WriteAsked(GunEvents());
 
         /// <summary>What the bridge said of a write, in a line.</summary>
         public static string Said(JObject reply, string path)
@@ -194,18 +214,20 @@ namespace RootView.EditorTools
             if (task == null || !task.IsCompleted) return;
             BridgeResult result = task.Status == TaskStatus.RanToCompletion ? task.Result : new BridgeResult { Error = task.Exception?.GetBaseException().Message ?? "stopped" };
             task = null;
+            SessionState.EraseString(WritingKey);
             try
             {
                 if (!result.Ok)
                 {
                     LastFailed = true;
-                    Status = "The events could not be written: " + result.Error;
+                    Status = "The events could not be written to " + Path.GetFileName(writing) + ": " + result.Error;
                     Debug.LogWarning("RootView: " + Status + "\n" + result.Stderr);
                     return;
                 }
                 LastFailed = false;
                 LastFile = writing;
                 Status = Said(result.Json, writing);
+                WriterWindow.LastWritten = writing;
             }
             finally
             {

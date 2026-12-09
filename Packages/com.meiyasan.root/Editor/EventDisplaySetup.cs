@@ -12,8 +12,9 @@ namespace RootView.EditorTools
     /// <summary>
     /// An experiment's setup, whole, in one file: the scene's files (geometry, field, events), the
     /// generation (the particle gun), the simulation (Geant4's settings) and the reconstruction (what
-    /// the experiment's <see cref="EventDisplay"/> declares). Saved beside the experiment's own class
-    /// (Assets/EIC/Setups/…), chosen from a menu, and taken to or from another project as that one file.
+    /// the experiment's <see cref="EventDisplay"/> declares). Saved in a Setups folder beside the
+    /// experiment's own class, chosen from a menu, and taken to or from another project as that one file
+    /// (written from Writer > Settings, taken in by Import…).
     /// </summary>
     public static class EventDisplaySetup
     {
@@ -195,8 +196,8 @@ namespace RootView.EditorTools
             return Done($"Saved the setup \"{Chosen}\".");
         }
 
-        /// <summary>Writes the setup in use to a file anywhere, to take elsewhere.</summary>
-        public static bool Export(string file) => Write(file) && Done("Exported to " + file + ".");
+        /// <summary>Writes the setup in use to a file anywhere, to take elsewhere: what Writer > Settings does with it.</summary>
+        public static bool Export(string file) => Write(file) && Done("Written to " + file + ".");
 
         private static bool Write(string file)
         {
@@ -344,7 +345,11 @@ namespace RootView.EditorTools
             return renamed;
         }
 
-        /// <summary>The row that names the setup in use and opens the menu of the others.</summary>
+        /// <summary>
+        /// The row that names the setup in use and opens the menu of the others, with Save beside it ("● Save"
+        /// while what is in use is no longer what the setup's file says). Writing it anywhere else is the
+        /// Writer's (Writer > Settings).
+        /// </summary>
         public static void Row()
         {
             if (ExperimentScene.OfActiveScene() == null) return;
@@ -360,8 +365,9 @@ namespace RootView.EditorTools
                 string tip = differs ? "What is in use is no longer what this setup's file says: Save keeps it." : fits == shown ? string.Empty : shown;
                 if (EditorGUI.DropdownButton(at, new GUIContent(fits, tip), FocusType.Keyboard, EditorStyles.popup))
                     Menu(chosen, differs).DropDown(at);
+                // marked while there is something to save: what is in use is no longer what the file says
                 using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(chosen) || !differs))
-                    if (GUILayout.Button(new GUIContent("Save", "Writes what is in use into this setup's file."), EditorStyles.miniButton, GUILayout.Width(PanelStyle.ButtonWidth))) Save(chosen);
+                    if (GUILayout.Button(new GUIContent(differs ? "● Save" : "Save", differs ? "What is in use is no longer what this setup's file says: writes it into the file." : "Writes what is in use into this setup's file."), EditorStyles.miniButton, GUILayout.Width(PanelStyle.ButtonWidth))) Save(chosen);
             }
             if (!string.IsNullOrEmpty(Status))
             {
@@ -386,26 +392,23 @@ namespace RootView.EditorTools
                 menu.AddItem(new GUIContent(one), one == chosen, () => Later(() => Choose(one)));
             }
             if (saved.Count > 0) menu.AddSeparator(string.Empty);
+            // Save As… keeps a setup among the experiment's own, under another name; a setup written anywhere
+            // else, to take to another project, is the Writer's (Writer > Settings).
             menu.AddItem(new GUIContent("Save As…"), false, () => Later(() =>
             {
                 Directory.CreateDirectory(Folder);
-                string file = EditorUtility.SaveFilePanel("Save the setup", Folder, string.IsNullOrEmpty(chosen) ? "setup" : chosen, Ending.Substring(1));
+                string file = EditorUtility.SaveFilePanel("Save the setup as", Folder, string.IsNullOrEmpty(chosen) ? "setup" : chosen, Ending.Substring(1));
                 if (string.IsNullOrEmpty(file)) return;
                 string name = Path.GetFileName(file);
                 if (name.EndsWith(Ending, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - Ending.Length);
                 if (Path.GetFullPath(Path.GetDirectoryName(file)) == Path.GetFullPath(Folder)) Save(name);
-                else Export(file);
+                else Fail("Save As keeps a setup among the experiment's setups, in " + Shown(Folder) + ". To write it anywhere else: " + Where.WriterSettings + ".");
             }));
             menu.AddSeparator(string.Empty);
             menu.AddItem(new GUIContent("Import…"), false, () => Later(() =>
             {
                 string file = EditorUtility.OpenFilePanel("Import a setup", string.Empty, "json");
                 if (!string.IsNullOrEmpty(file)) Import(file);
-            }));
-            menu.AddItem(new GUIContent("Export…"), false, () => Later(() =>
-            {
-                string file = EditorUtility.SaveFilePanel("Export the setup", string.Empty, string.IsNullOrEmpty(chosen) ? "setup" : chosen, Ending.Substring(1));
-                if (!string.IsNullOrEmpty(file)) Export(file);
             }));
             if (!string.IsNullOrEmpty(chosen) && saved.Contains(chosen))
             {

@@ -12,11 +12,11 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// The ROOT Viewer's Maps tab: a map of dose, fluence or the like, read from FLUKA's
-    /// USRBIN (as text), Geant4's command-based scoring (its CSV dump) or a ROOT histogram (TH2 / TH3,
-    /// through the bridge), painted on the detector's surfaces and cut faces through a colour bar, with
-    /// the value under the Scene view's pointer read out. What the quantity is and its unit are as the
-    /// file says; the normalisation (a scale and what it is per) is the user's.
+    /// The ROOT Viewer's Maps section: a map of dose, fluence or the like, read from FLUKA's
+    /// USRBIN (its binary output or its text), Geant4's command-based scoring (its CSV dump) or a ROOT
+    /// histogram (TH2 / TH3, through the bridge), painted on the detector's surfaces and cut faces through
+    /// a colour bar, with the value under the Scene view's pointer read out. What the quantity is and its
+    /// unit are as the file says; the normalisation (a scale and what it is per) is the user's.
     /// </summary>
     [InitializeOnLoad]
     public static class ScoredMapsPanel
@@ -176,7 +176,7 @@ namespace RootView.EditorTools
         // How ROOT is asked, found here on the main thread; null where the bridge cannot read maps.
         private static Func<string[], BridgeResult> RootAsker()
         {
-            if (saved.Format != "root" || !Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("scoredHist")) return null;
+            if (saved.Format != "root" || !Toolchain.BridgeHas("scoredHist")) return null;
             string bridge = Toolchain.BridgePath;
             return arguments => BridgeClient.Run(bridge, arguments);
         }
@@ -220,9 +220,24 @@ namespace RootView.EditorTools
             Paint(true);
         }
 
+        // The file put away (the × on its row): what was read from it goes too, a ROOT file's list of maps and
+        // what went wrong included, so that neither the page nor the band still offers its maps; a reading
+        // still under way is dropped when it ends.
+        private static void Close()
+        {
+            reading++;
+            fields.Clear();
+            rootList.Clear();
+            problem = null;
+            readFile = null;
+            saved.File = string.Empty;
+            Save();
+            Paint(false);
+        }
+
         private static void ReadRoot(Gathered g, Func<string[], BridgeResult> ask)
         {
-            if (ask == null) { g.Problem = "the bridge to ROOT is not built, or was built before it could read maps: " + Where.BuildBridge; return; }
+            if (ask == null) { g.Problem = "the bridge to ROOT is not built, does not answer, or was built before it could read maps: " + Where.BuildBridge; return; }
             g.RootList = new List<string>();
             BridgeResult listed = ask(new[] { "scored", g.From.File });
                         if (listed.Json?["histograms"] is JArray all)
@@ -305,114 +320,152 @@ namespace RootView.EditorTools
             SceneView.RepaintAll();
         }
 
-        /// <summary>The tab.</summary>
+        /// <summary>
+        /// The Viewer's Maps section. Its everyday rows: the file, which of its maps, the colour bar and the
+        /// value under the pointer. Behind Expand: how the file is read, the scale and the bar's settings, the
+        /// map per part, a slice and a profile. Whether the map is painted is the eye on the section's bar
+        /// (<see cref="Painted"/>). Drawn anywhere but a window's section, all of it.
+        /// </summary>
         public static void Draw()
         {
             Load();
-            PanelStyle.Header("Scored maps", "What radiation studies produce — dose, 1 MeV-neutron-equivalent fluence, hadron fluence, energy deposited — on a grid over the detector, painted on its surfaces and cut faces.", first: true);
-            EditorGUI.BeginChangeCheck();
-            bool fileSet = !string.IsNullOrEmpty(saved.File);
-            if (PanelStyle.FileRow(new GUIContent("File", "FLUKA USRBIN as text (usbrea or flair), a Geant4 scoring dump (/score/dumpQuantityToFile), or a ROOT file of TH2/TH3 maps."), saved.File, fileSet, fileSet && File.Exists(saved.File), required: false) == PanelStyle.FileAsked.Choose)
+            bool fileSet = !string.IsNullOrEmpty(saved.File), fileThere = fileSet && File.Exists(saved.File);
+            if (RootViewWindow.Everyday)
             {
-                string picked = EditorUtility.OpenFilePanelWithFilters("A scored map", string.IsNullOrEmpty(saved.File) ? "" : Path.GetDirectoryName(saved.File),
-                    new[] { "Scored maps", "txt,lis,dat,csv,root,bnn,usrbin", "All files", "*" });
-                if (!string.IsNullOrEmpty(picked)) { saved.File = picked; saved.Format = Guess(picked); saved.Which = 0; saved.Look.Low = 0; Save(); Read(); }
-                GUIUtility.ExitGUI();
-            }
-            string[] formats = { "fluka", "geant4", "root" };
-            string[] formatNames = { "FLUKA USRBIN (binary, or its text)", "Geant4 scoring (CSV)", "ROOT histogram (TH2, TH3)" };
-            int format = Mathf.Max(0, Array.IndexOf(formats, saved.Format));
-            format = EditorGUILayout.Popup(new GUIContent("Read as", "Found from the file; change it if it was taken for the wrong kind."), format, formatNames);
-            saved.Format = formats[format];
-            if (saved.Format == "geant4")
-            {
-                PanelStyle.Note("Give the mesh as it was given to /score/create.", "A Geant4 dump does not say where its mesh is or how large.");
-                saved.MeshCylinder = EditorGUILayout.Popup("Mesh", saved.MeshCylinder ? 1 : 0, new[] { "box (boxMesh)", "cylinder (cylinderMesh)" }) == 1;
-                if (saved.MeshCylinder)
+                switch (PanelStyle.FileRow(new GUIContent("File", "FLUKA USRBIN, its binary output or its text (usbrea or flair), a Geant4 scoring dump (/score/dumpQuantityToFile), or a ROOT file of TH2/TH3 maps."), saved.File, fileSet, fileThere, required: false, clearable: true))
                 {
-                    saved.HalfX = EditorGUILayout.DoubleField("Radius (cm)", saved.HalfX);
-                    saved.HalfZ = EditorGUILayout.DoubleField("Half-length along z (cm)", saved.HalfZ);
-                }
-                else
-                {
-                    Vector3 half = EditorGUILayout.Vector3Field("Half-lengths (cm)", new Vector3((float)saved.HalfX, (float)saved.HalfY, (float)saved.HalfZ));
-                    saved.HalfX = half.x; saved.HalfY = half.y; saved.HalfZ = half.z;
+                    case PanelStyle.FileAsked.Choose:
+                    {
+                        string picked = EditorUtility.OpenFilePanelWithFilters("A scored map", fileSet ? Path.GetDirectoryName(saved.File) : "",
+                            new[] { "Scored maps", "txt,lis,dat,csv,root,bnn,usrbin", "All files", "*" });
+                        if (!string.IsNullOrEmpty(picked)) { saved.File = picked; saved.Format = Guess(picked); saved.Which = 0; saved.Look.Low = 0; Save(); Read(); }
+                        GUIUtility.ExitGUI();
+                        break;
+                    }
+                    case PanelStyle.FileAsked.Clear:
+                        Close();
+                        GUIUtility.ExitGUI();
+                        break;
                 }
             }
-            Vector3 origin = EditorGUILayout.Vector3Field(new GUIContent(saved.Format == "geant4" ? "Mesh centre (cm)" : "Grid origin (cm)", "Where the map's own origin is in the detector's frame. A map scored in another frame shows as dose lying beside the part: this puts it right."),
-                new Vector3((float)saved.OriginX, (float)saved.OriginY, (float)saved.OriginZ));
-            saved.OriginX = origin.x; saved.OriginY = origin.y; saved.OriginZ = origin.z;
-            if (saved.Format == "root")
-                saved.RootAxes = EditorGUILayout.Popup(new GUIContent("A TH2's axes", "What a two-dimensional histogram's axes are; read from its axis titles if in doubt. A TH3's are x, y, z."), saved.RootAxes, new[] { "x is z, y is r (an r–z map)", "x is r, y is z (an r–z map)", "x and y (a slice at z = 0)" });
-            bool reread = EditorGUI.EndChangeCheck();
-            using (new EditorGUILayout.HorizontalScope())
+            if (RootViewWindow.More)
             {
-                using (new EditorGUI.DisabledScope(string.IsNullOrEmpty(saved.File) || !File.Exists(saved.File)))
-                    if (GUILayout.Button(fields.Count > 0 && readFile == saved.File ? "Read again" : "Read", GUILayout.ExpandWidth(false))) { Save(); Read(); GUIUtility.ExitGUI(); }
-                using (new EditorGUI.DisabledScope(fields.Count == 0))
-                    if (GUILayout.Button("Close the map", GUILayout.ExpandWidth(false))) { fields.Clear(); saved.File = string.Empty; Save(); Paint(false); GUIUtility.ExitGUI(); }
+                // how the file is read: kept as it is changed, and used by the next reading
+                EditorGUI.BeginChangeCheck();
+                string[] formats = { "fluka", "geant4", "root" };
+                string[] formatNames = { "FLUKA USRBIN (binary, or its text)", "Geant4 scoring (CSV)", "ROOT histogram (TH2, TH3)" };
+                int format = Mathf.Max(0, Array.IndexOf(formats, saved.Format));
+                format = EditorGUILayout.Popup(new GUIContent("Read as", "Found from the file; change it if it was taken for the wrong kind."), format, formatNames);
+                saved.Format = formats[format];
+                if (saved.Format == "geant4")
+                {
+                    PanelStyle.Note("Give the mesh as it was given to /score/create.", "A Geant4 dump does not say where its mesh is or how large.");
+                    saved.MeshCylinder = EditorGUILayout.Popup(new GUIContent("Mesh", "The scoring mesh's shape: a box (/score/create/boxMesh) or a cylinder along z (/score/create/cylinderMesh)."), saved.MeshCylinder ? 1 : 0, new[] { "box (boxMesh)", "cylinder (cylinderMesh)" }) == 1;
+                    if (saved.MeshCylinder)
+                    {
+                        saved.HalfX = EditorGUILayout.DoubleField(new GUIContent("Radius (cm)", "The cylinder's radius, as given to /score/mesh/cylinderSize."), saved.HalfX);
+                        saved.HalfZ = EditorGUILayout.DoubleField(new GUIContent("Half-length along z (cm)", "Half the cylinder's length, as given to /score/mesh/cylinderSize."), saved.HalfZ);
+                    }
+                    else
+                    {
+                        Vector3 half = EditorGUILayout.Vector3Field(new GUIContent("Half-lengths (cm)", "Half the box's size along x, y and z, as given to /score/mesh/boxSize."), new Vector3((float)saved.HalfX, (float)saved.HalfY, (float)saved.HalfZ));
+                        saved.HalfX = half.x; saved.HalfY = half.y; saved.HalfZ = half.z;
+                    }
+                }
+                Vector3 origin = EditorGUILayout.Vector3Field(new GUIContent(saved.Format == "geant4" ? "Mesh centre (cm)" : "Grid origin (cm)", "Where the map's own origin is in the detector's frame. A map scored in another frame shows as dose lying beside the part: this puts it right."),
+                    new Vector3((float)saved.OriginX, (float)saved.OriginY, (float)saved.OriginZ));
+                saved.OriginX = origin.x; saved.OriginY = origin.y; saved.OriginZ = origin.z;
+                if (saved.Format == "root")
+                    saved.RootAxes = EditorGUILayout.Popup(new GUIContent("A TH2's axes", "What a two-dimensional histogram's axes are; read from its axis titles if in doubt. A TH3's are x, y, z."), saved.RootAxes, new[] { "x is z, y is r (an r–z map)", "x is r, y is z (an r–z map)", "x and y (a slice at z = 0)" });
+                if (EditorGUI.EndChangeCheck()) Save();
+                using (new EditorGUI.DisabledScope(!fileThere))
+                    if (GUILayout.Button(new GUIContent(fields.Count > 0 && readFile == saved.File ? "Read again" : "Read", "Reads the file as set above: after a change to how it is read, or to the file itself."), GUILayout.ExpandWidth(false)))
+                    {
+                        Save();
+                        Read();
+                        GUIUtility.ExitGUI();
+                    }
             }
-            if (reread) Save();
-            if (problem != null)
+            if (RootViewWindow.Everyday && problem != null)
             {
                 // with maps read, what is left is a remark on them; with none, the reason there are none
                 if (fields.Count > 0) PanelStyle.Note(problem);
-                else PanelStyle.Warning(problem);
+                else PanelStyle.Warning(problem, "How the file is read, and Read again, are behind Expand.");
             }
 
-            // which map of the file
-            List<string> names = MapNames;
-            if (names.Count > 1) Which = EditorGUILayout.Popup("Map", Mathf.Clamp(saved.Which, 0, names.Count - 1), names.ToArray());
+            if (RootViewWindow.Everyday)
+            {
+                // which map of the file: another one is drawn from its own layout pass
+                List<string> names = MapNames;
+                if (names.Count > 1)
+                {
+                    int was = saved.Which;
+                    Which = EditorGUILayout.Popup(new GUIContent("Map", "Which of the file's maps is shown."), Mathf.Clamp(saved.Which, 0, names.Count - 1), names.ToArray());
+                    if (saved.Which != was) GUIUtility.ExitGUI();
+                }
+            }
             ScoredField shown = Current;
             if (shown == null)
             {
-                if (string.IsNullOrEmpty(saved.File)) PanelStyle.Note("No map read.", "A map read here is painted on the detector, and its cells are read out under the Scene view's pointer.");
+                if (RootViewWindow.Everyday && !fileSet) PanelStyle.Note("No map read.", "A map read here is painted on the detector, and its cells are read out under the Scene view's pointer.");
                 return;
             }
 
-            // what it is: one line, the rest on pointing at it
-            string grid = shown.Grid == ScoredGrid.Cartesian
-                ? $"x {shown.Edges0[0]:G4} … {shown.Edges0[shown.N0]:G4}, y {shown.Edges1[0]:G4} … {shown.Edges1[shown.N1]:G4}, z {shown.Edges2[0]:G4} … {shown.Edges2[shown.N2]:G4} cm"
-                : $"r {shown.Edges0[0]:G4} … {shown.Edges0[shown.N0]:G4} cm, φ {shown.N1} bin{(shown.N1 == 1 ? "" : "s")}, z {shown.Edges2[0]:G4} … {shown.Edges2[shown.N2]:G4} cm";
-            PanelStyle.Note($"{shown.Name}: {shown.N0} × {shown.N1} × {shown.N2} cells ({(shown.Grid == ScoredGrid.Cartesian ? "x y z" : "r φ z")}).",
-                            $"{grid}. {shown.Source}." +
-                            (shown.Errors != null ? " Statistical errors: in the file." : " Statistical errors: unknown (the file has none).") +
-                            (ScoredMaps.Resampled ? " Its bins are not uniform: laid on a finer uniform grid for drawing, nearest cell." : ""));
+            if (RootViewWindow.More)
+            {
+                // what it is: one line, the rest on pointing at it
+                string grid = shown.Grid == ScoredGrid.Cartesian
+                    ? $"x {shown.Edges0[0]:G4} … {shown.Edges0[shown.N0]:G4}, y {shown.Edges1[0]:G4} … {shown.Edges1[shown.N1]:G4}, z {shown.Edges2[0]:G4} … {shown.Edges2[shown.N2]:G4} cm"
+                    : $"r {shown.Edges0[0]:G4} … {shown.Edges0[shown.N0]:G4} cm, φ {shown.N1} bin{(shown.N1 == 1 ? "" : "s")}, z {shown.Edges2[0]:G4} … {shown.Edges2[shown.N2]:G4} cm";
+                PanelStyle.Note($"{shown.Name}: {shown.N0} × {shown.N1} × {shown.N2} cells ({(shown.Grid == ScoredGrid.Cartesian ? "x y z" : "r φ z")}).",
+                                $"{grid}. {shown.Source}." +
+                                (shown.Errors != null ? " Statistical errors: in the file." : " Statistical errors: unknown (the file has none).") +
+                                (ScoredMaps.Resampled ? " Its bins are not uniform: laid on a finer uniform grid for drawing, nearest cell." : ""));
 
-            EditorGUI.BeginChangeCheck();
-            saved.Shown = EditorGUILayout.Toggle(new GUIContent("Painted on the detector", "Off: the detector as it is; the map stays read."), saved.Shown);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                saved.Scale = EditorGUILayout.DoubleField(new GUIContent("Scale", "What a stored value is multiplied by: to go from per primary to per fb⁻¹, per year …"), saved.Scale);
-                saved.Normalisation = EditorGUILayout.TextField(saved.Normalisation, GUILayout.MinWidth(60));
-            }
-            saved.Unit = EditorGUILayout.TextField(new GUIContent("Unit", "As the file states it, or as you know it (FLUKA's text output does not state one)."), string.IsNullOrEmpty(saved.Unit) ? shown.Unit : saved.Unit);
-            saved.Look.Log = EditorGUILayout.Popup("Colour bar", saved.Look.Log ? 0 : 1, new[] { "logarithmic", "linear" }) == 0;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                saved.Look.Low = EditorGUILayout.DoubleField("From", saved.Look.Low);
-                saved.Look.High = EditorGUILayout.DoubleField(saved.Look.High, GUILayout.MinWidth(60));
-                if (PanelStyle.RowButton("Data", "The bar's ends from the map's own smallest value above zero and largest."))
+                EditorGUI.BeginChangeCheck();
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    shown.Range(out double low, out double high);
-                    saved.Look.Low = low; saved.Look.High = high;
-                    GUI.changed = true;
+                    saved.Scale = EditorGUILayout.DoubleField(new GUIContent("Scale", "What a stored value is multiplied by: to go from per primary to per fb⁻¹, per year … Beside it, what the value is then per (\"per year\"), written after the unit."), saved.Scale);
+                    saved.Normalisation = EditorGUILayout.TextField(saved.Normalisation, GUILayout.MinWidth(60));
                 }
+                // only a unit typed here is kept: the file's is shown, not copied into the settings, so that the
+                // everyday rows read the same whether or not these were drawn, and each map keeps its own
+                string unit = Unit;
+                string typed = EditorGUILayout.TextField(new GUIContent("Unit", "As the file states it, or as you know it (FLUKA's text output does not state one)."), unit);
+                if (typed != unit) saved.Unit = typed;
+                saved.Look.Log = EditorGUILayout.Popup(new GUIContent("Colour bar", "How values are spread along the bar: logarithmic, for values that span decades as dose and fluence do, or linear."), saved.Look.Log ? 0 : 1, new[] { "logarithmic", "linear" }) == 0;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    saved.Look.Low = EditorGUILayout.DoubleField(new GUIContent("From", "The colour bar's two ends, in the unit shown. Below the first, a surface keeps its own colour."), saved.Look.Low);
+                    saved.Look.High = EditorGUILayout.DoubleField(saved.Look.High, GUILayout.MinWidth(60));
+                    if (PanelStyle.RowButton("Data", "The bar's ends from the map's own smallest value above zero and largest."))
+                    {
+                        shown.Range(out double low, out double high);
+                        saved.Look.Low = low; saved.Look.High = high;
+                        GUI.changed = true;
+                    }
+                }
+                saved.Look.Opacity = EditorGUILayout.Slider(new GUIContent("Paint", "How much of a surface's own colour the map replaces."), saved.Look.Opacity, 0f, 1f);
+                saved.Look.Contours = EditorGUILayout.IntSlider(new GUIContent(saved.Look.Log ? "Contours per decade" : "Contours", "Lines of equal value on the surfaces and cut faces — the 1 kGy line and its like: so many per decade on a logarithmic bar, across the bar on a linear one. 0: none."), saved.Look.Contours, 0, 10);
+                if (EditorGUI.EndChangeCheck()) { Save(); Paint(false); }
             }
-            saved.Look.Opacity = EditorGUILayout.Slider(new GUIContent("Paint", "How much of a surface's own colour the map replaces."), saved.Look.Opacity, 0f, 1f);
-            saved.Look.Contours = EditorGUILayout.IntSlider(new GUIContent(saved.Look.Log ? "Contours per decade" : "Contours", "Lines of equal value on the surfaces and cut faces — the 1 kGy line and its like: so many per decade on a logarithmic bar, across the bar on a linear one. 0: none."), saved.Look.Contours, 0, 10);
-            if (EditorGUI.EndChangeCheck()) { Save(); Paint(false); }
-            ColourBar(shown);
-
-            // the value under the pointer: with the map it reads, before the sections worked out of it
-            PanelStyle.Rule();
-            if (double.IsNaN(ProbeValue)) PanelStyle.Note("Point at the detector in the Scene view to read a cell.", "The value of the cell there is read out here and beside the pointer.");
-            else PanelStyle.Note($"Under the pointer: {ProbeValue:G4} {saved.Unit}" + (double.IsNaN(ProbeError) ? ", error unknown" : $" ± {100 * ProbeError:0.#} %"),
-                                 $"{ProbePart ?? "The detector"}, at x {ProbePoint.X:0.#}, y {ProbePoint.Y:0.#}, z {ProbePoint.Z:0.#} cm.");
-            PanelStyle.Note("A cell across two materials holds their average.", "A grid knows nothing of materials: a cell straddling steel and air holds their average. The map is placed by the frame it declares (and the origin above); dose beside a part means the frames differ. On an exploded view the map is painted where the parts are drawn, not where they belong.");
-
-            PerPart(shown);
-            SliceAndProfile(shown);
+            if (RootViewWindow.Everyday)
+            {
+                ColourBar(shown);
+                // the value under the pointer, with the map it reads: read only while the map is painted, which
+                // the eye on the section's bar switches (no row of the page does)
+                string unit = Unit;
+                if (!saved.Shown) PanelStyle.Note("The map is not painted: the eye on this bar paints it.", "While it is painted, pointing at the detector in the Scene view reads a cell out here and beside the pointer.");
+                else if (double.IsNaN(ProbeValue)) PanelStyle.Note("Point at the detector in the Scene view to read a cell.", "The value of the cell there is read out here and beside the pointer.");
+                else PanelStyle.Note($"Under the pointer: {ProbeValue:G4}" + (unit.Length > 0 ? " " + unit : "") + (double.IsNaN(ProbeError) ? ", error unknown" : $" ± {100 * ProbeError:0.#} %"),
+                                     $"{ProbePart ?? "The detector"}, at x {ProbePoint.X:0.#}, y {ProbePoint.Y:0.#}, z {ProbePoint.Z:0.#} cm.");
+            }
+            if (RootViewWindow.More)
+            {
+                PanelStyle.Note("A cell across two materials holds their average.", "A grid knows nothing of materials: a cell straddling steel and air holds their average. The map is placed by the frame it declares (and the origin above); dose beside a part means the frames differ. On an exploded view the map is painted where the parts are drawn, not where they belong.");
+                PerPart(shown);
+                SliceAndProfile(shown);
+            }
         }
 
         // ---- per part ------------------------------------------------------------------------------
@@ -429,7 +482,7 @@ namespace RootView.EditorTools
             DetectorRenderer detector = null;
             foreach (DetectorRenderer r in DetectorRenderer.All) if (r != null && r.Bundle != null) { detector = r; break; }
             if (detector == null) { EventsWindow.NoDetector("No detector is shown: the map is worked out over its parts."); return; }
-            if (GUILayout.Button(partsOf == shown ? "Work it out again" : "Work it out for each part", GUILayout.ExpandWidth(false)))
+            if (GUILayout.Button(new GUIContent(partsOf == shown ? "Work it out again" : "Work it out for each part", "Works the map out over each part of the detector shown: its mean, its largest value and its integral."), GUILayout.ExpandWidth(false)))
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 parts = ScoredParts.Of(shown, detector, 200000, out partsStep, out partsOutside);
@@ -458,7 +511,7 @@ namespace RootView.EditorTools
                     GUILayout.Label(row.Integral.ToString("G3"), PanelStyle.MiniRight, GUILayout.Width(PartColumn));
                 }
             EditorGUILayout.EndScrollView();
-            PanelStyle.Note($"In {(string.IsNullOrEmpty(saved.Unit) ? "the map's unit" : saved.Unit)} {saved.Normalisation}; the integral times cm³.");
+            PanelStyle.Note($"In {(string.IsNullOrEmpty(Unit) ? "the map's unit" : Unit)} {saved.Normalisation}; the integral times cm³.");
         }
 
         // ---- a slice and a profile, as plots -------------------------------------------------------
@@ -506,7 +559,7 @@ namespace RootView.EditorTools
             var profile = new Hist1D("profile", new Binning(n[a], edges[a][0], edges[a][n[a]]))
             {
                 Title = $"{f.Name} along {names[a]}, at {names[b]} = {0.5 * (edges[b][at] + edges[b][at + 1]):G4} {units[b]}, {names[c]} = {0.5 * (edges[c][across] + edges[c][across + 1]):G4} {units[c]}",
-                XLabel = $"{names[a]} [{units[a]}]", YLabel = string.IsNullOrEmpty(saved.Unit) ? "value" : saved.Unit,
+                XLabel = $"{names[a]} [{units[a]}]", YLabel = string.IsNullOrEmpty(Unit) ? "value" : Unit,
             };
             index[b] = at;
             for (int i = 0; i < n[a]; i++) { index[a] = i; profile.Fill(0.5 * (edges[a][i] + edges[a][i + 1]), f.Values[f.Index(index[0], index[1], index[2])] * f.Scale); }
@@ -537,7 +590,7 @@ namespace RootView.EditorTools
             {
                 GUILayout.Label($"{saved.Look.Low:G3}", EditorStyles.miniLabel);
                 GUILayout.FlexibleSpace();
-                GUILayout.Label((saved.Look.Log ? "log  " : "") + (string.IsNullOrEmpty(saved.Unit) ? "" : saved.Unit + " ") + saved.Normalisation, EditorStyles.miniLabel);
+                GUILayout.Label((saved.Look.Log ? "log  " : "") + (string.IsNullOrEmpty(Unit) ? "" : Unit + " ") + saved.Normalisation, EditorStyles.miniLabel);
                 GUILayout.FlexibleSpace();
                 GUILayout.Label($"{saved.Look.High:G3}", EditorStyles.miniLabel);
             }
@@ -566,7 +619,9 @@ namespace RootView.EditorTools
             if (e.type == EventType.Repaint && !double.IsNaN(ProbeValue))
             {
                 Handles.BeginGUI();
-                var text = new GUIContent($"{ProbeValue:G4} {saved?.Unit}" + (double.IsNaN(ProbeError) ? "" : $" ± {100 * ProbeError:0.#} %"));
+                // a map is painted, so the settings are loaded: the unit given, else the file's
+                string unit = Unit;
+                var text = new GUIContent($"{ProbeValue:G4}" + (unit.Length > 0 ? " " + unit : "") + (double.IsNaN(ProbeError) ? "" : $" ± {100 * ProbeError:0.#} %"));
                 Vector2 size = EditorStyles.helpBox.CalcSize(text);
                 GUI.Label(new Rect(e.mousePosition.x + 16, e.mousePosition.y + 12, size.x + 4, size.y), text, EditorStyles.helpBox);
                 Handles.EndGUI();

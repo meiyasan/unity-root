@@ -165,8 +165,10 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// The detector's cameras as a menu for a Scene view: Main (the view as it was), each camera —
-        /// putting the view where it is, with its cut — opening them all as tabs, and whether each cuts
-        /// its own half. The Scene view overlay's Cameras button's, and the camera row of <see cref="Where.ViewerView"/>.
+        /// putting the view where it is, with its cut — opening them all as tabs, whether each cuts its own
+        /// half, and a picture of that view written (<see cref="WriterWindow.WritePicture"/>, said in
+        /// <see cref="Where.WriterPicture"/>). The Scene view overlay's Cameras button's, and the camera row
+        /// of <see cref="Where.ViewerCamera"/>.
         /// </summary>
         public static GenericMenu CamerasMenu(SceneView here)
         {
@@ -184,7 +186,8 @@ namespace RootView.EditorTools
             menu.AddItem(new GUIContent("Each cuts its own half"), Cut, () => Cut = !Cut);
 #if FORGE_TOOLKIT // the picture is the Forge Toolkit's to take
             menu.AddSeparator(string.Empty);
-            menu.AddItem(new GUIContent("Save picture…"), false, () => PictureExport.SaveAs(here));
+            // of this view, from where it looks: a PNG, as large and on the background set in the Writer
+            menu.AddItem(new GUIContent("Write a picture…"), false, () => WriterWindow.WritePicture("png", null, here));
 #endif
             return menu;
         }

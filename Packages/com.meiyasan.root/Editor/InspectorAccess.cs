@@ -180,7 +180,7 @@ namespace RootView.EditorTools
             DrawView(panel.View, panel.Kind);
         }
 
-        /// <summary>One of a detector's views — section, camera cut, exploded, grid and background — with all its settings (the Inspector panel's, and <see cref="Where.ViewerView"/>'s).</summary>
+        /// <summary>One of a detector's views — section, camera cut, exploded, grid and background — with all its settings (the Inspector panel's, and <see cref="Where.ViewerCamera"/>'s).</summary>
         public static void DrawView(DetectorView view, ViewPanelKind kind)
         {
             if (view == null)

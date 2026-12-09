@@ -622,7 +622,7 @@ namespace RootView.Rendering
                 inputFile != null
                     ? CommandVariable.Computed("input", inputFile, "The file of events the reconstruction reads: its full path.")
                     : CommandVariable.Computed("input", ExperimentScene.Absolute(EventFile), "The event file the reconstruction reads, chosen in Files above: its full path."),
-                CommandVariable.Computed("output", output, "Where the reconstruction is written, as a full path: Show result reads it."),
+                CommandVariable.Computed("output", output, "Where the reconstruction is written, as a full path: Read result reads it."),
                 events > 0
                     ? CommandVariable.Computed("events", events.ToString(CultureInfo.InvariantCulture), "How many events the file read holds.")
                     : CommandVariable.Computed("events", Events.ToString(CultureInfo.InvariantCulture), "How many events are read: Events To Read, on the scene's " + nameof(ExperimentScene) + "."),
@@ -821,7 +821,7 @@ namespace RootView.Rendering
         }
 
         /// <summary>Why <see cref="Reconstruction"/> gives nothing, for the user.</summary>
-        public virtual string NoReconstruction => "There is no command: write one to reconstruct. Show file shows the file as it is.";
+        public virtual string NoReconstruction => "There is no command: write one to reconstruct. Read file reads the file as it is.";
 
         /// <summary>Where the reconstruction of <see cref="EventFile"/> is written: beside the project's data, under the file's name.</summary>
         public virtual string ReconstructionOutput

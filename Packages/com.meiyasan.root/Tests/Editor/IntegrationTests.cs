@@ -20,7 +20,9 @@ namespace RootView.Tests
         {
             "ROOT > Detectors", "ROOT > Detector,", "ROOT > Physics", "ROOT > Plots", "Detectors window", "Detector window", "Physics window",
             "Events window", "Physics > Source", "Physics > Filter", "Physics > Style", "Gun tab", "Magnets tab", "Fields tab", "Detector view overlay", "Magnet section", "speed slider", "Window > ROOT > Viewer",
-            "ROOT > Viewer > Player", "ROOT > Viewer > Physics", "ROOT > Viewer > Display", "ROOT > Viewer > Camera", "ROOT > Viewer > Detector", "Window > ROOT > Plot", "Player's Stages row", "ROOT > Data Display", "Data Display", "Geant4 Viewer > Geant4",
+            "ROOT > Viewer > Player", "ROOT > Viewer > Physics", "ROOT > Viewer > Display", "ROOT > Viewer > Detector", "Window > ROOT > Plot", "Player's Stages row", "ROOT > Data Display", "Data Display", "Geant4 Viewer > Geant4",
+            "ROOT > Event Display", "Event Display >", "ROOT > Geant4 Viewer", "Geant4 Viewer >", "ROOT > Plot", "ROOT Plot", "ROOT > View >", "ROOT > Viewer > View",
+            "ROOT > Write Events", "ROOT > Experiments", "ROOT > Outreach >", "ROOT > Player >", "ROOT > Geometry >",
         };
 
         [Test]
@@ -64,19 +66,43 @@ namespace RootView.Tests
             var items = new HashSet<string>();
             foreach (MethodInfo method in UnityEditor.TypeCache.GetMethodsWithAttribute<UnityEditor.MenuItem>())
                 foreach (UnityEditor.MenuItem item in method.GetCustomAttributes<UnityEditor.MenuItem>()) items.Add(item.menuItem);
-            foreach (string window in new[] { "ROOT/Viewer", "ROOT/Event Display", "ROOT/Geant4 Viewer", "ROOT/Plot" })
+            foreach (string window in new[] { "ROOT/Viewer", "ROOT/Writer" })
                 Assert.That(items, Has.Member(window), "no menu item " + window);
+            var sections = new Dictionary<string, HashSet<string>> { { "Viewer", Titles(typeof(RootWindow)) }, { "Writer", Titles(typeof(WriterWindow)) } };
             foreach (FieldInfo place in typeof(Where).GetFields(BindingFlags.Public | BindingFlags.Static))
             {
-                if (!place.IsLiteral || place.Name == nameof(Where.EventSources)) continue;
-                string[] parts = ((string)place.GetRawConstantValue()).Split(new[] { " > " }, System.StringSplitOptions.None);
+                if (!place.IsLiteral) continue;
+                // "ROOT > Viewer: Read or Fire, at its top": a place in the window, said after its name
+                string said = (string)place.GetRawConstantValue();
+                int colon = said.IndexOf(':');
+                string[] parts = (colon >= 0 ? said.Substring(0, colon) : said).Split(new[] { " > " }, System.StringSplitOptions.None);
                 string under = parts[0] + "/" + parts[1];
                 Assert.That(items.Contains(under) || System.Linq.Enumerable.Any(items, item => item.StartsWith(under + "/")), Is.True, place.Name + ": nothing under the menu " + under);
+                // "ROOT > Viewer > Event file": a section of that window has that title
+                if (parts.Length == 3 && sections.TryGetValue(parts[1], out HashSet<string> titles))
+                    Assert.That(titles, Has.Member(parts[2]), place.Name + ": no section " + parts[2] + " in ROOT " + parts[1]);
+            }
+        }
+
+        // The titles of a window's sections, as its bars show them.
+        private static HashSet<string> Titles(System.Type type)
+        {
+            var window = (RootViewWindow)UnityEngine.ScriptableObject.CreateInstance(type);
+            try
+            {
+                var names = (UnityEngine.GUIContent[])type.GetProperty("Sections", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                var titles = new HashSet<string>();
+                foreach (UnityEngine.GUIContent name in names) titles.Add(name.text);
+                return titles;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(window);
             }
         }
 
         [Test]
-        public void EachWindowHasAMenuAndAtMostFiveTabs()
+        public void EachWindowHasAMenuAndItsSectionsAreShort()
         {
             int windows = 0;
             foreach (System.Type type in UnityEditor.TypeCache.GetTypesDerivedFrom<RootViewWindow>())
@@ -86,12 +112,26 @@ namespace RootView.Tests
                 var window = (RootViewWindow)UnityEngine.ScriptableObject.CreateInstance(type);
                 try
                 {
-                    var names = (UnityEngine.GUIContent[])type.GetProperty("TabNames", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
-                    Assert.That(names.Length, Is.InRange(1, 5), type.Name + ": tabs");
+                    var names = (UnityEngine.GUIContent[])type.GetProperty("Sections", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                    Assert.That(names.Length, Is.InRange(1, 14), type.Name + ": sections");
                     foreach (UnityEngine.GUIContent name in names)
                     {
-                        Assert.That(name.text.Split(' ').Length, Is.LessThanOrEqualTo(2), type.Name + ": a tab's name is a word or two: " + name.text);
+                        Assert.That(name.text.Split(' ').Length, Is.LessThanOrEqualTo(3), type.Name + ": a section's title is a word or three: " + name.text);
                         Assert.That(name.tooltip, Is.Not.Empty, type.Name + " > " + name.text + ": says what it holds");
+                    }
+                    // where a window groups its sections, no group is long: four sections at most under a label
+                    MethodInfo groupBefore = type.GetMethod("GroupBefore", BindingFlags.NonPublic | BindingFlags.Instance);
+                    int run = 0;
+                    bool grouped = false;
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        if (!string.IsNullOrEmpty((string)groupBefore.Invoke(window, new object[] { i })))
+                        {
+                            grouped = true;
+                            run = 0;
+                        }
+                        run++;
+                        if (grouped) Assert.That(run, Is.LessThanOrEqualTo(4), type.Name + ": the group that ends with " + names[i].text + " is long");
                     }
                 }
                 finally
@@ -99,7 +139,7 @@ namespace RootView.Tests
                     UnityEngine.Object.DestroyImmediate(window);
                 }
             }
-            Assert.That(windows, Is.EqualTo(3), "ROOT Viewer, Event Display, Geant4 Viewer");
+            Assert.That(windows, Is.EqualTo(2), "ROOT Viewer, ROOT Writer");
         }
 
         [Test]
@@ -131,7 +171,7 @@ namespace RootView.Tests
         [Test]
         public void TheGunsSettingsAreTheSessions()
         {
-            // one object for the editor's session: what the Physics page sets is what is kept
+            // one object for the editor's session: what the Gun section sets is what is kept
             Assert.That(EventTools.FireSettings, Is.Not.Null);
             Assert.That(EventTools.FireSettings, Is.SameAs(EventTools.FireSettings));
             Assert.That(EventTools.FireSettings.Count, Is.GreaterThan(0));
@@ -421,7 +461,11 @@ namespace RootView.Tests
         [Test]
         public void TheBackgroundHasAColourOfItsOwnAtEveryStageAndOneSwitch()
         {
-            bool was = StageColours.On;
+            bool was = StageColours.On, missed = StageColours.ShowMissed;
+            var shown = new bool[6];
+            var shownSegmented = new bool[4];
+            for (int q = 0; q < shown.Length; q++) shown[q] = StageColours.Shows((Reconstructed)q);
+            for (int j = 0; j < shownSegmented.Length; j++) shownSegmented[j] = StageColours.Shows((Segmented)j);
             try
             {
                 var style = new UnityEngine.Color(0.2f, 0.4f, 0.9f, 0.5f);
@@ -446,7 +490,10 @@ namespace RootView.Tests
             finally
             {
                 StageColours.On = was;
-                StageColours.ShowAll();
+                // the legend's colours as the user left them
+                for (int q = 0; q < shown.Length; q++) StageColours.Show((Reconstructed)q, shown[q]);
+                for (int j = 0; j < shownSegmented.Length; j++) StageColours.Show((Segmented)j, shownSegmented[j]);
+                StageColours.ShowMissed = missed;
             }
         }
     }

@@ -7,7 +7,8 @@ using UnityEngine;
 
 namespace RootView.EditorTools
 {
-    // What of the event is left out: charges, kinds, ranges, a selection, collections, a time window.
+    // What of the event is left out: charges, kinds, a time window, what no detector measures, primaries and
+    // paths, ranges, a selection, collections.
     public sealed partial class EventsWindow
     {
         private static string NameOf(int code)
@@ -31,57 +32,120 @@ namespace RootView.EditorTools
             return $"keeps {kept} of {valued}";
         }
 
-        // Which particles are shown: switches, the kinds present, quantities kept in a range, and a
-        // written selection. All of it is one EventFilter, which the track layer asks.
+        /// <summary>
+        /// The Viewer's Filter section: charges, the kinds the event has most of and the time window; behind
+        /// Expand, what no detector measures, primaries and paths, the window's width, every kind, ranges, the
+        /// selection and collections.
+        /// </summary>
+        internal void FilterPage() => Filter(EventQueue.Current, EventTools.LayerOnDetector());
+
+        // How many kinds of particle the everyday rows show, those the event has most of: every kind is behind Expand.
+        private const int EverydayKinds = 6;
+
+        private const string TimeWindowTip = "Only what happens within a window of time is shown — particles born in it, hits made in it — and the clock runs over that window alone. For a time frame, it keeps the collision and leaves out the background around it. A scene of an experiment keeps it too: the same switch is in the scene's ExperimentScene (Inspector).";
+
+        // Which particles are shown: switches, the kinds present, the time window, what no detector measures,
+        // quantities kept in a range, a written selection and collections. All of it is one EventFilter, which
+        // the track layer asks. In a window's section the everyday rows and the rest are drawn apart; anywhere
+        // else every row at once.
         internal void Filter(Physics.Event current, TrackLayer layer)
         {
             EventFilter filter = EventFilter.Current;
-            bool reset = false;
-            // the legend's colours switched off leave things out too: "Show all" brings them back with the rest
-            bool allShown = filter.IsOpen && !StageColours.AnyHidden;
-            PanelStyle.Header("Particles", "Which particles are shown: by charge, stage, kind, collection, a quantity's range or a written selection. One filter, for every event, the plots too.", () =>
+            bool whole = RootViewWindow.Everyday && RootViewWindow.More;
+            SortedDictionary<int, int> kinds = KindsOf(current, filter);
+            if (RootViewWindow.Everyday)
             {
-                int passing = filter.CountPassing(current);
-                PanelStyle.InlineNote(current.Particles.Count == 0 ? "" : allShown ? $"all {current.Particles.Count:N0} shown" : $"{passing:N0} of {current.Particles.Count:N0} shown");
-                using (new EditorGUI.DisabledScope(allShown))
-                    if (PanelStyle.RowButton("Show all", "Take every filter off, and show every colour of the legend again.")) reset = true;
-            }, first: true);
-            if (reset)
-            {
-                EventFilter.Current = new EventFilter();
-                StageColours.ShowAll();
-                SceneView.RepaintAll();
-                return;
-            }
-
-            EditorGUI.BeginChangeCheck();
-            PanelStyle.Pills(new GUIContent("Charge", "Which charges are shown."), new[]
-            {
-                PanelStyle.Pill.Switch("positive", "Positive particles.", filter.Positive, () => filter.Positive = !filter.Positive),
-                PanelStyle.Pill.Switch("negative", "Negative particles.", filter.Negative, () => filter.Negative = !filter.Negative),
-                PanelStyle.Pill.Switch("neutral", "Neutral particles.", filter.Neutral, () => filter.Neutral = !filter.Neutral),
-            });
-            // the stages are switched under the player, at the top of the Event Display
-            filter.PrimariesOnly = EditorGUILayout.Toggle(new GUIContent("Primaries only", "Only what the generator made: nothing produced in the detector, and no background merged into the event."), filter.PrimariesOnly);
-            filter.GeneratorOnlyWhereNotSimulated = EditorGUILayout.Toggle(new GUIContent("One path each", "The simulation takes over from the generator. The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's dashed beside Geant4's."), filter.GeneratorOnlyWhereNotSimulated);
-
-            // A window of time about the impact (or a time given): what is outside is not shown, and the clock runs over it alone.
-            filter.TimeWindow = EditorGUILayout.Toggle(new GUIContent("Time window", "Only what happens within a window of time is shown — particles born in it, hits made in it — and the clock runs over that window alone. For a time frame, it keeps the collision and leaves out the background around it. A scene of an experiment keeps it too (its Experiment Scene component, in the Inspector)."), filter.TimeWindow);
-            if (filter.TimeWindow)
-                using (new EditorGUILayout.HorizontalScope())
+                MajesticNote();
+                bool moreKinds = false;
+                EditorGUI.BeginChangeCheck();
+                PanelStyle.Pills(new GUIContent("Charge", "Which charges are shown."), new[]
                 {
-                    // no indent before it: in a narrow docked window the row has no room to spare
-                    GUILayout.Label("±", GUILayout.ExpandWidth(false));
-                    filter.TimeHalfWidth = Math.Max(0.1, EditorGUILayout.DoubleField(filter.TimeHalfWidth, GUILayout.Width(44)));
-                    GUILayout.Label("ns about", GUILayout.ExpandWidth(false));
-                    filter.TimeAtImpact = EditorGUILayout.Popup(filter.TimeAtImpact ? 0 : 1, new[] { "the impact", "a time" }, GUILayout.Width(80)) == 0;
-                    // the impact's time gives way first: cut at its edge, explained in the tooltip
-                    if (filter.TimeAtImpact) GUILayout.Label(new GUIContent($"{EventFilter.ImpactTime(current):F0} ns", "This event's impact: when its simulated primaries start, else where its hits are densest."), PanelStyle.Value, GUILayout.MinWidth(0));
-                    else filter.TimeCentre = EditorGUILayout.DoubleField(filter.TimeCentre, GUILayout.MinWidth(40));
-                    GUILayout.FlexibleSpace();
+                    PanelStyle.Pill.Switch("positive", "Positive particles.", filter.Positive, () => filter.Positive = !filter.Positive),
+                    PanelStyle.Pill.Switch("neutral", "Neutral particles.", filter.Neutral, () => filter.Neutral = !filter.Neutral),
+                    PanelStyle.Pill.Switch("negative", "Negative particles.", filter.Negative, () => filter.Negative = !filter.Negative),
+                });
+                // drawn whole, every kind in one row; else the kinds the event has most of, and "more…"
+                if (whole) KindsRow(new GUIContent("Kinds", "The kinds of particle in the event shown. Switch one off to hide it in every event."), filter, kinds, false, null);
+                else if (RootViewWindow.ExpandedNow) KindsRow(new GUIContent("Kinds", "The kinds of particle the event shown has most of. Switch one off to hide it in every event. Every kind is below."), filter, kinds, true, null);
+                else KindsRow(new GUIContent("Kinds", "The kinds of particle the event shown has most of. Switch one off to hide it in every event. Every kind is behind Expand."), filter, kinds, true, () => moreKinds = true);
+                TimeWindowRow(current, filter, whole);
+                bool changed = EditorGUI.EndChangeCheck();
+                if (moreKinds)
+                {
+                    // every kind is behind Expand: the section shown with it
+                    RootWindow.Open(RootWindow.Section.Filter, expand: true);
+                    GUIUtility.ExitGUI();
                 }
+                if (changed) FilterChanged(filter);
+                DrawnNote(current, filter, layer);
+            }
+            if (!RootViewWindow.More) return;
 
-            // The kinds of particle in this event, each with a switch.
+            OutsideAndPassiveRow();
+            EditorGUI.BeginChangeCheck();
+            PanelStyle.Pills(new GUIContent("Particles", "Which particles are drawn, and how many paths each one has."), new[]
+            {
+                PanelStyle.Pill.Switch("Primaries only", "Only what the generator made: nothing produced in the detector, and no background merged into the event.", filter.PrimariesOnly, () => filter.PrimariesOnly = !filter.PrimariesOnly),
+                PanelStyle.Pill.Switch("One path each", "The simulation takes over from the generator. The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's dashed beside Geant4's.", filter.GeneratorOnlyWhereNotSimulated, () => filter.GeneratorOnlyWhereNotSimulated = !filter.GeneratorOnlyWhereNotSimulated),
+            });
+            TimeWindowSpan(current, filter);
+            // the everyday row holds every kind when there are no more than it shows
+            if (!whole && kinds.Count > EverydayKinds)
+                KindsRow(new GUIContent("Every kind", "Every kind of particle in the event shown, by its PDG code, and those switched off that it has none of. Switch one off to hide it in every event."), filter, kinds, false, null);
+            string[] quantities = RangeRows(current, filter);
+            filter.Selection = EditorGUILayout.DelayedTextField(new GUIContent("Selection", "Written out, over the same quantities: pT > 0.2 && abs(eta) < 1. Functions: abs sqrt log exp sin cos atan2 min max pow ..."), filter.Selection ?? string.Empty);
+            if (!string.IsNullOrEmpty(filter.SelectionError))
+                PanelStyle.Warning(filter.SelectionError + ". Nothing is selected by it until it reads.", "Quantities: " + string.Join(", ", quantities));
+            CollectionRows(current, filter);
+            if (EditorGUI.EndChangeCheck()) FilterChanged(filter);
+        }
+
+        // After the filter was edited: what is drawn follows, and so does the scene's own time window (its
+        // ExperimentScene component, in the Inspector).
+        private static void FilterChanged(EventFilter filter)
+        {
+            EventFilter.NotifyChanged();
+            ExperimentScene scene = ExperimentScene.OfActiveScene();
+            if (scene != null && (scene.TimeWindow != filter.TimeWindow || scene.TimeWindowNs != filter.TimeHalfWidth))
+            {
+                Undo.RecordObject(scene, "Time window");
+                scene.TimeWindow = filter.TimeWindow;
+                scene.TimeWindowNs = filter.TimeHalfWidth;
+                EditorUtility.SetDirty(scene);
+            }
+            SceneView.RepaintAll();
+        }
+
+        // While the outreach look's Majestic is on, its clean collision's filter stands in for the user's: this
+        // page shows and edits that one, and says so first, with the way back to the user's own.
+        private static void MajesticNote()
+        {
+            OutreachDisplay display = OutreachDisplay.Current;
+            if (display == null || !display.On || !display.Look.Majestic) return;
+            if (!NoteWithButton("Majestic is on: its own filter stands in for this one.",
+                    "The outreach look's clean collision has a filter of its own: what is set here changes that one while Majestic is on. Off, your own filter is back as it was (" + Where.ViewerOutreach + ").",
+                    "Majestic off", "The outreach look without Majestic: your own filter is back as it was.")) return;
+            display.Look.Majestic = false;
+            OutreachTools.Changed(display);
+            SceneView.RepaintAll();
+            GUIUtility.ExitGUI();
+        }
+
+        // A note at the top of a page saying that something else stands in for what it sets, with the one button
+        // that takes it away at its right. True when that button is pressed.
+        private static bool NoteWithButton(string text, string tooltip, string button, string buttonTooltip)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                PanelStyle.Note(text, tooltip);
+                return GUILayout.Button(new GUIContent(button, buttonTooltip), EditorStyles.miniButton, GUILayout.ExpandWidth(false));
+            }
+        }
+
+        // The kinds of particle in the event shown, by PDG code, with how many of each; and those switched off
+        // that it has none of, so that they can be switched on again.
+        private static SortedDictionary<int, int> KindsOf(Physics.Event current, EventFilter filter)
+        {
             var kinds = new SortedDictionary<int, int>();
             for (int i = 0; i < current.Particles.Count; i++)
             {
@@ -90,78 +154,126 @@ namespace RootView.EditorTools
             }
             foreach (int hiddenCode in filter.HiddenPdg)
                 if (!kinds.ContainsKey(hiddenCode)) kinds[hiddenCode] = 0;
-            if (kinds.Count > 0)
-            {
-                // a switch for each kind, wrapping to the window's width
-                var switches = new List<PanelStyle.Pill>(kinds.Count);
-                foreach (KeyValuePair<int, int> kind in kinds)
-                {
-                    int code = kind.Key;
-                    bool on = !filter.HiddenPdg.Contains(code);
-                    switches.Add(PanelStyle.Pill.Switch(NameOf(code) + (kind.Value > 1 ? $" ×{kind.Value}" : ""), $"PDG {code}: {kind.Value} in the event shown.", on, () =>
-                    {
-                        if (on) filter.HiddenPdg.Add(code);
-                        else filter.HiddenPdg.Remove(code);
-                    }));
-                }
-                PanelStyle.Pills(new GUIContent("Kinds", "The kinds of particle in the event shown. Switch one off to hide it in every event."), switches);
-            }
+            return kinds;
+        }
 
-            // The event's collections, grouped by the detector part their items lie in: each a switch, each
-            // part a switch for all of its own and an "only". The same list as the player bar's menu.
-            List<EventCollections.Group> groups = EventCollections.Groups(current, filter);
-            if (groups.Count > 0)
+        // A switch for each kind, wrapping to the window's width: every kind by its code, or (largest) the few
+        // the event has most of, the most numerous first, then "more…", which asks for the rest (more).
+        private static void KindsRow(GUIContent name, EventFilter filter, SortedDictionary<int, int> kinds, bool largest, Action more)
+        {
+            if (kinds.Count == 0) return;
+            var shown = new List<KeyValuePair<int, int>>(kinds);
+            if (largest)
+            {
+                // of as many, the lower code first: the row keeps its order from one look to the next
+                shown.Sort((a, b) => a.Value != b.Value ? b.Value.CompareTo(a.Value) : a.Key.CompareTo(b.Key));
+                if (shown.Count > EverydayKinds) shown.RemoveRange(EverydayKinds, shown.Count - EverydayKinds);
+            }
+            var switches = new List<PanelStyle.Pill>(shown.Count + 1);
+            var drawn = new HashSet<int>();
+            foreach (KeyValuePair<int, int> kind in shown)
+            {
+                int code = kind.Key;
+                bool on = !filter.HiddenPdg.Contains(code);
+                drawn.Add(code);
+                switches.Add(PanelStyle.Pill.Switch(NameOf(code) + (kind.Value > 1 ? $" ×{kind.Value}" : ""), $"PDG {code}: {kind.Value} in the event shown.", on, () =>
+                {
+                    if (on) filter.HiddenPdg.Add(code);
+                    else filter.HiddenPdg.Remove(code);
+                }));
+            }
+            if (largest && more != null && kinds.Count > shown.Count)
+            {
+                // a kind switched off among the rest is said, since it is not in sight
+                int rest = kinds.Count - shown.Count, off = 0;
+                foreach (int code in filter.HiddenPdg)
+                    if (!drawn.Contains(code)) off++;
+                string tip = $"{rest} more kind" + (rest == 1 ? "" : "s") + (off > 0 ? $", {off} of them switched off" : "") + ": every kind is behind Expand, which this opens.";
+                switches.Add(PanelStyle.Pill.Switch("more…", tip, false, more));
+            }
+            PanelStyle.Pills(name, switches);
+        }
+
+        // The time window as a switch, and how it is set beside it. Its width and centre are set behind Expand
+        // (below it, where the page is drawn whole).
+        private static void TimeWindowRow(Physics.Event current, EventFilter filter, bool whole)
+        {
+            string said = filter.TimeWindow
+                ? $"±{filter.TimeHalfWidth:G4} ns about " + (filter.TimeAtImpact ? $"the impact ({EventFilter.ImpactTime(current):F0} ns)" : $"{filter.TimeCentre:G4} ns") + Reach(current, filter)
+                : "off";
+            string where = whole ? "Its width and centre are set below." : "Its width and centre are set behind Expand.";
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (PanelStyle.Switch(filter.TimeWindow, new GUIContent("Time window", TimeWindowTip), GUILayout.Width(PanelStyle.NameWidth)))
+                    filter.TimeWindow = !filter.TimeWindow;
+                PanelStyle.InlineNote(new GUIContent(said, (filter.TimeWindow ? said : "Off") + ". " + where), GUILayout.MinWidth(0));
+            }
+        }
+
+        // ", 1480–1620 ns with the collisions found": where the window about the impact reaches further than its
+        // width, to hold every hit of the event's collisions (those its reconstruction put in one, those its file
+        // says belong to one); empty where it does not.
+        private static string Reach(Physics.Event current, EventFilter filter)
+        {
+            if (!filter.TimeAtImpact || current == null || current.IsEmpty) return string.Empty;
+            (double from, double to) = filter.WindowFor(current);
+            double impact = EventFilter.ImpactTime(current), half = Math.Max(0, filter.TimeHalfWidth);
+            return from < impact - half || to > impact + half ? $", {from:F0}–{to:F0} ns with the collisions found" : string.Empty;
+        }
+
+        // How wide the time window is and what it is about: on one line where there is room, else on two.
+        // Greyed while the window is off (its switch is with the everyday rows).
+        private static void TimeWindowSpan(Physics.Event current, EventFilter filter)
+        {
+            string off = filter.TimeWindow ? null : "The time window is off: its switch is above.";
+            // the width, "ns about", the centre's popup and the impact's time take some 280 points after the name
+            bool oneLine = PanelStyle.LineWidth - PanelStyle.NameWidth >= 280f;
+            using (new EditorGUI.DisabledScope(off != null))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    showCollections = EditorGUILayout.Foldout(showCollections, new GUIContent($"Collections ({filter.HiddenCollections.Count} off)",
-                        "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in (found from where they are, not from their names). Hidden collections are hidden in every event, and in the plots."), true, PanelStyle.SubFoldout);
-                    GUILayout.FlexibleSpace();
-                    if (filter.HiddenCollections.Count > 0 && PanelStyle.RowButton("All on", "Every collection shown again.")) filter.HiddenCollections.Clear();
+                    GUILayout.Label(new GUIContent("Time window", off ?? "How long before and after its centre the window reaches, in ns, and where its centre is: the impact, found for each event, or a time given."), GUILayout.Width(PanelStyle.NameWidth));
+                    GUILayout.Label("±", GUILayout.ExpandWidth(false));
+                    filter.TimeHalfWidth = Math.Max(0.1, EditorGUILayout.DoubleField(filter.TimeHalfWidth, GUILayout.Width(44)));
+                    GUILayout.Label("ns about", GUILayout.ExpandWidth(false));
+                    if (oneLine) TimeWindowCentre(current, filter);
+                    else GUILayout.FlexibleSpace();
                 }
-                if (showCollections)
-                    foreach (EventCollections.Group group in groups)
+                if (!oneLine)
+                    using (new EditorGUILayout.HorizontalScope())
                     {
-                        EditorGUI.indentLevel++;
-                        // a part holding one collection of its own name is one line, not a heading over itself
-                        bool single = group.Entries.Count == 1 && group.Entries[0].Name == group.Title;
-                        if (single)
-                        {
-                            EventCollections.Entry entry = group.Entries[0];
-                            using (new EditorGUILayout.HorizontalScope())
-                            {
-                                bool on = !filter.HiddenCollections.Contains(entry.Name);
-                                bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
-                                if (now != on) EventCollections.Set(filter, entry.Name, now);
-                                if (PanelStyle.RowButton("Only", "This collection alone; every other off.")) EventCollections.Only(filter, groups, group);
-                            }
-                            EditorGUI.indentLevel--;
-                            continue;
-                        }
-                        bool grouped = group.Part.Length > 0 || group.Entries.Count > 1;
-                        if (grouped)
-                            using (new EditorGUILayout.HorizontalScope())
-                            {
-                                bool all = group.AllOn(filter), any = group.AnyOn(filter);
-                                EditorGUI.showMixedValue = any && !all;
-                                bool now = EditorGUILayout.ToggleLeft(new GUIContent(group.Title, "All of this part's collections."), all, GUILayout.MinWidth(0));
-                                EditorGUI.showMixedValue = false;
-                                if (now != all) EventCollections.Set(filter, group, now);
-                                if (PanelStyle.RowButton("Only", "This part's collections alone; every other off.")) EventCollections.Only(filter, groups, group);
-                            }
-                        if (grouped) EditorGUI.indentLevel++;
-                        foreach (EventCollections.Entry entry in group.Entries)
-                        {
-                            bool on = !filter.HiddenCollections.Contains(entry.Name);
-                            bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
-                            if (now != on) EventCollections.Set(filter, entry.Name, now);
-                        }
-                        if (grouped) EditorGUI.indentLevel--;
-                        EditorGUI.indentLevel--;
+                        PanelStyle.PillIndent();
+                        TimeWindowCentre(current, filter);
                     }
             }
+        }
 
-            // Quantities kept in a range.
+        // The time window's centre: the impact (its time beside it) or a time given.
+        private static void TimeWindowCentre(Physics.Event current, EventFilter filter)
+        {
+            filter.TimeAtImpact = EditorGUILayout.Popup(filter.TimeAtImpact ? 0 : 1, new[] { "the impact", "a time" }, GUILayout.Width(80)) == 0;
+            // the impact's time gives way first: cut at its edge, explained in the tooltip
+            if (filter.TimeAtImpact) GUILayout.Label(new GUIContent($"{EventFilter.ImpactTime(current):F0} ns", "This event's impact: when its own primaries start (the simulation's; the generator's too where background was merged into it, never the reconstruction's), else where its hits are densest. The window reaches further where it must to hold every hit of the event's collisions: those the reconstruction put in one, and those its file says belong to one."), PanelStyle.Value, GUILayout.MinWidth(0));
+            else filter.TimeCentre = EditorGUILayout.DoubleField(filter.TimeCentre, GUILayout.MinWidth(40));
+            GUILayout.FlexibleSpace();
+        }
+
+        // How many of the event's particles the filter leaves drawn, in a line; the track layer's own account
+        // (tracks, points, what the style hides, the event's time span) in its tooltip.
+        private static void DrawnNote(Physics.Event current, EventFilter filter, TrackLayer layer)
+        {
+            int count = current.Particles.Count;
+            if (count == 0) return;
+            string account = layer == null ? null
+                : $"{layer.Tracks} tracks, {layer.Points:N0} points drawn" + (layer.Filtered > 0 ? $"; {layer.Filtered} filtered out" : "") +
+                  (layer.Hidden > 0 ? $"; {layer.Hidden} hidden by the style" : "") + $"; {current.TimeMin:F2} to {current.TimeMax:F2} ns.";
+            PanelStyle.Note($"{filter.CountPassing(current):N0} of {count:N0} particles drawn", account);
+        }
+
+        // Quantities kept in a range: a line each, and a button for another. The quantities' names, for what
+        // the selection can say.
+        private static string[] RangeRows(Physics.Event current, EventFilter filter)
+        {
             if (filter.Ranges.Count > 0)
                 EditorGUILayout.LabelField(new GUIContent("Keep only particles whose", "Each line, when ticked, keeps the particles whose quantity lies between its two values; the lines all apply together. Touching a line's values ticks it. The bar spans the event's own smallest and largest values."));
             var names = new List<string>();
@@ -228,28 +340,62 @@ namespace RootView.EditorTools
                 Limits(current, "theta", out double low, out double high);
                 filter.Ranges.Add(new QuantityRange("theta", low, high, true));
             }
+            return nameArray;
+        }
 
-            filter.Selection = EditorGUILayout.DelayedTextField(new GUIContent("Selection", "Written out, over the same quantities: pT > 0.2 && abs(eta) < 1. Functions: abs sqrt log exp sin cos atan2 min max pow ..."), filter.Selection ?? string.Empty);
-            bool changed = EditorGUI.EndChangeCheck();
-            if (!string.IsNullOrEmpty(filter.SelectionError))
-                PanelStyle.Warning(filter.SelectionError + ". Nothing is selected by it until it reads.", "Quantities: " + string.Join(", ", nameArray));
-            if (changed)
+        // The event's collections, grouped by the detector part their items lie in: each a switch, each
+        // part a switch for all of its own and an "only". The same list as the show row's menu.
+        private void CollectionRows(Physics.Event current, EventFilter filter)
+        {
+            List<EventCollections.Group> groups = EventCollections.Groups(current, filter);
+            if (groups.Count == 0) return;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                EventFilter.NotifyChanged();
-                // the scene's own time window follows (its Experiment Scene component, in the Inspector)
-                ExperimentScene scene = ExperimentScene.OfActiveScene();
-                if (scene != null && (scene.TimeWindow != filter.TimeWindow || scene.TimeWindowNs != filter.TimeHalfWidth))
-                {
-                    Undo.RecordObject(scene, "Time window");
-                    scene.TimeWindow = filter.TimeWindow;
-                    scene.TimeWindowNs = filter.TimeHalfWidth;
-                    EditorUtility.SetDirty(scene);
-                }
-                SceneView.RepaintAll();
+                showCollections = EditorGUILayout.Foldout(showCollections, new GUIContent($"Collections ({filter.HiddenCollections.Count} off)",
+                    "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in (found from where they are, not from their names). Hidden collections are hidden in every event, and in the plots."), true, PanelStyle.SubFoldout);
+                GUILayout.FlexibleSpace();
+                if (filter.HiddenCollections.Count > 0 && PanelStyle.RowButton("All on", "Every collection shown again.")) filter.HiddenCollections.Clear();
             }
-            if (layer != null)
-                PanelStyle.Note($"{layer.Tracks} tracks, {layer.Points:N0} points drawn" + (layer.Filtered > 0 ? $"; {layer.Filtered} filtered out" : "") +
-                                (layer.Hidden > 0 ? $"; {layer.Hidden} hidden by the style" : "") + $"; {current.TimeMin:F2} to {current.TimeMax:F2} ns");
+            if (!showCollections) return;
+            foreach (EventCollections.Group group in groups)
+            {
+                EditorGUI.indentLevel++;
+                // a part holding one collection of its own name is one line, not a heading over itself
+                bool single = group.Entries.Count == 1 && group.Entries[0].Name == group.Title;
+                if (single)
+                {
+                    EventCollections.Entry entry = group.Entries[0];
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        bool on = !filter.HiddenCollections.Contains(entry.Name);
+                        bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
+                        if (now != on) EventCollections.Set(filter, entry.Name, now);
+                        if (PanelStyle.RowButton("Only", "This collection alone; every other off.")) EventCollections.Only(filter, groups, group);
+                    }
+                    EditorGUI.indentLevel--;
+                    continue;
+                }
+                bool grouped = group.Part.Length > 0 || group.Entries.Count > 1;
+                if (grouped)
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        bool all = group.AllOn(filter), any = group.AnyOn(filter);
+                        EditorGUI.showMixedValue = any && !all;
+                        bool now = EditorGUILayout.ToggleLeft(new GUIContent(group.Title, "All of this part's collections."), all, GUILayout.MinWidth(0));
+                        EditorGUI.showMixedValue = false;
+                        if (now != all) EventCollections.Set(filter, group, now);
+                        if (PanelStyle.RowButton("Only", "This part's collections alone; every other off.")) EventCollections.Only(filter, groups, group);
+                    }
+                if (grouped) EditorGUI.indentLevel++;
+                foreach (EventCollections.Entry entry in group.Entries)
+                {
+                    bool on = !filter.HiddenCollections.Contains(entry.Name);
+                    bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
+                    if (now != on) EventCollections.Set(filter, entry.Name, now);
+                }
+                if (grouped) EditorGUI.indentLevel--;
+                EditorGUI.indentLevel--;
+            }
         }
 
         // The span a quantity has in the event shown, with a little room: what a range slider runs over.

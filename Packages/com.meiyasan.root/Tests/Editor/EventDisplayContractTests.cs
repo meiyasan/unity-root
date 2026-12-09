@@ -213,7 +213,7 @@ namespace RootView.Tests
             Assert.That(EventDisplayRun.NotFoundSaid("zsh:1: command not found: reconstruct\n"), Does.StartWith("reconstruct was not found (exit code 127)"));
             Assert.That(EventDisplayRun.NotFoundSaid("bash: line 1: merge: command not found\n"), Does.StartWith("merge was not found"));
             Assert.That(EventDisplayRun.NotFoundSaid("sh: 1: reconstruct: not found"), Does.StartWith("reconstruct was not found"));
-            Assert.That(EventDisplayRun.NotFoundSaid(""), Does.StartWith("A program of the command was not found").And.Contain("Show result"));
+            Assert.That(EventDisplayRun.NotFoundSaid(""), Does.StartWith("A program of the command was not found").And.Contain("Read result"));
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 Assert.That(System.IO.File.Exists(EventDisplayRun.Shell()), Is.True, "a shell to run the line in");
         }
@@ -693,6 +693,11 @@ namespace RootView.Tests
         [Test]
         public void EachColourOfTheLegendIsASwitch()
         {
+            bool missed = StageColours.ShowMissed;
+            var shown = new bool[6];
+            var shownSegmented = new bool[4];
+            for (int q = 0; q < shown.Length; q++) shown[q] = StageColours.Shows((Reconstructed)q);
+            for (int j = 0; j < shownSegmented.Length; j++) shownSegmented[j] = StageColours.Shows((Segmented)j);
             try
             {
                 StageColours.ShowAll();
@@ -708,10 +713,16 @@ namespace RootView.Tests
                 Assert.That(StageColours.AnyHidden, Is.True);
                 StageColours.ShowAll();
                 Assert.That((StageColours.ShowMissed, StageColours.Shows(Reconstructed.Wrong)), Is.EqualTo((true, true)));
+                StageColours.Show(Segmented.Wrong, false);
+                StageColours.ShowAll();
+                Assert.That(StageColours.Shows(Segmented.Wrong), Is.True, "the segmented hits' colours too");
             }
             finally
             {
-                StageColours.ShowAll();
+                // the legend's colours as the user left them
+                for (int q = 0; q < shown.Length; q++) StageColours.Show((Reconstructed)q, shown[q]);
+                for (int j = 0; j < shownSegmented.Length; j++) StageColours.Show((Segmented)j, shownSegmented[j]);
+                StageColours.ShowMissed = missed;
             }
         }
 

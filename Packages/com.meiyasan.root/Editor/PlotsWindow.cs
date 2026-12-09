@@ -9,25 +9,29 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// ROOT Plot: the plots that fill as events play, on one canvas, as ROOT's TCanvas holds pads.
-    /// Each plot is a pad — a histogram of one or two quantities of the particles, hits or tracks of
-    /// the events shown, drawn as ROOT draws them, or a spider plot — and the canvas is divided among
-    /// them: by itself (Auto), so that pads keep about the shape of a plot whatever the window's width
-    /// and height, or into a number of columns chosen. Pads never get smaller than can be read; then the
-    /// canvas scrolls. A pad's grip (≡) drags it to another's place; Alone shows one plot with all the canvas. The variables
-    /// to draw from sit beside the canvas in a wide window, above it in a narrow one, and fold away.
+    /// Plots: the plots that fill as events play, on one canvas, as ROOT's TCanvas holds pads. They are
+    /// drawn in two places: the ROOT Viewer's Plots section (hosted, by a hidden instance: the variables
+    /// above a canvas of a fixed height, with every plot on it) and the canvas, a window of its own
+    /// (<see cref="OpenCanvas"/>). Each plot is a pad — a histogram of one or two quantities of the
+    /// particles, hits or tracks of the events shown, drawn as ROOT draws them, or a spider plot — and the
+    /// canvas is divided among them: by itself (Auto), so that pads keep about the shape of a plot whatever
+    /// the room, or, in the canvas window, into a number of columns chosen. Pads never get smaller than
+    /// can be read; then the canvas scrolls. A pad's grip (≡) drags it to another's place; Alone shows one
+    /// plot with all of the canvas window. The variables to draw from sit beside the canvas in a wide
+    /// window, above it in a narrow one, and fold away.
     /// </summary>
     public sealed class PlotsWindow : EditorWindow
     {
         private readonly PlotCard card = new PlotCard();
         private Vector2 quantityScroll, canvasScroll;
-        // The plot's height where the room is not this window's own (in the Inspector).
+        // A plot's height where the room is not this window's own (the Viewer's Plots section): the canvas
+        // there is one or two of them tall.
         [SerializeField] private float plotHeight = 260f;
         // One plot alone on the canvas, by its id; empty: every plot.
         [SerializeField] private string aloneId = string.Empty;
         [SerializeField] private int listKind;
         [SerializeField] private bool showVariables = true;
-        // 0: Auto; otherwise that many columns.
+        // 0: Auto; otherwise that many columns. The canvas window's choice: the Viewer's section is always Auto.
         [SerializeField] private int columns;
         private double lastClick;
         private string lastClicked;
@@ -40,18 +44,36 @@ namespace RootView.EditorTools
 
         private static ItemKind[] Kinds => PlotCard.Kinds;
 
-        [MenuItem("ROOT/Plot", priority = 4)]
-        public static void ShowWindow() => GetWindow<PlotsWindow>("ROOT Plot").Show();
-
-        /// <summary>The ROOT Plot window with one plot alone on its canvas (from a plot's menu, "Show alone").</summary>
-        public static PlotsWindow ShowAlone(string id)
+        /// <summary>
+        /// The plots on their canvas, a window of their own: the one shown, else a new one beside the ROOT
+        /// Viewer; with one plot alone on it (<paramref name="aloneId"/>), else every plot. (Never through
+        /// GetWindow, which can find the hidden instance the Viewer's Plots section is drawn by.)
+        /// </summary>
+        public static PlotsWindow OpenCanvas(string aloneId = null)
         {
-            var window = GetWindow<PlotsWindow>("ROOT Plot");
-            window.aloneId = id ?? string.Empty;
+            PlotsWindow window = null;
+            var parent = RootViewWindow.ParentField;
+            foreach (PlotsWindow one in Resources.FindObjectsOfTypeAll<PlotsWindow>())
+                if (one != null && parent != null && parent.GetValue(one) != null)
+                {
+                    window = one;
+                    break;
+                }
+            if (window == null)
+            {
+                window = CreateInstance<PlotsWindow>();
+                window.Show();
+                RootViewWindow.DockBeside(window);
+            }
+            window.aloneId = aloneId ?? string.Empty;
             window.Show();
+            window.Focus();
             window.Repaint();
             return window;
         }
+
+        /// <summary>The canvas with one plot alone on it (from a plot's menu, "Show alone").</summary>
+        public static PlotsWindow ShowAlone(string id) => OpenCanvas(id);
 
         /// <summary>Kept for callers of the former per-plot windows: the plot alone on the canvas.</summary>
         public static PlotsWindow Another(string showing = null) => ShowAlone(showing);
@@ -59,7 +81,7 @@ namespace RootView.EditorTools
         /// <summary>The plot shown alone (its id; empty for all), for checking over MCP.</summary>
         public string ShownId { get => aloneId; set => aloneId = value ?? string.Empty; }
 
-        private void OnEnable() => titleContent = new GUIContent("ROOT Plot", "The plots, on one canvas: they fill as events play.");
+        private void OnEnable() => titleContent = new GUIContent("Plots", "The plots on one canvas: they fill as events play.");
 
         private void OnInspectorUpdate() => Repaint();
 
@@ -74,28 +96,41 @@ namespace RootView.EditorTools
 
         private void OnGUI() => DrawContent(false);
 
-        // True while this is drawn inside the Inspector: narrow, and scrolled by the Inspector itself.
-        private bool hosted;
+        // True while this is drawn as the ROOT Viewer's Plots section (by the hidden instance): its room is
+        // the section's, and it shows every plot, the canvas window being a button away.
+        private bool hostedNow;
+        // True while the variables are above the canvas: their list then has a height of its own and a grip.
+        private bool listAbove;
         [SerializeField] private float variablesHeight; // the list of variables, as tall as its grip was dragged to; 0: a third of the window
 
-        /// <summary>The window's content; <paramref name="inInspector"/>: narrow, the variables above the canvas, the canvas a fixed height.</summary>
-        public void DrawContent(bool inInspector)
+        // The room across and down. A hidden instance's position is not the section's: hosted, the room
+        // across is the section's line, and the room down a usual docked window's (the section scrolls
+        // with the Viewer, so the variables' list starts at a few rows, whatever else is open).
+        private float Width => hostedNow ? PanelStyle.LineWidth : position.width;
+        private float Height => hostedNow ? 550f : position.height;
+
+        /// <summary>
+        /// The window's content; <paramref name="hosted"/>: drawn as the ROOT Viewer's Plots section — narrow,
+        /// the variables above the canvas, the canvas a fixed height with every plot on it.
+        /// </summary>
+        public void DrawContent(bool hosted)
         {
+            hostedNow = hosted;
             Toolbar();
             // under the toolbar, the content as far in from the window's edges as the other windows' is
-            EditorGUILayout.BeginVertical(inInspector ? GUIStyle.none : PanelStyle.BodyStyle);
-            Content(inInspector);
+            EditorGUILayout.BeginVertical(hosted ? GUIStyle.none : PanelStyle.BodyStyle);
+            Content();
             EditorGUILayout.EndVertical();
         }
 
-        private void Content(bool inInspector)
+        private void Content()
         {
             if (setFailed) PanelStyle.Warning(setStatus);
             else PanelStyle.Note(setStatus);
             int before = PlotTools.Plots.Count + PlotTools.Spiders.Count;
-            bool side = !inInspector && showVariables && position.width >= WideEnough;
+            bool side = !hostedNow && showVariables && Width >= WideEnough;
             // the variables: beside the canvas when there is room, above it when not
-            hosted = inInspector || (showVariables && !side);
+            listAbove = showVariables && !side;
             if (side)
             {
                 EditorGUILayout.BeginHorizontal();
@@ -104,14 +139,14 @@ namespace RootView.EditorTools
                 EditorGUILayout.EndVertical();
                 GUILayout.Space(4);
                 EditorGUILayout.BeginVertical();
-                Canvas(inInspector);
+                Canvas();
                 EditorGUILayout.EndVertical();
                 EditorGUILayout.EndHorizontal();
             }
             else
             {
                 if (showVariables) QuantityColumn();
-                Canvas(inInspector);
+                Canvas();
             }
             // what was just drawn is seen: the canvas back to every plot
             if (PlotTools.Plots.Count + PlotTools.Spiders.Count > before) aloneId = string.Empty;
@@ -130,41 +165,58 @@ namespace RootView.EditorTools
                     aloneId = string.Empty;
                     card.StartEditing(added);
                 }
-                const string ColumnsTip = "How many columns the canvas has.";
-                var divisions = new[]
+                // The columns and the way back from one plot alone are the canvas window's: the Viewer's
+                // section always shows every plot, at the room it has (its toolbar fits about 250 px).
+                if (!hostedNow)
                 {
-                    new GUIContent("Auto", ColumnsTip), new GUIContent("1 col", ColumnsTip), new GUIContent("2 cols", ColumnsTip),
-                    new GUIContent("3 cols", ColumnsTip), new GUIContent("4 cols", ColumnsTip),
-                };
-                int now = EditorGUILayout.Popup(Mathf.Clamp(columns, 0, 4), divisions, EditorStyles.toolbarPopup, GUILayout.Width(56));
-                if (now != columns) columns = now;
-                if (!string.IsNullOrEmpty(aloneId))
-                {
-                    object alone = PlotTools.Find(aloneId);
-                    if (alone == null) aloneId = string.Empty;
-                    // only where there is room: the pad shown alone has its own "All"
-                    else if (position.width >= 360f && GUILayout.Button(new GUIContent("All plots", "Back to every plot on the canvas."), EditorStyles.toolbarButton, GUILayout.Width(62))) aloneId = string.Empty;
+                    const string ColumnsTip = "How many columns the canvas has.";
+                    var divisions = new[]
+                    {
+                        new GUIContent("Auto", ColumnsTip), new GUIContent("1 col", ColumnsTip), new GUIContent("2 cols", ColumnsTip),
+                        new GUIContent("3 cols", ColumnsTip), new GUIContent("4 cols", ColumnsTip),
+                    };
+                    int now = EditorGUILayout.Popup(Mathf.Clamp(columns, 0, 4), divisions, EditorStyles.toolbarPopup, GUILayout.Width(56));
+                    if (now != columns) columns = now;
+                    if (!string.IsNullOrEmpty(aloneId))
+                    {
+                        object alone = PlotTools.Find(aloneId);
+                        if (alone == null) aloneId = string.Empty;
+                        // only where there is room: the pad shown alone has its own "All"
+                        else if (Width >= 360f && GUILayout.Button(new GUIContent("All plots", "Back to every plot on the canvas."), EditorStyles.toolbarButton, GUILayout.Width(62))) aloneId = string.Empty;
+                    }
                 }
                 GUILayout.FlexibleSpace();
                 // the drop-down style draws its own arrow
-                if (GUILayout.Button(new GUIContent("Plots", "For every plot at once: empty them, remove them, save them as a set, load a set, make a detector part's reference plots."), EditorStyles.toolbarDropDown, GUILayout.Width(62)))
+                if (GUILayout.Button(new GUIContent("Plots", "For every plot at once: empty them, remove them, write them as a set, load a set, make a detector part's reference plots."), EditorStyles.toolbarDropDown, GUILayout.Width(62)))
                 {
                     var menu = new GenericMenu();
                     bool some = PlotTools.Plots.Count + PlotTools.Spiders.Count > 0;
                     if (some)
                     {
                         menu.AddItem(new GUIContent("Empty every plot"), false, () => { foreach (LiveHistogram plot in PlotTools.Plots) plot.Reset(); });
-                        menu.AddItem(new GUIContent("Remove every plot"), false, RemoveEvery);
+                        menu.AddItem(new GUIContent("Remove all plots…"), false, RemoveAllAsked);
                     }
                     else
                     {
                         menu.AddDisabledItem(new GUIContent("Empty every plot"));
-                        menu.AddDisabledItem(new GUIContent("Remove every plot"));
+                        menu.AddDisabledItem(new GUIContent("Remove all plots…"));
                     }
                     menu.AddSeparator(string.Empty);
                     SetsMenu(menu).ShowAsContext();
                 }
+                // opened once this pass is over: the new window may join the dock of the window drawing this one
+                if (hostedNow && GUILayout.Button(new GUIContent("Canvas…", "The plots on a canvas of their own: a window to dock where it suits, the plots filling it."), EditorStyles.toolbarButton, GUILayout.Width(60)))
+                    EditorApplication.delayCall += () => OpenCanvas();
             }
+        }
+
+        // Every plot removed, once the user says so: what they hold and how each was set up go with them.
+        private void RemoveAllAsked()
+        {
+            int count = PlotTools.Plots.Count + PlotTools.Spiders.Count;
+            if (count == 0) return;
+            string question = count == 1 ? "Remove the plot?" : $"Remove all {count} plots?";
+            if (EditorUtility.DisplayDialog("Remove all plots", question, "Remove", "Cancel")) RemoveEvery();
         }
 
         // Every plot and spider gone from the canvas.
@@ -203,11 +255,11 @@ namespace RootView.EditorTools
             padHeight = Mathf.Max(MinPadHeight, height / rows);
         }
 
-        // The canvas: every plot (or one alone) as a pad.
-        private void Canvas(bool inInspector)
+        // The canvas: every plot (or, in the canvas window, one alone) as a pad.
+        private void Canvas()
         {
             var pads = new List<object>();
-            object alone = string.IsNullOrEmpty(aloneId) ? null : PlotTools.Find(aloneId);
+            object alone = hostedNow || string.IsNullOrEmpty(aloneId) ? null : PlotTools.Find(aloneId);
             if (alone != null) pads.Add(alone);
             else
             {
@@ -217,11 +269,11 @@ namespace RootView.EditorTools
             if (pads.Count == 0)
             {
                 PanelStyle.Note("No plots yet. Tick what to draw under Variables and press Draw, or make a New plot.",
-                    "Show an event first (" + Where.EventDisplay + "). Plots fill as the event plays.");
+                    "Show an event first (" + Where.ViewerEvents + "). Plots fill as the event plays.");
                 return;
             }
             // Where the canvas is: known outside the layout pass, used in every pass so that they agree.
-            Rect area = inInspector
+            Rect area = hostedNow
                 ? GUILayoutUtility.GetRect(10, plotHeight * Mathf.Min(pads.Count, 2), GUILayout.ExpandWidth(true))
                 : GUILayoutUtility.GetRect(10, 10, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             UnityEngine.Event e = UnityEngine.Event.current;
@@ -231,12 +283,12 @@ namespace RootView.EditorTools
             if (e.type == EventType.Repaint && area.width > 1 && area.height > 1 && area != nextArea)
             {
                 nextArea = area;
-                Repaint();
+                Redraw();
             }
             if (canvasArea.width < 1) return;
 
             float inner = canvasArea.width - 14f; // room for the scrollbar
-            Divide(pads.Count, inner, canvasArea.height, alone != null ? 1 : columns, out int cols, out int rows, out float padWidth, out float padHeight);
+            Divide(pads.Count, inner, canvasArea.height, alone != null ? 1 : hostedNow ? 0 : columns, out int cols, out int rows, out float padWidth, out float padHeight);
             var content = new Rect(0, 0, inner, rows * padHeight);
             canvasScroll = GUI.BeginScrollView(canvasArea, canvasScroll, content, false, false);
             string dropOn = null;
@@ -254,8 +306,15 @@ namespace RootView.EditorTools
             {
                 if (dropOn != null && dropOn != draggingId) Swap(draggingId, dropOn);
                 draggingId = null;
-                Repaint();
+                Redraw();
             }
+        }
+
+        // Drawn again at once. Hosted, this hidden instance's own Repaint does nothing: the Viewer is asked.
+        private void Redraw()
+        {
+            if (hostedNow) RootViewWindow.RepaintAll();
+            else Repaint();
         }
 
         // One pad: a frame, a grip to drag it by, ⤢ (alone / all), and the plot's own card inside.
@@ -282,9 +341,12 @@ namespace RootView.EditorTools
                 e.Use();
             }
             if (!isAlone) EditorGUIUtility.AddCursorRect(grip, MouseCursor.Pan);
-            if (GUI.Button(expand, new GUIContent(isAlone ? "All" : "Alone", isAlone ? "Back to every plot." : "This plot alone, with all the canvas."), EditorStyles.miniButton))
+            string aloneTip = isAlone ? "Back to every plot." : hostedNow ? "This plot alone, on the canvas: a window of its own." : "This plot alone, with all the canvas.";
+            if (GUI.Button(expand, new GUIContent(isAlone ? "All" : "Alone", aloneTip), EditorStyles.miniButton))
             {
-                aloneId = isAlone ? string.Empty : id;
+                // the Viewer's section shows every plot: one alone is the canvas window's, opened once this pass is over
+                if (hostedNow) EditorApplication.delayCall += () => OpenCanvas(id);
+                else aloneId = isAlone ? string.Empty : id;
                 GUIUtility.ExitGUI();
             }
             GUILayout.BeginArea(new Rect(inside.x + 2, inside.y, inside.width - 4, inside.height));
@@ -323,7 +385,7 @@ namespace RootView.EditorTools
             return -1;
         }
 
-        // Sets of plots: save these, load one (adding to these or in their place), and the reference
+        // Sets of plots: write these, load one (adding to these or in their place), and the reference
         // plots of each part of the detector, made from the event shown.
         private static string setStatus;
         // what setStatus says is a set that could not be loaded: said as a warning, not a note
@@ -332,17 +394,10 @@ namespace RootView.EditorTools
         private static GenericMenu SetsMenu(GenericMenu menu)
         {
             bool any = PlotTools.Plots.Count + PlotTools.Spiders.Count > 0;
-            if (any)
-                menu.AddItem(new GUIContent("Save these plots as a set…"), false, () =>
-                {
-                    Directory.CreateDirectory(PlotTools.SetsDirectory);
-                    string path = EditorUtility.SaveFilePanel("Save the plots as a set", PlotTools.SetsDirectory, "plots", "json");
-                    if (string.IsNullOrEmpty(path)) return;
-                    PlotTools.SaveSet(path, Path.GetFileNameWithoutExtension(path));
-                    setStatus = $"Saved {PlotTools.Plots.Count + PlotTools.Spiders.Count} plots to {Path.GetFileName(path)}";
-                    setFailed = false;
-                });
-            else menu.AddDisabledItem(new GUIContent("Save these plots as a set…"));
+            // Writing a file is the ROOT Writer's: it asks where, and says what it wrote in its Settings
+            // section. A set kept in the sets' folder is listed under Load.
+            if (any) menu.AddItem(new GUIContent("Write these plots as a set…"), false, () => WriterWindow.WritePlotSet());
+            else menu.AddDisabledItem(new GUIContent("Write these plots as a set…"));
             void Load(string path, bool replace)
             {
                 int added = PlotTools.LoadSet(path, replace, out string problem);
@@ -427,7 +482,7 @@ namespace RootView.EditorTools
             return counts;
         }
 
-        /// <summary>The Variables tab's stage and ticks, for checking over MCP.</summary>
+        /// <summary>The stage the variables are listed for, and their ticks, for checking over MCP.</summary>
         public Stage ListStage => ListStages[Mathf.Clamp(listStageIndex, 0, 2)];
         public void Tick(ItemKind kind, Stage stage, string quantity, bool on)
         {
@@ -449,13 +504,13 @@ namespace RootView.EditorTools
             if (listStageIndex < 0)
             {
                 listStageIndex = 0;
-                for (int k = 0; k < ListStages.Length; k++) if (current.Count(kind, ListStages[k]) > 0) { listStageIndex = k; break; }
+                for (int k = 0; k < ListStages.Length; k++) if (EventsWindow.CountOf(current, kind, ListStages[k]) > 0) { listStageIndex = k; break; }
             }
             var stageNames = new string[ListStages.Length];
             for (int k = 0; k < ListStages.Length; k++)
             {
                 int ticked = Ticks(kind, ListStages[k]).Count;
-                stageNames[k] = $"{ListStages[k]}  ({current.Count(kind, ListStages[k]):N0} {kind.ToString().ToLowerInvariant()}s)" + (ticked > 0 ? $"   ✓ {ticked}" : "");
+                stageNames[k] = $"{ListStages[k]}  ({EventsWindow.CountOf(current, kind, ListStages[k]):N0} {kind.ToString().ToLowerInvariant()}s)" + (ticked > 0 ? $"   ✓ {ticked}" : "");
             }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -468,12 +523,12 @@ namespace RootView.EditorTools
             }
             Stage stage = ListStage;
             List<string> chosenHere = Ticks(kind, stage);
-            int items = current.Count(kind, stage);
+            int items = EventsWindow.CountOf(current, kind, stage);
 
-            // above the canvas, the list takes at most about a third of the window, so the plots stay in
-            // view, until its grip is dragged: then as tall as it was dragged to
-            float listHeight = variablesHeight > 0f ? variablesHeight : Mathf.Clamp(position.height * 0.3f - 60f, 60f, 170f);
-            quantityScroll = hosted ? EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox);
+            // above the canvas, the list takes at most about a third of the window (hosted, of a usual one:
+            // see Height), so the plots stay in view, until its grip is dragged: then as tall as it was dragged to
+            float listHeight = variablesHeight > 0f ? variablesHeight : Mathf.Clamp(Height * 0.3f - 60f, 60f, 170f);
+            quantityScroll = listAbove ? EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox, GUILayout.Height(listHeight)) : EditorGUILayout.BeginScrollView(quantityScroll, EditorStyles.helpBox);
             if (items == 0)
                 PanelStyle.Note($"The event shown has no {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()}s. Choose another stage or kind above.");
             else
@@ -509,7 +564,7 @@ namespace RootView.EditorTools
                 if (without > 0) PanelStyle.Note($"{without} quantities left out.", $"No {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} of this event has a value of them.");
             }
             EditorGUILayout.EndScrollView();
-            if (hosted) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, this);
+            if (listAbove) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, this);
 
             // What Draw will make, said on the button.
             var stagesTicked = new List<Stage>();
@@ -528,7 +583,7 @@ namespace RootView.EditorTools
                 foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) if (!all.Contains(q)) all.Add(q);
                 what = all.Count == 1 ? $"Draw {all[0]}: {string.Join(" against ", stagesTicked).ToLowerInvariant()}, overlaid" : $"Draw {all.Count} histograms, overlaid";
             }
-            // Draw, One plot each and Clear on one line, alike (Draw was a larger button on a line of its own).
+            // Draw, One plot each and Untick on one line, alike (Draw was a larger button on a line of its own).
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(stagesTicked.Count == 0))
@@ -551,16 +606,11 @@ namespace RootView.EditorTools
                     }
                     if (GUILayout.Button(new GUIContent("One plot each", "A histogram of every quantity ticked, for each stage it is ticked under, each on its own."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                         foreach (Stage one in stagesTicked) foreach (string q in Ticks(kind, one)) PlotTools.Draw(kind, new[] { q }, one.ToString());
-                }
-                // Usable whenever there are plots: it was greyed out with nothing ticked, and only unticked,
-                // so a click on it left every plot there.
-                bool plotsShown = PlotTools.Plots.Count + PlotTools.Spiders.Count > 0;
-                using (new EditorGUI.DisabledScope(stagesTicked.Count == 0 && !plotsShown))
-                    if (GUILayout.Button(new GUIContent("Clear", "Remove every plot, and untick everything in every stage."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                    {
+                    // Its word is what it does: "Clear" was read as removing the plots too. Removing them is
+                    // the Plots menu's, which asks first.
+                    if (GUILayout.Button(new GUIContent("Untick", "Untick every quantity in every stage."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                         foreach (Stage one in ListStages) Ticks(kind, one).Clear();
-                        RemoveEvery();
-                    }
+                }
                 GUILayout.FlexibleSpace();
             }
             List<string> here = Ticks(kind, stage);

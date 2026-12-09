@@ -10,44 +10,56 @@ namespace RootView.EditorTools
     // How particles are drawn: the style table, its rules and files, the colour bar, and a Geant4 vis.mac read into it.
     public sealed partial class EventsWindow
     {
-        // How particles are drawn: a preset or a Geant4 macro, the rules, colour by a quantity, markers.
-        /// <summary>The particle style, drawn on the Event Display's Style tab.</summary>
-        public void StyleContent() => StyleSection();
-
-        internal void StyleSection()
+        /// <summary>
+        /// The Viewer's Style section. Every day: that the outreach look is on, while it is; stage colours, the
+        /// particle style, what colours the particles, and how hits are drawn. Behind Expand: the tail, tracks
+        /// behind parts, the detector's look, widths, markers, the rules, the style's files, and where every hit went.
+        /// </summary>
+        internal void StylePage()
         {
-            PanelStyle.Header("Particle style", "Colour, width and line style by particle, charge or stage; or every particle coloured by a quantity.");
-            ParticleStyleTable table = ParticleStyleTable.Current;
-            // The preset line says what is in use: one of the presets as it came, or the table's own name.
-            string[] presets = { "By charge (Geant4 drawByCharge)", "By particle" };
-            int shownAt = table.Name == ParticleStyleTable.ByCharge().Name ? 0 : table.Name == ParticleStyleTable.ByParticle().Name ? 1 : 2;
-            string[] lines = { presets[0], presets[1], "In use: " + (string.IsNullOrEmpty(table.Name) ? "a table of its own" : table.Name) };
-            int picked = EditorGUILayout.Popup(new GUIContent("Preset", "Replaces the rules below."), shownAt, shownAt == 2 ? lines : presets);
-            if (picked != shownAt && picked < 2)
+            Physics.Event current = EventQueue.Current;
+            if (RootViewWindow.Everyday)
             {
-                preset = picked;
-                ParticleStyleTable.Current = picked == 0 ? ParticleStyleTable.ByCharge() : ParticleStyleTable.ByParticle();
+                OutreachLookNote();
+                StageColoursRow(current);
+                StyleEveryday();
+                HitsSection(current);
             }
-            StyleFiles();
-            MacroImport();
+            if (RootViewWindow.More)
+            {
+                TrackLayer layer = EventTools.LayerOnDetector();
+                TrackRows(layer);
+                DetectorLook();
+                StyleMore();
+                HitsAccount(current, layer);
+            }
+        }
+
+        // While the outreach look is on, it draws the event in colours of its own: said first, with the way back.
+        private static void OutreachLookNote()
+        {
+            if (TrackLayer.StyleOverride == null) return;
+            if (!NoteWithButton("The outreach look is on: these colours are not drawn.",
+                    "The look draws the event in colours of its own (" + Where.ViewerOutreach + "). What is set here is kept, and drawn again once the look is off.",
+                    "Outreach off", "The outreach look off: the event drawn in the colours set here.")) return;
+            OutreachTools.Switch(false);
+            SceneView.RepaintAll();
+            GUIUtility.ExitGUI();
+        }
+
+        // Which particle style is in use, and what colours the particles, with the palette's bar.
+        private void StyleEveryday()
+        {
+            // the rules' line styles are ROOT's: asked of it once, before anything is drawn with them
+            EventTools.EnsureLineStyles();
+            PresetRow();
             EditorGUI.BeginChangeCheck();
-            table = ParticleStyleTable.Current;
-            table.WidthScale = EditorGUILayout.Slider(new GUIContent("Width scale", "Multiplies every width, as Geant4's globalLineWidthScale."), table.WidthScale, 0.25f, 5f);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                // the size in pixels and the colour are said in the tooltip, as the rules' widths are
-                table.StepMarkers = EditorGUILayout.Toggle(new GUIContent("Step markers", "A dot at every point of a track, as Geant4's step points (setDrawStepPts): its size in pixels, its colour."), table.StepMarkers);
-                using (new EditorGUI.DisabledScope(!table.StepMarkers))
-                {
-                    table.StepMarkerSize = EditorGUILayout.Slider(table.StepMarkerSize, 0.5f, 12f, GUILayout.MinWidth(50));
-                    table.StepMarkerColour = EditorGUILayout.ColorField(GUIContent.none, table.StepMarkerColour, true, true, false, GUILayout.Width(50));
-                }
-            }
-            // Colour by a quantity through the palette, instead of by the rules below.
-            var byNames = new List<string> { "the rules below" };
+            ParticleStyleTable table = ParticleStyleTable.Current;
+            // Colour by a quantity through the palette, instead of by the rules.
+            var byNames = new List<string> { "the rules" };
             foreach (Quantity quantity in Quantities.For(ItemKind.Particle)) byNames.Add(quantity.Name);
-            int by = Mathf.Max(0, byNames.IndexOf(string.IsNullOrEmpty(table.ColourBy) ? "the rules below" : table.ColourBy));
-            by = EditorGUILayout.Popup(new GUIContent("Colour by", "A quantity colours every particle through the palette (Geant4's drawByAttribute); width, line style and visibility stay the rules'."), by, byNames.ToArray());
+            int by = string.IsNullOrEmpty(table.ColourBy) ? 0 : Mathf.Max(0, byNames.IndexOf(table.ColourBy));
+            by = EditorGUILayout.Popup(new GUIContent("Colour by", "A quantity colours every particle through the palette (Geant4's drawByAttribute); width, line style and visibility stay the rules'. The rules: each particle in its rule's colour."), by, byNames.ToArray());
             table.ColourBy = by == 0 ? string.Empty : byNames[by];
             if (by != 0)
             {
@@ -60,14 +72,104 @@ namespace RootView.EditorTools
                 }
                 ColourBar((float)from, (float)to, colouring != null ? colouring.Unit : "", $"{RootText(colouring)} from {from:G4} to {to:G4} through {RootView.Rendering.RootPalette.Name}");
             }
+            if (EditorGUI.EndChangeCheck())
+            {
+                ParticleStyleTable.NotifyChanged();
+                SceneView.RepaintAll();
+            }
+        }
+
+        // Behind Expand: every width, the step markers, the rules, and the style kept as an asset or read from a file.
+        private void StyleMore()
+        {
+            EditorGUI.BeginChangeCheck();
+            ParticleStyleTable table = ParticleStyleTable.Current;
+            table.WidthScale = EditorGUILayout.Slider(new GUIContent("Width scale", "Multiplies every width, as Geant4's globalLineWidthScale."), table.WidthScale, 0.25f, 5f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                // the size in pixels and the colour are said in the tooltip, as the rules' widths are in their column's title
+                table.StepMarkers = EditorGUILayout.Toggle(new GUIContent("Step markers", "A dot at every point of a track, as Geant4's step points (setDrawStepPts): its size in pixels, its colour."), table.StepMarkers);
+                using (new EditorGUI.DisabledScope(!table.StepMarkers))
+                {
+                    table.StepMarkerSize = EditorGUILayout.Slider(table.StepMarkerSize, 0.5f, 12f, GUILayout.MinWidth(50));
+                    table.StepMarkerColour = EditorGUILayout.ColorField(GUIContent.none, table.StepMarkerColour, true, true, false, GUILayout.Width(50));
+                }
+            }
             RuleEditor(table);
             if (EditorGUI.EndChangeCheck())
             {
                 ParticleStyleTable.NotifyChanged();
                 SceneView.RepaintAll();
             }
-            PanelStyle.Note("Line styles: " + EventTools.EnsureLineStyles());
+            StyleFiles();
+            MacroImport();
         }
+
+        // ---- which style: a preset, or one of the project's assets ------------------------------------
+
+        // The asset the table in use was copied from, while it is still that copy (edited or not): the preset line
+        // names it. Any other table put in use is another object, and the line goes back to the table's name.
+        [NonSerialized] private ParticleStyleAsset usedAsset;
+        [NonSerialized] private ParticleStyleTable usedCopy;
+
+        // The preset line says what is in use: one of the presets as it came, one of the project's assets, or the
+        // table's own name. Choosing one replaces the table in use.
+        private void PresetRow()
+        {
+            ParticleStyleTable table = ParticleStyleTable.Current;
+            var assets = new List<ParticleStyleAsset>();
+            foreach (ParticleStyleAsset asset in StyleAssets)
+                if (asset != null) assets.Add(asset);
+            var lines = new List<string> { "By charge (Geant4 drawByCharge)", "By particle" };
+            foreach (ParticleStyleAsset asset in assets) lines.Add("Asset: " + asset.name);
+            int shownAt = usedAsset != null && ReferenceEquals(table, usedCopy) && assets.IndexOf(usedAsset) >= 0 ? 2 + assets.IndexOf(usedAsset)
+                : table.Name == ParticleStyleTable.ByCharge().Name ? 0 : table.Name == ParticleStyleTable.ByParticle().Name ? 1 : -1;
+            if (shownAt < 0)
+            {
+                shownAt = lines.Count;
+                lines.Add("In use: " + (string.IsNullOrEmpty(table.Name) ? "a table of its own" : table.Name));
+            }
+            int picked = EditorGUILayout.Popup(new GUIContent("Preset", "Which particle style: one of the two presets, or one kept as an asset of the project (Save as asset, in the File menu). Choosing one replaces the rules in use."), shownAt, lines.ToArray());
+            if (picked == shownAt) return;
+            if (picked < 2)
+            {
+                preset = picked;
+                ParticleStyleTable.Current = picked == 0 ? ParticleStyleTable.ByCharge() : ParticleStyleTable.ByParticle();
+            }
+            else if (picked - 2 < assets.Count) UseStyle(assets[picked - 2]);
+        }
+
+        // The table in use becomes a copy of an asset's; the preset line names that asset, and Save writes into it.
+        private void UseStyle(ParticleStyleAsset asset)
+        {
+            ParticleStyleTable.Current = asset.Table.Copy();
+            usedAsset = styleAsset = asset;
+            usedCopy = ParticleStyleTable.Current;
+            StyleStatus($"Using {asset.name} ({asset.Table.Rules.Count} rules).", AssetDatabase.GetAssetPath(asset));
+        }
+
+        private static List<ParticleStyleAsset> styleAssets;
+
+        // The project's particle styles kept as assets, by name: looked for once, and again whenever the project changes.
+        private static List<ParticleStyleAsset> StyleAssets
+        {
+            get
+            {
+                if (styleAssets != null) return styleAssets;
+                EditorApplication.projectChanged -= ForgetStyleAssets;
+                EditorApplication.projectChanged += ForgetStyleAssets;
+                styleAssets = new List<ParticleStyleAsset>();
+                foreach (string guid in AssetDatabase.FindAssets("t:" + nameof(ParticleStyleAsset)))
+                {
+                    var asset = AssetDatabase.LoadAssetAtPath<ParticleStyleAsset>(AssetDatabase.GUIDToAssetPath(guid));
+                    if (asset != null) styleAssets.Add(asset);
+                }
+                styleAssets.Sort((a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
+                return styleAssets;
+            }
+        }
+
+        private static void ForgetStyleAssets() => styleAssets = null;
 
         private static string RootText(Quantity quantity) => quantity == null ? string.Empty : RootView.Plots.RootText.Plain(quantity.AxisLabel);
 
@@ -108,42 +210,38 @@ namespace RootView.EditorTools
 
         private void StyleFiles()
         {
-            styleAsset = (ParticleStyleAsset)EditorGUILayout.ObjectField(new GUIContent("Asset", "A particle style kept as an asset of the project (Create > ROOT > Particle style, or Save as asset). Use: the table in use becomes a copy of it. Save: the table in use is written into it."), styleAsset, typeof(ParticleStyleAsset), false);
+            styleAsset = (ParticleStyleAsset)EditorGUILayout.ObjectField(new GUIContent("Asset", "A particle style kept as an asset of the project (Create > ROOT > Particle style, or Save as asset); the Preset list holds every one the project has. Use: the table in use becomes a copy of it. Save: the table in use is written into it."), styleAsset, typeof(ParticleStyleAsset), false);
             // its two buttons on a line of their own, under the field: beside it they ran off a narrow window
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Space(EditorGUIUtility.labelWidth);
                 using (new EditorGUI.DisabledScope(styleAsset == null))
                 {
-                    if (PanelStyle.RowButton("Use", "The table in use becomes a copy of the asset's."))
-                    {
-                        ParticleStyleTable.Current = styleAsset.Table.Copy();
-                        StyleStatus($"Using {styleAsset.name} ({styleAsset.Table.Rules.Count} rules).");
-                    }
+                    if (PanelStyle.RowButton("Use", "The table in use becomes a copy of the asset's.")) UseStyle(styleAsset);
                     if (PanelStyle.RowButton("Save", "Writes the table in use into the asset."))
                     {
                         Undo.RecordObject(styleAsset, "Save particle style");
                         styleAsset.Table = ParticleStyleTable.Current.Copy();
                         EditorUtility.SetDirty(styleAsset);
                         AssetDatabase.SaveAssetIfDirty(styleAsset);
+                        usedAsset = styleAsset;
+                        usedCopy = ParticleStyleTable.Current;
                         StyleStatus($"Saved into {styleAsset.name}.", AssetDatabase.GetAssetPath(styleAsset));
                     }
                 }
                 GUILayout.FlexibleSpace();
             }
             // The table as a file, in or out: one line with one menu, where three buttons and a fourth
-            // under them were cut short and out of line with the fields above.
+            // under them were cut short and out of line with the fields above. (Written as JSON from the Writer.)
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.PrefixLabel(new GUIContent("File", "The table in use written to a file, or a file read into it."));
-                if (EditorGUILayout.DropdownButton(new GUIContent("Save, export, import…"), FocusType.Keyboard, EditorStyles.popup))
+                EditorGUILayout.PrefixLabel(new GUIContent("File", "The table in use kept as an asset of the project, or a file read into it: JSON, or a Geant4 vis.mac. To write it as JSON: " + Where.WriterSettings + "."));
+                if (EditorGUILayout.DropdownButton(new GUIContent("Save, import…", "Save as asset, Import JSON, Read a Geant4 vis.mac."), FocusType.Keyboard, EditorStyles.popup))
                 {
                     var menu = new GenericMenu();
                     menu.AddItem(new GUIContent("Save as asset…"), false, SaveStyleAsAsset);
                     menu.AddSeparator(string.Empty);
-                    menu.AddItem(new GUIContent("Export JSON…"), false, ExportStyle);
                     menu.AddItem(new GUIContent("Import JSON…"), false, ImportStyle);
-                    menu.AddSeparator(string.Empty);
                     menu.AddItem(new GUIContent("Read a Geant4 vis.mac…"), false, ReadVisMac);
                     menu.ShowAsContext();
                 }
@@ -162,22 +260,23 @@ namespace RootView.EditorTools
             made.Table = ParticleStyleTable.Current.Copy();
             AssetDatabase.CreateAsset(made, path);
             AssetDatabase.SaveAssets();
-            styleAsset = made;
+            styleAsset = usedAsset = made;
+            usedCopy = ParticleStyleTable.Current;
+            ForgetStyleAssets(); // the preset line lists it at once
             StyleStatus("Saved as " + System.IO.Path.GetFileName(path) + ".", path);
             RootViewWindow.RepaintAll();
         }
 
-        // The table in use as a JSON file, to share outside Unity.
-        private void ExportStyle()
+        /// <summary>The table in use as a JSON file, to share outside Unity (ROOT > Writer > Settings). Where it was written; null if none.</summary>
+        internal string ExportStyle()
         {
             string path = EditorUtility.SaveFilePanel("Particle style as JSON", "", ParticleStyleTable.Current.Name + ".json", "json");
-            if (string.IsNullOrEmpty(path)) return;
+            if (string.IsNullOrEmpty(path)) return null;
             System.IO.File.WriteAllText(path, JsonUtility.ToJson(ParticleStyleTable.Current, true));
-            StyleStatus("Written to " + System.IO.Path.GetFileName(path) + ".", path);
-            RootViewWindow.RepaintAll();
+            return path; // said in the Writer's Settings, which asked for it
         }
 
-        // A table written by Export JSON becomes the table in use.
+        // A table written as JSON (ROOT > Writer > Settings) becomes the table in use.
         private void ImportStyle()
         {
             string path = EditorUtility.OpenFilePanel("Particle style (JSON)", "", "json");
@@ -209,6 +308,8 @@ namespace RootView.EditorTools
         private static void RuleEditor(ParticleStyleTable table)
         {
             PanelStyle.Header("Rules", "In order: the first rule that matches a particle draws it; what none matches is drawn by the last line. Open a rule to say what it matches. Each line: shown, colour, width in pixels, ROOT line style.");
+            // the row the column titles go in, written once the last line has said where its columns are
+            Rect titles = GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true));
             int move = -1, by = 0, remove = -1, duplicate = -1;
             for (int i = 0; i < table.Rules.Count; i++)
             {
@@ -238,6 +339,7 @@ namespace RootView.EditorTools
                 RuleMatch(rule);
             }
             RuleLook(table.Default, "everything else", last: true);
+            RuleTitles(titles);
             if (GUILayout.Button(new GUIContent("Add a rule", "A new rule at the end (before \"everything else\"): matches every particle until told otherwise."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
             {
                 var made = new StyleRule { Name = "rule " + (table.Rules.Count + 1), Colour = Color.white, Width = 2f };
@@ -267,6 +369,22 @@ namespace RootView.EditorTools
             }
         }
 
+        // Where the last line of the rules drew its switch, name, colour, width and line style: the column titles
+        // are written over them, so that they stand over their columns at any width of the window.
+        private static readonly Rect[] ruleColumns = new Rect[5];
+
+        // The rules' column titles, in the row kept for them over the rules.
+        private static void RuleTitles(Rect row)
+        {
+            if (UnityEngine.Event.current.type != EventType.Repaint) return;
+            Rect Over(Rect column) => new Rect(column.x, row.y, column.width, row.height);
+            GUI.Label(new Rect(ruleColumns[0].x, row.y, ruleColumns[1].xMax - ruleColumns[0].x, row.height),
+                new GUIContent("Rule", "Each rule: its switch (drawn or left out), its name and what it matches. The first rule that matches a particle draws it; the arrow opens a rule."), PanelStyle.ColumnTitle);
+            GUI.Label(Over(ruleColumns[2]), new GUIContent("Colour", "The colour its particles are drawn in, while they are not coloured by a quantity."), PanelStyle.ColumnTitle);
+            GUI.Label(Over(ruleColumns[3]), new GUIContent("Width (px)", "How wide its tracks are drawn, in pixels, before the width scale."), PanelStyle.ColumnTitle);
+            GUI.Label(Over(ruleColumns[4]), new GUIContent("Line style", "ROOT's line styles 1 to 10, each with its pattern of dashes and gaps (" + RootLineStyles.Source + ")."), PanelStyle.ColumnTitle);
+        }
+
         // What a rule matches, in a few words.
         private static string Describe(StyleRule rule)
         {
@@ -275,7 +393,7 @@ namespace RootView.EditorTools
             if (rule.Charge != ChargeSign.Any) parts.Add(rule.Charge.ToString().ToLowerInvariant());
             if (rule.OneStage) parts.Add(rule.Stage.ToString().ToLowerInvariant());
             if (rule.Origin != ParticleOrigin.Any) parts.Add(rule.Origin == ParticleOrigin.Primary ? "primaries" : "secondaries");
-            if (rule.MinP > 0 || rule.MaxP > 0) parts.Add(rule.MaxP > 0 ? $"p {rule.MinP:G3}–{rule.MaxP:G3} GeV" : $"p ≥ {rule.MinP:G3} GeV");
+            if (rule.MinP > 0 || rule.MaxP > 0) parts.Add(rule.MaxP > 0 ? $"p {rule.MinP:G3}–{rule.MaxP:G3} GeV/c" : $"p ≥ {rule.MinP:G3} GeV/c");
             if (parts.Count == 0) return rule.Name + "  (every particle)";
             // a rule named after what it matches ("positive") is not followed by the same word again
             string matches = string.Join(", ", parts);
@@ -309,7 +427,7 @@ namespace RootView.EditorTools
             rule.Origin = (ParticleOrigin)EditorGUILayout.EnumPopup(new GUIContent("Origin", "Primaries: no parent in the event (what the generator or the gun made). Secondaries: made by another particle."), rule.Origin);
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.PrefixLabel(new GUIContent("Momentum (GeV)", "At the vertex: from, below; 0 for no limit."));
+                EditorGUILayout.PrefixLabel(new GUIContent("Momentum (GeV/c)", "At the vertex: from, below; 0 for no limit."));
                 rule.MinP = System.Math.Max(0, EditorGUILayout.DoubleField(rule.MinP));
                 rule.MaxP = System.Math.Max(0, EditorGUILayout.DoubleField(rule.MaxP));
             }
@@ -317,21 +435,28 @@ namespace RootView.EditorTools
             EditorGUILayout.Space(2);
         }
 
-        // One rule's look on one line: shown, what it is, colour, width, ROOT line style.
+        // One rule's look on one line: shown, what it is, colour, width, ROOT line style. The last line (everything
+        // else, always there) says where its columns are, for their titles.
         private static void RuleLook(StyleRule rule, string label, bool last = false)
         {
+            bool columns = last && UnityEngine.Event.current.type == EventType.Repaint;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (last) GUILayout.Space(17f); // under the other rules' arrows: every row's switch, name and look in one column
                 rule.Visible = EditorGUILayout.Toggle(rule.Visible, GUILayout.Width(16));
+                if (columns) ruleColumns[0] = GUILayoutUtility.GetLastRect();
                 // the rule's name takes the fields' column, cut at its edge (whole in the tooltip): the looks line up
                 GUILayout.Label(new GUIContent(label, label), PanelStyle.Clipped, GUILayout.Width(Mathf.Max(60f, PanelStyle.NameWidth - 40f)));
+                if (columns) ruleColumns[1] = GUILayoutUtility.GetLastRect();
                 rule.Colour = EditorGUILayout.ColorField(GUIContent.none, rule.Colour, false, false, false, GUILayout.Width(44));
-                // the width in pixels (said in the header's tooltip: a "px" here ran the line off a narrow window);
+                if (columns) ruleColumns[2] = GUILayoutUtility.GetLastRect();
+                // the width in pixels (said in its column's title: a "px" here ran the line off a narrow window);
                 // the slider gives way to its number alone, and the line style's name is shortened, before the
                 // row runs off a narrow window
                 rule.Width = EditorGUILayout.Slider(rule.Width, 0.5f, 8f, GUILayout.MinWidth(40));
+                if (columns) ruleColumns[3] = GUILayoutUtility.GetLastRect();
                 rule.LineStyle = EditorGUILayout.IntPopup(rule.LineStyle, StyleNames, StyleValues, GUILayout.Width(PanelStyle.LineWidth < 360f ? 56f : 72f));
+                if (columns) ruleColumns[4] = GUILayoutUtility.GetLastRect();
             }
         }
 

@@ -17,7 +17,7 @@ namespace RootView.EditorTools
     /// The panels are the ones the overlays drew (<see cref="EventPlayerOverlay"/>,
     /// <see cref="DetectorViewOverlay"/>, <see cref="DisplayOverlay"/>, <see cref="PhysicsOverlay"/>,
     /// <see cref="DetectorOverlay"/>); those are no longer overlays of their own, so the Scene view
-    /// shows one ROOT gizmo, not six. Everything else is in the ROOT windows (Viewer, Event Display, Geant4 Viewer).
+    /// shows one ROOT gizmo, not six. Everything else is in the ROOT windows (Viewer, Writer).
     ///
     /// Camera and Detector are two things: Camera is how the detector is looked at (orbit, views,
     /// the detector's cameras, section and camera cuts, exploded view, grids); Detector is what is
@@ -80,7 +80,7 @@ namespace RootView.EditorTools
     internal sealed class PlayerButton : SectionButton
     {
         public const string Id = "RootView/Band/Player";
-        public PlayerButton() : base("EventPlayer", "Player: play the event shown — back, step, play, the clock, how fast. As in " + Where.EventDisplay + ".") { }
+        public PlayerButton() : base("EventPlayer", "Player: play the event shown — back, step, play, the clock, how fast. As in " + Where.Viewer + ".") { }
         protected override float Widest => EventPlayerOverlay.WidestPx;
         protected override VisualElement MakePanel() => new EventPlayerOverlay().CreatePanelContent();
     }
@@ -89,7 +89,7 @@ namespace RootView.EditorTools
     internal sealed class CameraButton : SectionButton
     {
         public const string Id = "RootView/Band/Camera";
-        public CameraButton() : base("CameraSection", "Camera: how the detector is looked at — orbit, views, cuts, exploded view, grids. As in " + Where.ViewerView + ".") { }
+        public CameraButton() : base("CameraSection", "Camera: how the detector is looked at — orbit, views, cuts, exploded view, grids. As in " + Where.ViewerCamera + ".") { }
         protected override float Widest => DetectorViewOverlay.WidestPx;
         protected override VisualElement MakePanel() => new DetectorViewOverlay().CreatePanelContent();
     }
@@ -127,7 +127,7 @@ namespace RootView.EditorTools
         public const string Id = "RootView/Band/Settings";
         public const float WidestPx = 460f;
 
-        public SettingsButton() : base(null, "Files: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer, each to choose. As in " + Where.EventDisplaySetup + ".")
+        public SettingsButton() : base(null, "Files: the files the scene's experiment is made of — geometry, field map, magnets, events — which are on this computer, each to choose. Also on the scene's ExperimentScene, in the Inspector.")
         {
             icon = EditorGUIUtility.IconContent(EditorGUIUtility.isProSkin ? "d_Settings" : "Settings").image as Texture2D; // the editor's own gear
         }

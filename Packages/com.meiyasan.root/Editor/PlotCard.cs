@@ -9,9 +9,10 @@ namespace RootView.EditorTools
 {
     /// <summary>
     /// One plot as the editor draws it — its line (what it holds, log, Settings, and the rest under
-    /// More), its settings when opened, and the plot itself — in each pad of the Plot window's canvas
-    /// (<see cref="PlotsWindow"/>). Each place that draws plots keeps one
-    /// card: what is open for editing and how each plot is painted belong to that place.
+    /// More), its settings when opened, and the plot itself — in each pad of the plots' canvas
+    /// (<see cref="PlotsWindow"/>: the ROOT Viewer's Plots section, and the canvas window). Each place
+    /// that draws plots keeps one card: what is open for editing and how each plot is painted belong to
+    /// that place.
     /// </summary>
     internal sealed class PlotCard
     {
@@ -39,7 +40,7 @@ namespace RootView.EditorTools
             {
                 List<Stage> these = new HistogramDef { Stage = StageChoices[k] }.Stages();
                 if (these.Count == 0) names[k] = "Those shown in the scene (all together)";
-                else if (these.Count == 1) names[k] = $"{these[0]} only  ({current.Count(kind, these[0]):N0})";
+                else if (these.Count == 1) names[k] = $"{these[0]} only  ({EventsWindow.CountOf(current, kind, these[0]):N0})";
                 else names[k] = string.Join(" + ", these) + ", overlaid";
             }
             int at = Mathf.Max(0, System.Array.IndexOf(StageChoices, now));
@@ -640,7 +641,7 @@ namespace RootView.EditorTools
             // one to a line: side by side they were wider than a docked window
             d.FillWithClock = EditorGUILayout.Toggle(new GUIContent("Fills with the clock", "An item is counted when the clock reaches its time. Off: the whole event at once."), d.FillWithClock);
             d.Accumulate = EditorGUILayout.Toggle(new GUIContent("Adds up over events", "Off: each event starts it from nothing."), d.Accumulate);
-            d.FollowFilter = EditorGUILayout.Toggle(new GUIContent("Follows the filter", "What the filter leaves out (" + RootView.Rendering.Where.EventDisplayFilter + ") is left out here too."), d.FollowFilter);
+            d.FollowFilter = EditorGUILayout.Toggle(new GUIContent("Follows the filter", "What the filter leaves out (" + RootView.Rendering.Where.ViewerFilter + ") is left out here too."), d.FollowFilter);
             EditorGUI.indentLevel--;
             return EditorGUI.EndChangeCheck() ? PlotTools.Redefine(plot) : plot;
         }
@@ -667,9 +668,10 @@ namespace RootView.EditorTools
                     bins.Low = EditorGUILayout.DelayedDoubleField(bins.Low, GUILayout.MinWidth(36));
                     PanelStyle.InlineNote("to", GUILayout.Width(14));
                     bins.High = EditorGUILayout.DelayedDoubleField(bins.High, GUILayout.MinWidth(36));
-                    bool fit = GUILayout.Button(new GUIContent("Fit", "Set the range from the event shown."), EditorStyles.miniButton, GUILayout.Width(30));
+                    // "Auto", not "Fit": the word fit is kept for fitting a function (the plot's menu)
+                    bool auto = GUILayout.Button(new GUIContent("Auto", "Set the range from the event shown."), EditorStyles.miniButton, GUILayout.Width(36));
                     EditorGUI.indentLevel = was;
-                    if ((fit || changed) && !string.IsNullOrEmpty(quantity) && PlotTools.FitRange(kind, quantity, out double low, out double high))
+                    if ((auto || changed) && !string.IsNullOrEmpty(quantity) && PlotTools.FitRange(kind, quantity, out double low, out double high))
                     {
                         bins.Low = low;
                         bins.High = high;

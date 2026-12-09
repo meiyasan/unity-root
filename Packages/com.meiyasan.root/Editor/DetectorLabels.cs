@@ -513,7 +513,7 @@ namespace RootView.EditorTools
             // a calorimeter tower or a jet cone
             EventSelection.Particle = -1;
             OutreachPick.Close();
-            GeometryWindow.ChooseNone(); // the parts chosen together in the Viewer's Geometry tab
+            GeometryWindow.ChooseNone(); // the parts chosen together in the Viewer's Geometry section
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
             {
                 if (renderer == null) continue;

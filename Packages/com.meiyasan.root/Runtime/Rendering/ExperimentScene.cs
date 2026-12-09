@@ -50,7 +50,7 @@ namespace RootView.Rendering
         public string EventFile;
         [Tooltip("How many events of the file are read when the scene is first opened.")]
         public int EventsToRead = 10;
-        [Tooltip("Show and play only what happens close in time to each event's collision, without the microseconds of background around it. The same switch as " + Where.EventDisplayFilter + " > Time window.")]
+        [Tooltip("Show and play only what happens close in time to each event's collision, without the microseconds of background around it. The same switch as " + Where.ViewerFilter + " > Time window.")]
         public bool TimeWindow;
         [Tooltip("The window's half-width, ns: this long before and after the collision.")]
         public double TimeWindowNs = 50;

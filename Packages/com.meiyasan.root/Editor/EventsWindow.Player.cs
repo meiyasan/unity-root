@@ -10,68 +10,290 @@ namespace RootView.EditorTools
     // Playing the event shown: the play and speed rows, the events kept as a table, and how the event is drawn (stages, tracks, hits).
     public sealed partial class EventsWindow
     {
-        // How hits are drawn: what colours them, and their size on screen.
+        // How hits are drawn: what colours them, and their size on screen. Always there, so that it is found:
+        // greyed, with the reason in its tooltip, while there are no hits to draw.
         private static void HitsSection(Physics.Event current)
         {
-            if (current.Hits.Count == 0) return;
             HitLayer hits = EventTools.HitsOnDetector();
-            if (hits == null) return;
-            EditorGUI.BeginChangeCheck();
+            string cannot = hits == null ? "No detector is shown: hits are drawn in one." : current.Hits.Count == 0 ? "The event shown has no hits." : null;
+            using (new EditorGUI.DisabledScope(cannot != null))
             using (new EditorGUILayout.HorizontalScope())
             {
                 // the size in pixels is said in the tooltip: a "px" after the slider ran the row off a narrow window
-                EditorGUILayout.PrefixLabel(new GUIContent("Hits", "A mark at each hit, appearing when the clock reaches its time: what colours it, and how large it is on screen, in pixels."));
+                EditorGUILayout.PrefixLabel(new GUIContent("Hits", cannot ?? "A mark at each hit, appearing when the clock reaches its time: what colours it, and how large it is on screen, in pixels."));
+                if (hits == null)
+                {
+                    // no layer to read its colour and size from
+                    PanelStyle.InlineNote(new GUIContent("no detector shown", cannot), GUILayout.MinWidth(0));
+                    return;
+                }
+                EditorGUI.BeginChangeCheck();
                 var by = (HitColour)EditorGUILayout.EnumPopup(hits.ColourBy, GUILayout.Width(84));
                 float size = EditorGUILayout.Slider(hits.Size, 2f, 24f, GUILayout.MinWidth(40));
                 if (by != hits.ColourBy) hits.ColourBy = by;
                 if (!Mathf.Approximately(size, hits.Size)) hits.Size = size;
+                if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
             }
-            if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
+            if (cannot != null || hits.ColourBy == HitColour.Particle || TrackLayer.StyleOverride != null) return;
+            // the hits' own colours, not the particles': what they run over, and what the legend's then say
+            if (hits.ColourBy == HitColour.Energy && hits.EnergyHigh > 0)
+                ColourBar(0f, (float)hits.EnergyHigh, "GeV", $"Hits by the energy left, from none to the largest drawn, through {RootPalette.Name}.");
+            else if (hits.ColourBy == HitColour.Collection)
+                PanelStyle.Note($"Hits by their collection: one colour of {RootPalette.Name} each, in the file's order.");
+            if (StageColours.On) PanelStyle.Note("The legend's colours are then the tracks'; its switches still leave hits out.", "With the hits coloured by their energy or their collection, a hit keeps that colour whatever its stage and however well it was reconstructed. What was missed is still drawn as a ring.");
         }
 
 
-        // The event shown and playing it — which of its list, step, play, the clock: at the top of the
-        // Event Display, outside what scrolls, so they stay in sight whatever section is open. What is set once
-        // (what happens at the end, the pace) is PlayingOptions, on the Style tab.
-        internal static void PlayControls(Physics.Event current)
+        // ---- The top of the ROOT Viewer: the event shown, what is drawn of it, playing it -----------------
+
+        /// <summary>
+        /// Which event is shown, of which list, and its name, in one line; with none shown, why, and what to do.
+        /// </summary>
+        internal static void EventLine(Physics.Event current)
         {
-            if (EventPlayer.Events.Count == 0)
+            int kept = EventPlayer.Events.Count;
+            if (kept == 0)
             {
-                // nothing to play yet: where events come from, with the way there
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    PanelStyle.InlineNote("No event yet.", GUILayout.ExpandWidth(false));
-                    if (GUILayout.Button(new GUIContent("Read a file…", "An event file, read as it is: " + Where.ViewerEvents + "."), EditorStyles.miniButton, GUILayout.ExpandWidth(false))) RootWindow.Open(RootWindow.Tab.Events);
-                    if (GUILayout.Button(new GUIContent("Fire the gun…", "The particle gun, and Geant4 on what it fires: " + Where.Geant4Gun + "."), EditorStyles.miniButton, GUILayout.ExpandWidth(false))) Geant4Window.Open(Geant4Window.Tab.Gun);
-                    GUILayout.FlexibleSpace();
-                }
+                PanelStyle.InlineNote(new GUIContent("No event yet: Read a file or Fire the gun.", "Read takes the next entries of the event file (" + Where.ViewerEventFile + "); Fire makes new events with the particle gun (" + Where.ViewerGun + "). Both are the first buttons of " + Where.Viewer + "."), GUILayout.MinWidth(0));
                 return;
             }
-            EditorGUILayout.Space(3);
-            // the event shown — which of how many, where it came from, what it holds — and whether it plays
-            if (EventPlayer.Index >= 0 && current != null && !current.IsEmpty)
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    string holds = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "");
-                    (int at, int of) = EventPlayer.InItsList;
-                    bool gun = FireRun.OfTheGun(current);
-                    GUILayout.Label(new GUIContent($"{at + 1} / {of}", (EventPlayer.Playing ? "Playing" : "Shown") + $": event {at + 1} of the {of} " + (gun ? "the particle gun fired (" + Where.Geant4Events + ")." : "read from the event file (" + Where.ViewerEvents + ").") + " Stepping stays within that list."), PanelStyle.HeaderStyle, GUILayout.ExpandWidth(false));
-                    GUILayout.Label(new GUIContent(EventName(current), holds + "\n\n" + Describe(current)),
-                        PanelStyle.Clipped, GUILayout.MinWidth(0));
-                }
-            // its process, as generated, and what the reconstruction took it for, when they are known
-            string said = ProcessLine(current);
-            if (said.Length > 0)
-                GUILayout.Label(new GUIContent(said, "Process: the generator's, as the event file names it. Reconstructed as: the class the experiment's reconstruction gave the event, with its probability (" + Where.EventDisplay + ")."),
-                    PanelStyle.Clipped, GUILayout.MinWidth(0));
-            PlayRow(current);
+            if (EventPlayer.Index < 0 || current == null || current.IsEmpty)
+            {
+                PanelStyle.InlineNote(new GUIContent($"{kept:N0} kept, none shown: click one in Events.", "The events kept are listed in " + Where.ViewerEvents + ": a click on one shows it."), GUILayout.MinWidth(0));
+                return;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                (int at, int of) = EventPlayer.InItsList;
+                bool gun = FireRun.OfTheGun(current);
+                GUILayout.Label(new GUIContent($"{at + 1} / {of} " + (gun ? "fired" : "read"),
+                        (EventPlayer.Playing ? "Playing" : "Shown") + $": event {at + 1} of the {of} " + (gun ? "the particle gun fired" : "read from the event file") + " (" + Where.ViewerEvents + "). Stepping stays within that list."),
+                    PanelStyle.HeaderStyle, GUILayout.ExpandWidth(false));
+                string holds = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "");
+                GUILayout.Label(new GUIContent("· " + LineName(current), holds + "\n\n" + Described(current)), PanelStyle.Clipped, GUILayout.MinWidth(0));
+            }
         }
 
-        // The events kept, where what was fired or read lands; a click shows one.
-        // Forget all is in its title's line; a click picks one and shows it, Ctrl or Cmd adds or takes
-        // one, Shift a run, and the × of a picked row forgets all those picked.
-        // The events kept are two lists, never mixed: what a file holds, read as it is, and what the particle gun
-        // fired (and Geant4 simulated here). Each is its window's: a click on a row shows the event.
+        /// <summary>
+        /// What is drawn of the event shown, in a line that is always there (the rows under it never jump):
+        /// how many of its particles and hits, its process; or, in amber, why nothing can be seen, with the
+        /// one button that changes it.
+        /// </summary>
+        internal static void WhatIsDrawn(Physics.Event current)
+        {
+            HitLayer hits = EventTools.HitsOnDetector();
+            int particles = current.Particles.Count, passing = Passing(current);
+            int drawn = hits != null ? hits.Hits : 0;
+            string cause = null, fix = null, fixTip = null;
+            Action fixIt = null;
+            if (!EventDrawing.ShowTracks && !EventDrawing.ShowHits) cause = "Tracks and hits are both off.";
+            else if (countedStagesOff) cause = "Every stage this event holds is off.";
+            else if (passing == 0 && drawn == 0) cause = "The filter leaves everything out.";
+            if (cause != null)
+            {
+                fix = "Show all";
+                fixTip = ShowAllTip;
+                fixIt = ShowEverything;
+            }
+            else if (current.TimeMax > current.TimeMin && !EventPlayer.Playing && EventPlayer.Progress <= 0.0)
+            {
+                cause = "The clock is at the start: nothing has happened yet.";
+                fix = "End";
+                fixTip = "The event at its end, whole: every track drawn, every hit shown.";
+                fixIt = EventPlayer.End;
+            }
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Height(18f)))
+            {
+                if (cause != null)
+                {
+                    StatusLine(cause, true, cause);
+                    if (PanelStyle.RowButton(fix, fixTip))
+                    {
+                        fixIt();
+                        SceneView.RepaintAll();
+                        GUIUtility.ExitGUI();
+                    }
+                    return;
+                }
+                string said = $"{passing:N0} / {particles:N0} particles · {drawn:N0} hits";
+                string process = ProcessLine(current);
+                if (process.Length > 0) said += " · " + process.Replace("  ·  ", " · ");
+                StatusLine(said, false, said + "\n\nParticles: those the filter and the legend leave drawn, of all the event's. Hits: those drawn. " +
+                                                  "Process: the generator's, as the event file names it; reconstructed as: the class the experiment's reconstruction gave the event, with its probability (" + Where.ViewerExperiment + ").");
+            }
+        }
+
+        private static GUIStyle lineGrey, lineAmber;
+
+        /// <summary>
+        /// A line that says how something stands, in the room its row leaves: small, grey or (something to
+        /// look at) amber, cut with "…" at its end — its beginning says what it is — and whole in its tooltip.
+        /// </summary>
+        internal static void StatusLine(string text, bool amber, string tooltip)
+        {
+            if (lineGrey == null)
+            {
+                lineGrey = new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft, fixedHeight = 18f, wordWrap = false, normal = { textColor = PanelStyle.Grey } };
+                lineAmber = new GUIStyle(lineGrey) { normal = { textColor = PanelStyle.Amber } };
+            }
+            GUIStyle style = amber ? lineAmber : lineGrey;
+            Rect at = GUILayoutUtility.GetRect(GUIContent.none, style, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+            if (UnityEngine.Event.current.type == EventType.Layout) return;
+            GUI.Label(at, new GUIContent(PanelStyle.CutAtEnd(text, style, at.width), tooltip), style);
+        }
+
+        // What the top rows count of the event shown — the particles the filter leaves, whether every stage it
+        // holds is off — counted again only once the event or what is left out has changed: the rows are drawn
+        // at every repaint, every frame while an event plays.
+        private static Physics.Event countedEvent;
+        private static string countedState;
+        private static int countedParticles = -1, countedPassing;
+        private static bool countedStagesOff;
+
+        /// <summary>How many of the event's particles the filter leaves drawn.</summary>
+        internal static int Passing(Physics.Event current)
+        {
+            string state = ShownState();
+            if (ReferenceEquals(current, countedEvent) && current.Particles.Count == countedParticles && state == countedState) return countedPassing;
+            countedEvent = current;
+            countedParticles = current.Particles.Count;
+            countedState = state;
+            countedPassing = EventFilter.Current.CountPassing(current);
+            countedStagesOff = EveryStageOff(current, EventFilter.Current);
+            return countedPassing;
+        }
+
+        // Whether every stage the event holds is switched off (the filter's stages, which the legend's colours switch too).
+        private static bool EveryStageOff(Physics.Event current, EventFilter filter)
+        {
+            bool any = false;
+            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+            {
+                if (!Holds(current, stage)) continue;
+                any = true;
+                if (filter.Passes(stage)) return false;
+            }
+            return any;
+        }
+
+        // ---- Show all, and Back ---------------------------------------------------------------------------
+
+        private const string ShowAllTip = "Everything drawn: no filter, every colour of the legend, tracks and hits. Back, in its place then, leaves out again what was left out.";
+
+        // What Show all took away, for Back: kept until anything else changes the filter, the legend or the
+        // two switches (what it was changed to is compared with what is now).
+        private sealed class LeftOut
+        {
+            public string Filter, After;
+            public bool Tracks, Hits, Missed;
+            public readonly List<Reconstructed> Hidden = new List<Reconstructed>();
+            public readonly List<Segmented> HiddenJudged = new List<Segmented>(); // the segmented hits' colours, by their judgement
+        }
+
+        private static LeftOut beforeShowAll;
+
+        // The filter, the legend's colours and the two switches, as one text: what Back compares.
+        private static string ShownState()
+        {
+            var text = new System.Text.StringBuilder(JsonUtility.ToJson(EventFilter.Current));
+            text.Append(EventDrawing.ShowTracks ? "|T" : "|t").Append(EventDrawing.ShowHits ? "H" : "h").Append(StageColours.ShowMissed ? "M" : "m");
+            foreach (Reconstructed quality in (Reconstructed[])Enum.GetValues(typeof(Reconstructed)))
+                text.Append(StageColours.Shows(quality) ? '1' : '0');
+            text.Append('|');
+            foreach (Segmented judged in (Segmented[])Enum.GetValues(typeof(Segmented)))
+                text.Append(StageColours.Shows(judged) ? '1' : '0');
+            return text.ToString();
+        }
+
+        /// <summary>Whether anything of the event is left out: by the filter, by the legend, or tracks or hits off.</summary>
+        internal static bool SomethingLeftOut => !EventFilter.Current.IsOpen || StageColours.AnyHidden || !EventDrawing.ShowTracks || !EventDrawing.ShowHits;
+
+        /// <summary>
+        /// Show all: nothing filtered out (the filter's settings kept, its switches all open), every colour of
+        /// the legend, tracks and hits. What was left out is kept for <see cref="Back"/>.
+        /// </summary>
+        internal static void ShowEverything()
+        {
+            var was = new LeftOut
+            {
+                Filter = JsonUtility.ToJson(EventFilter.Current), Tracks = EventDrawing.ShowTracks, Hits = EventDrawing.ShowHits, Missed = StageColours.ShowMissed,
+            };
+            foreach (Reconstructed quality in (Reconstructed[])Enum.GetValues(typeof(Reconstructed)))
+                if (!StageColours.Shows(quality)) was.Hidden.Add(quality);
+            foreach (Segmented judged in (Segmented[])Enum.GetValues(typeof(Segmented)))
+                if (!StageColours.Shows(judged)) was.HiddenJudged.Add(judged);
+            var open = new EventFilter();
+            JsonUtility.FromJsonOverwrite(was.Filter, open);
+            open.Positive = open.Negative = open.Neutral = true;
+            open.Generator = open.Simulation = open.Reconstruction = true;
+            open.PrimariesOnly = false;
+            open.HiddenPdg.Clear();
+            open.HiddenCollections.Clear();
+            open.Selection = string.Empty;
+            open.TimeWindow = false;
+            foreach (QuantityRange range in open.Ranges)
+                if (range != null) range.On = false;
+            EventFilter.Current = open;
+            StageColours.ShowAll();
+            EventDrawing.ShowTracks = true;
+            EventDrawing.ShowHits = true;
+            EventFilter.NotifyChanged();
+            SceneView.RepaintAll();
+            RootViewWindow.RepaintAll();
+            was.After = ShownState();
+            beforeShowAll = was;
+        }
+
+        /// <summary>Whether Back can leave out again what Show all brought back: until anything else changes what is drawn.</summary>
+        internal static bool CanGoBack
+        {
+            get
+            {
+                if (beforeShowAll == null) return false;
+                if (beforeShowAll.After == ShownState()) return true;
+                beforeShowAll = null;
+                return false;
+            }
+        }
+
+        /// <summary>Back: what was left out before Show all, left out again.</summary>
+        internal static void Back()
+        {
+            LeftOut was = beforeShowAll;
+            beforeShowAll = null;
+            if (was == null) return;
+            var filter = new EventFilter();
+            JsonUtility.FromJsonOverwrite(was.Filter, filter);
+            EventFilter.Current = filter;
+            foreach (Reconstructed quality in (Reconstructed[])Enum.GetValues(typeof(Reconstructed)))
+                StageColours.Show(quality, !was.Hidden.Contains(quality));
+            foreach (Segmented judged in (Segmented[])Enum.GetValues(typeof(Segmented)))
+                StageColours.Show(judged, !was.HiddenJudged.Contains(judged));
+            StageColours.ShowMissed = was.Missed;
+            EventDrawing.ShowTracks = was.Tracks;
+            EventDrawing.ShowHits = was.Hits;
+            EventFilter.NotifyChanged();
+            SceneView.RepaintAll();
+            RootViewWindow.RepaintAll();
+        }
+
+        // ---- Viewer > Events -------------------------------------------------------------------------------
+
+        /// <summary>How many events are picked, in both lists.</summary>
+        internal int PickedCount => (fileList.Picked?.Count ?? 0) + (gunList.Picked?.Count ?? 0);
+
+        /// <summary>The fired events picked in Viewer > Events, in the list's order.</summary>
+        internal List<Physics.Event> PickedFired()
+        {
+            var those = new List<Physics.Event>();
+            if (gunList.Picked == null) return those;
+            foreach (Physics.Event one in EventPlayer.Events)
+                if (gunList.Picked.Contains(one)) those.Add(one);
+            return those;
+        }
+
+        // The events kept are two lists, never mixed: what a file holds, read as it is, and what the particle
+        // gun fired (and Geant4 simulated here). The rows of one of them in the player's list.
         private List<int> Rows(bool ofTheGun, out IReadOnlyList<Physics.Event> kept)
         {
             kept = EventPlayer.Events;
@@ -84,125 +306,201 @@ namespace RootView.EditorTools
             return rows;
         }
 
-        private static bool Busy => FireRun.Running || Geant4Tools.Running || PodioTools.Reading || EventDisplayRun.Running || PodioWriter.Writing;
-
-        /// <summary>The event file's own list: Read for more of its entries, and the events read.</summary>
-        internal void FileList()
+        /// <summary>
+        /// Viewer > Events: the events kept, those read and those fired, each list under its own head (Replace,
+        /// Forget all); what can be done with the fired ones picked. A click on a row shows it; Ctrl or Cmd adds
+        /// or takes one, Shift a run, and the × of a picked row forgets all those picked.
+        /// </summary>
+        internal void EventsPage()
         {
-            List<int> rows = Rows(false, out IReadOnlyList<Physics.Event> kept);
-            string file = string.IsNullOrEmpty(PodioTools.File) ? null : System.IO.Path.GetFileName(PodioTools.File);
-            ListHead("Events read", rows.Count == 0 ? "none yet" : rows.Count.ToString(), "Events read from the file, as the file has them: its generation, its own simulation and its reconstruction. Nothing is run on them here.",
-                new GUIContent(readEvents > 1 ? $"Read {readEvents}" : "Read", file == null ? "No event file is chosen." : $"The next {readEvents} entr" + (readEvents == 1 ? "y" : "ies") + $" of {file}, as the file has them. They are played in " + Where.EventDisplay + "."),
-                !Busy && file != null && Toolchain.BridgeIsBuilt, () => FireFrom(1), rows, kept, false);
-            if (rows.Count > 0)
+            if (RootViewWindow.Everyday)
             {
-                EventTable(kept, rows, fileList);
-                PlayedThere();
+                if (EventPlayer.Events.Count == 0)
+                    PanelStyle.Note("No event yet: Read a file or Fire the gun, at the top.", "Read takes the next entries of the event file (" + Where.ViewerEventFile + "), as the file has them; Fire makes new events with the particle gun (" + Where.ViewerGun + ").");
+                else
+                {
+                    List<int> read = Rows(false, out IReadOnlyList<Physics.Event> kept);
+                    List<int> fired = Rows(true, out _);
+                    ListHead(false, read, kept);
+                    if (read.Count > 0) EventTable(kept, read, fileList, false);
+                    EditorGUILayout.Space(4);
+                    ListHead(true, fired, kept);
+                    if (fired.Count > 0)
+                    {
+                        EventTable(kept, fired, gunList, true);
+                        ActionRow(kept, fired);
+                    }
+                }
+            }
+            if (RootViewWindow.More)
+            {
+                SimulateTheRestRow();
+                StepLog(FireRun.Generation, 0);
+                StepLog(FireRun.Simulation, 1, false);
+                StepLog(FireRun.Reconstruction, 2, false);
+                LastGeant4Line();
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.FlexibleSpace();
+                    using (new EditorGUI.DisabledScope(fileList.Height <= 0f && gunList.Height <= 0f))
+                        if (GUILayout.Button(new GUIContent("Reset list heights", "Both lists as tall as their rows, up to eight, as at first (the grip under a list makes it taller or shorter)."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        {
+                            fileList.Height = 0f;
+                            gunList.Height = 0f;
+                        }
+                }
             }
         }
 
-        /// <summary>The particle gun's line: Fire, what it is aimed with, Replace, Forget all.</summary>
-        internal void GunHead()
-        {
-            List<int> rows = Rows(true, out IReadOnlyList<Physics.Event> kept);
-            ParticleInfo aimed = EventTools.Particle(pdg);
-            string simulated = FireRun.SimulationFrom.Here == GunSimulation ? "Geant4" : "no simulation";
-            string fires = Collisions.On ? Collisions.What : (aimed != null ? (count > 1 ? count + " × " : "") + aimed.Name : pdg.ToString()) + $" at {momentum:G3} GeV/c";
-            ListHead("Particle gun", fires + " · " + simulated, "Events the particle gun fires, and their simulation run here in the geometry and field shown (Geant4).",
-                new GUIContent(events > 1 ? $"Fire {events}" : "Fire", Collisions.On ? Collisions.Unavailable ?? "Another of the experiment's collisions" + (GunSimulation == FireRun.SimulationFrom.Here ? ", then through Geant4." : ", as generated: no simulation is asked for (" + Where.Geant4Simulation + ").") : aimed == null ? "The gun has no particle with that PDG code (" + Where.Geant4Gun + ")." : "New events from the particle gun" + (GunSimulation == FireRun.SimulationFrom.Here ? ", then through Geant4." : ", as generated: no simulation is asked for (" + Where.Geant4Simulation + ").")),
-                !Busy && (Collisions.On ? Collisions.Unavailable == null : aimed != null), () => FireFrom(0), rows, kept, true);
-        }
-
-        /// <summary>The events the particle gun fired.</summary>
-        internal void GunList()
-        {
-            List<int> rows = Rows(true, out IReadOnlyList<Physics.Event> kept);
-            if (rows.Count > 0)
-            {
-                EventTable(kept, rows, gunList);
-                PlayedThere();
-            }
-            else PanelStyle.Note("None yet: Fire, above.");
-        }
-
-        // A list shows an event in the Scene view; playing it, its colours and its filter are the Event Display's.
-        private static void PlayedThere()
+        // A list's head: READ or FIRED and how many, then Replace and Forget all of that list.
+        private void ListHead(bool ofTheGun, List<int> rows, IReadOnlyList<Physics.Event> kept)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                // the note gives way to the button: cut at its edge, all of it on pointing at it
-                var button = new GUIContent("Event Display…", Where.EventDisplay);
-                float buttonWidth = EditorStyles.miniButton.CalcSize(button).x;
-                PanelStyle.InlineNote(new GUIContent("A click shows an event; it plays in", "A click shows an event; it plays in " + Where.EventDisplay + ". Playing it, its colours and its filter are the Event Display's."),
-                    GUILayout.MinWidth(0), GUILayout.MaxWidth(Mathf.Max(0f, PanelStyle.LineWidth - buttonWidth - 8f)));
-                if (GUILayout.Button(button, EditorStyles.miniButton, GUILayout.Width(buttonWidth))) EventDisplayWindow.Open(EventDisplayWindow.Tab.Event);
+                string tip = ofTheGun
+                    ? "Events the particle gun fired (Fire, at the top), simulated here as " + Where.ViewerGun + " says. Simulate, Reconstruct and Write work on them."
+                    : "Events read from the event file (Read, at the top), as the file has them: its generation, its own simulation and its reconstruction. Nothing is run on them here.";
+                GUILayout.Label(new GUIContent((ofTheGun ? "FIRED" : "READ") + " · " + (rows.Count == 0 ? "none" : rows.Count.ToString("N0")), tip), EditorStyles.miniBoldLabel, GUILayout.ExpandWidth(false));
+                GUILayout.FlexibleSpace();
+                bool replace = GUILayout.Toggle(ofTheGun ? replaceOnFire : replaceOnRead, new GUIContent("Replace", "On: the events of the next " + (ofTheGun ? "Fire" : "Read") + " take the place of this list's. Off: they are added after them."), GUILayout.ExpandWidth(false));
+                if (ofTheGun) replaceOnFire = replace;
+                else replaceOnRead = replace;
+                using (new EditorGUI.DisabledScope(rows.Count == 0))
+                    if (PanelStyle.RowButton("Forget all", "Forget every event of this list."))
+                    {
+                        var those = new HashSet<Physics.Event>();
+                        foreach (int i in rows) those.Add(kept[i]);
+                        EventPlayer.Remove(those);
+                        (ofTheGun ? gunList : fileList).Picked.Clear();
+                        Shown();
+                    }
             }
         }
 
-        // What the gun's events are simulated by, whatever Fire last ran from.
-        private static FireRun.SimulationFrom GunSimulation =>
-            (FireRun.SimulationFrom)Mathf.Clamp(EventTools.FireSettings.Simulate, 0, 2) == FireRun.SimulationFrom.None ? FireRun.SimulationFrom.None : FireRun.SimulationFrom.Here;
+        // The events last written from the row, and which write that was: while they are still the ones it acts
+        // on and no other write came after, it says how the write went in place of which they are.
+        private static List<Physics.Event> writtenFromHere;
+        private static int writtenAt = -1;
 
-        // A list's line: its name and what it is of, its own button for more, Replace, and Forget all of that
-        // list; in a narrow window Replace and Forget all on a line of their own, under it.
-        private void ListHead(string title, string of, string tooltip, GUIContent more, bool can, System.Action fire, List<int> rows, IReadOnlyList<Physics.Event> kept, bool ofTheGun)
+        // What is done with fired events: those picked, or the one shown when it is fired and none is picked.
+        // Simulate (again) with Geant4, Reconstruct with the experiment's command, Write as an EDM4hep file.
+        private void ActionRow(IReadOnlyList<Physics.Event> kept, List<int> rows)
         {
+            var those = new List<Physics.Event>();
+            foreach (int i in rows)
+                if (gunList.Picked.Contains(kept[i])) those.Add(kept[i]);
+            bool picked = those.Count > 0;
+            if (!picked && EventPlayer.Index >= 0 && rows.Contains(EventPlayer.Index)) those.Add(kept[EventPlayer.Index]);
+            if (those.Count == 0)
+            {
+                PanelStyle.Note("Pick fired events, or show one, to simulate, reconstruct or write them.");
+                return;
+            }
+            string which = picked ? (those.Count == 1 ? "the one picked" : $"{those.Count} picked") : "the one shown";
+            string said = which, saidTip = which;
+            bool writeFailed = false;
+            if (writtenFromHere != null && PodioWriter.Writes == writtenAt && SameEvents(writtenFromHere, those) && !string.IsNullOrEmpty(PodioWriter.Status))
+            {
+                said = PodioWriter.Status;
+                writeFailed = !PodioWriter.Writing && PodioWriter.LastFailed;
+                saidTip = said + (PodioWriter.Writing ? "" : writeFailed ? "\n\nAlso said in " + Where.WriterEvents + "." : "\n\nThe file, to reveal or read back: " + Where.WriterEvents + ".");
+            }
+            string busy = BusyWith;
+            // Simulate: each of them through Geant4, in the geometry and field shown
+            string cannotSimulate = busy != null ? "Busy: " + busy : null;
+            bool again = true;
+            foreach (Physics.Event one in those)
+            {
+                cannotSimulate = cannotSimulate ?? FireRun.CannotSimulate(one);
+                if (CountOf(one, ItemKind.Particle, Stage.Simulation) + CountOf(one, ItemKind.Hit, Stage.Simulation) == 0) again = false;
+            }
+            // Reconstruct: one at a time, in an experiment's scene
+            EventDisplay display = EventDisplay.OfActiveScene();
+            string cannotReconstruct = display == null ? null
+                : busy != null ? "Busy: " + busy
+                : those.Count > 1 ? "One event at a time: pick one."
+                : EventDisplayRun.CannotReconstruct(those[0], display);
+            string cannotWrite = busy != null ? "Busy: " + busy : PodioWriter.Unavailable();
             bool narrow = PanelStyle.LineWidth < 360f;
-            EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(!can))
-                if (GUILayout.Button(more, GUILayout.Width(PanelStyle.ButtonWidth)))
-                {
-                    fire();
-                    EventDisplayWindow.ShowOnce();
-                    Shown();
-                }
-            GUILayout.Label(new GUIContent(title, tooltip), PanelStyle.HeaderStyle, GUILayout.ExpandWidth(false));
-            GUILayout.Label(new GUIContent(of, of + "\n\n" + tooltip), PanelStyle.Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(cannotSimulate != null))
+                    if (GUILayout.Button(new GUIContent(again ? "Simulate again" : "Simulate", cannotSimulate ?? "Through Geant4, in the geometry and field shown: " + which + ". A new simulation takes the place of the one an event holds, in its row."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    {
+                        Geant4Tools.Simulate(those);
+                        TopLine.Clear();
+                        GUIUtility.ExitGUI();
+                    }
+                if (display != null)
+                    using (new EditorGUI.DisabledScope(cannotReconstruct != null))
+                        if (GUILayout.Button(new GUIContent("Reconstruct", cannotReconstruct ?? "With the experiment's command (" + Where.ViewerExperiment + "), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n" + PodioWriter.NamesNote), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        {
+                            EventDisplayRun.Reconstruct(display, those[0]);
+                            TopLine.Clear();
+                            RootViewWindow.RepaintAll();
+                            GUIUtility.ExitGUI();
+                        }
+                using (new EditorGUI.DisabledScope(cannotWrite != null))
+                    if (GUILayout.Button(new GUIContent("Write…", cannotWrite ?? "As an EDM4hep file, for any EDM4hep reader: " + which + ". " + PodioWriter.NamesNote + " The file and how it went: " + Where.WriterEvents + "."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    {
+                        int before = PodioWriter.Writes;
+                        WriterWindow.WriteEvents(those); // a file asked for, then written: not if the dialog is cancelled
+                        if (PodioWriter.Writes != before)
+                        {
+                            writtenFromHere = new List<Physics.Event>(those);
+                            writtenAt = PodioWriter.Writes;
+                        }
+                        GUIUtility.ExitGUI();
+                    }
+                if (!narrow) StatusLine(said, writeFailed, saidTip);
+                else GUILayout.FlexibleSpace();
+            }
             if (narrow)
             {
-                EditorGUILayout.EndHorizontal();
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
+                if (writeFailed) PanelStyle.Warning(said, saidTip);
+                else PanelStyle.Note(said, saidTip);
             }
-            bool replace = GUILayout.Toggle(ofTheGun ? replaceOnFire : replaceOnRead, new GUIContent("Replace", "On: new events take the place of those of this list. Off: they are added after them."), GUILayout.ExpandWidth(false));
-            if (ofTheGun) replaceOnFire = replace;
-            else replaceOnRead = replace;
-            using (new EditorGUI.DisabledScope(rows.Count == 0))
-                if (PanelStyle.RowButton("Forget all", "Forget every event of this list."))
-                {
-                    var those = new HashSet<Physics.Event>();
-                    foreach (int i in rows) those.Add(kept[i]);
-                    EventPlayer.Remove(those);
-                    (ofTheGun ? gunList : fileList).Picked.Clear();
-                    Shown();
-                    GUIUtility.ExitGUI();
-                }
-            EditorGUILayout.EndHorizontal();
+            if (display != null && EventDisplayRun.OfAnEvent && !EventDisplayRun.Running && !EventDisplayRun.LastFailed && !string.IsNullOrEmpty(EventDisplayRun.Status))
+                PanelStyle.Note(EventDisplayRun.Status, string.IsNullOrEmpty(EventDisplayRun.StatusMore) ? null : EventDisplayRun.StatusMore);
         }
 
-        /// <summary>How the event is drawn, set once and seldom: stage colours, tail, tracks behind parts, hits, and the account of every hit.</summary>
-        public static void DrawingMore() => MoreDrawing(EventQueue.Current, EventTools.LayerOnDetector());
+        private static bool SameEvents(List<Physics.Event> a, List<Physics.Event> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (!ReferenceEquals(a[i], b[i])) return false;
+            return true;
+        }
 
         /// <summary>
-        /// How the event plays, set once and seldom: what happens at its end, whether going to another
-        /// event keeps the time, whether quiet stretches are skipped, and the pace.
+        /// How events play, set once and seldom (under the ▾ at the end of the play row): what happens at an
+        /// event's end, whether going to another keeps the time, whether quiet stretches are skipped, the
+        /// pace; in a narrow window the steps back and on too, which the play row has no room for.
         /// </summary>
         internal static void PlayingOptions(Physics.Event current)
         {
             bool playable = current != null && !current.IsEmpty && current.TimeMax > current.TimeMin;
             using (new EditorGUI.DisabledScope(!playable))
             {
+                if (PanelStyle.LineWidth < StepsWidth)
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        GUILayout.Label(new GUIContent("Step", "A fiftieth of the event, back or on."), GUILayout.Width(PanelStyle.NameWidth));
+                        if (GUILayout.Button(Icon("Animation.PrevKey", "A step back: a fiftieth of the event"), EditorStyles.miniButtonLeft, GUILayout.Width(30), GUILayout.Height(20))) { EventPlayer.Step(-0.02); SceneView.RepaintAll(); }
+                        if (GUILayout.Button(Icon("Animation.NextKey", "A step on: a fiftieth of the event"), EditorStyles.miniButtonRight, GUILayout.Width(30), GUILayout.Height(20))) { EventPlayer.Step(0.02); SceneView.RepaintAll(); }
+                        GUILayout.FlexibleSpace();
+                    }
                 // at the end: stop there, play it again, or the next event — one choice
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label(new GUIContent("At end", "What happens when the event has played to its end. (Attract mode plays the events at random whatever is set here.)"), GUILayout.Width(PanelStyle.NameWidth));
+                    GUILayout.Label(new GUIContent("At the end", "What happens when the event has played to its end. (Attract mode plays the events at random whatever is set here.)"), GUILayout.Width(PanelStyle.NameWidth));
                     using (new EditorGUILayout.VerticalScope())
                     {
                         var choices = new[]
                         {
                             new GUIContent("Stop", "Stop at the end, the event whole."),
                             new GUIContent("Loop", "Play this event again and again."),
-                            new GUIContent("Next", "Go on to the next event of the list; after the last, the first again."),
+                            new GUIContent("Next", "Go on to the next event of its list; after the last, the first again."),
                         };
                         int now = (int)EventPlayer.AtTheEnd, chosen = PanelStyle.Segmented(now, choices);
                         if (chosen != now) EventPlayer.AtTheEnd = (EventPlayer.EndAction)chosen;
@@ -213,7 +511,7 @@ namespace RootView.EditorTools
                     PanelStyle.Pill.Switch("Keep time", "Before, after or picking an event keeps the time into it.", EventPlayer.KeepTime, () => EventPlayer.KeepTime = !EventPlayer.KeepTime),
                     PanelStyle.Pill.Switch("Skip quiet", "Stretches where nothing new appears are not waited through, and once 99 % of the event has appeared the rest is shown at once. While things happen, the pace is the one set here.", EventPlayer.SkipQuiet, () => EventPlayer.SkipQuiet = !EventPlayer.SkipQuiet),
                     // lit while held: every event gone to is shown at its end, until Play, a step or a scrub
-                    PanelStyle.Pill.Switch("To end", "Every event at its end, whole: every track drawn, every hit shown — this one and any you go to next, until Play, a step or the slider.", EventPlayer.AtEnd, () => { EventPlayer.End(); SceneView.RepaintAll(); }),
+                    PanelStyle.Pill.Switch("End", "Every event at its end, whole: every track drawn, every hit shown — this one and any you go to next, until Play, a step or the slider.", EventPlayer.AtEnd, () => { EventPlayer.End(); SceneView.RepaintAll(); }),
                 });
                 // the slow-down: one number, how many milliseconds of play one nanosecond of the event takes
                 using (new EditorGUILayout.HorizontalScope())
@@ -234,6 +532,9 @@ namespace RootView.EditorTools
             }
         }
 
+        // Narrower than this, the play row leaves its steps back and on to the playing options.
+        private const float StepsWidth = 320f;
+
         // A length of play in a few characters: 0.4 s, 12 s, 3 min, 2.5 h.
         private static string Seconds(double seconds) =>
             seconds < 10 ? $"{seconds:0.#} s" : seconds < 120 ? $"{seconds:0} s" : seconds < 7200 ? $"{seconds / 60:0} min" : $"{seconds / 3600:0.#} h";
@@ -241,12 +542,14 @@ namespace RootView.EditorTools
         // What is set once and seldom: the tail, tracks seen through the detector, how hits are drawn,
         // and the account of every hit.
         private const string StageColoursPref = "RootView.StageColours";
+        private const string JudgeSegmentationPref = "RootView.JudgeSegmentation";
 
         [InitializeOnLoadMethod]
         private static void RecallStageColours()
         {
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             StageColours.On = EditorPrefs.GetBool(StageColoursPref, true);
+            StageColours.JudgeSegmentation = EditorPrefs.GetBool(JudgeSegmentationPref, true);
         }
 
         private static GUIStyle swatchOn, swatchOff;
@@ -261,29 +564,40 @@ namespace RootView.EditorTools
         }
 
         // A square of a colour and what it stands for, in a line of them: a click draws it or leaves it out
-        // (off: the square hollow, the words greyed). True when it was clicked.
-        private static bool Swatch(Color colour, string text, string tooltip, bool shown = true, bool ring = false)
+        // (off: the square hollow, the words greyed). Where a stage is drawn in a style's several colours,
+        // the square holds them side by side (four at most). None of it in the event shown: the square
+        // faint and the words greyed, the switch still there for the next event. True when it was clicked.
+        // A colour that is not a switch says what its click does (clickSays) in place of the switch's words.
+        private static bool Swatch(Color[] colours, string text, string tooltip, bool shown = true, bool ring = false, bool none = false, string clickSays = null)
         {
             SwatchStyles();
-            var content = new GUIContent(text, tooltip + (shown ? "\n\nClick: leave these out." : "\n\nLeft out. Click: draw them again."));
+            var content = new GUIContent(text, tooltip + (clickSays != null ? "\n\n" + clickSays : shown ? "\n\nClick: leave these out. Alt click: these alone." : "\n\nLeft out. Click: draw them again. Alt click: these alone."));
             Rect r = GUILayoutUtility.GetRect(content, swatchOn, GUILayout.ExpandWidth(false));
             var square = new Rect(r.x + 2f, r.y + Mathf.Round((r.height - 11f) * 0.5f), 11f, 11f);
             if (UnityEngine.Event.current.type == EventType.Repaint)
             {
-                Color c = shown ? colour : new Color(colour.r, colour.g, colour.b, 0.45f);
-                if (shown && !ring) EditorGUI.DrawRect(square, c);
-                else
+                int bands = colours == null ? 0 : Mathf.Min(colours.Length, 4);
+                for (int k = 0; k < Mathf.Max(bands, 1); k++)
                 {
-                    // hollow: left out; or, for what was missed, the ring it is drawn as
-                    EditorGUI.DrawRect(new Rect(square.x, square.y, square.width, 2f), c);
-                    EditorGUI.DrawRect(new Rect(square.x, square.yMax - 2f, square.width, 2f), c);
-                    EditorGUI.DrawRect(new Rect(square.x, square.y, 2f, square.height), c);
-                    EditorGUI.DrawRect(new Rect(square.xMax - 2f, square.y, 2f, square.height), c);
+                    Color colour = bands == 0 ? PanelStyle.Grey : colours[k];
+                    Color c = shown && !none ? new Color(colour.r, colour.g, colour.b, 1f) : new Color(colour.r, colour.g, colour.b, 0.45f);
+                    // its share of the square, left to right
+                    float from = Mathf.Round(square.width * k / Mathf.Max(bands, 1)), to = Mathf.Round(square.width * (k + 1) / Mathf.Max(bands, 1));
+                    var band = new Rect(square.x + from, square.y, to - from, square.height);
+                    if (shown && !ring) EditorGUI.DrawRect(band, c);
+                    else
+                    {
+                        // hollow: left out; or, for what was missed, the ring it is drawn as
+                        EditorGUI.DrawRect(new Rect(band.x, square.y, band.width, 2f), c);
+                        EditorGUI.DrawRect(new Rect(band.x, square.yMax - 2f, band.width, 2f), c);
+                        if (k == 0) EditorGUI.DrawRect(new Rect(square.x, square.y, 2f, square.height), c);
+                        if (k == Mathf.Max(bands, 1) - 1) EditorGUI.DrawRect(new Rect(square.xMax - 2f, square.y, 2f, square.height), c);
+                    }
                 }
                 if (r.Contains(UnityEngine.Event.current.mousePosition)) EditorGUI.DrawRect(r, new Color(1f, 1f, 1f, 0.06f));
             }
             EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
-            bool clicked = GUI.Button(r, content, shown ? swatchOn : swatchOff);
+            bool clicked = GUI.Button(r, content, shown && !none ? swatchOn : swatchOff);
             GUILayout.Space(4f);
             return clicked;
         }
@@ -343,9 +657,97 @@ namespace RootView.EditorTools
         private struct Chip
         {
             public Color Colour;
+            public Color[] Colours; // the several a style draws the stage in, in place of the one
             public string Text, Tooltip;
-            public bool Shown, Ring;
+            public bool Shown, Ring, None;
             public Action Click;
+            public Action<bool> Set; // drawn (true) or left out, whatever it is now: what an Alt click does to every colour
+            public string ClickSays; // a colour that is not a switch of what is drawn (the colouring's own): what its click does
+        }
+
+        // An Alt click on a colour: that colour alone; on the only one drawn, every colour again.
+        private static void Solo(List<Chip> chips, int k)
+        {
+            bool alone = chips[k].Shown;
+            for (int i = 0; i < chips.Count && alone; i++)
+                if (i != k && chips[i].Shown) alone = false;
+            for (int i = 0; i < chips.Count; i++) chips[i].Set?.Invoke(alone || i == k);
+            EventFilter.NotifyChanged();
+            SceneView.RepaintAll();
+        }
+
+        private static void SetStage(Stage stage, bool on)
+        {
+            EventFilter filter = EventFilter.Current;
+            if (stage == Stage.Generator) filter.Generator = on;
+            else if (stage == Stage.Simulation) filter.Simulation = on;
+            else filter.Reconstruction = on;
+        }
+
+        private static void SetQuality(Reconstructed quality, bool on)
+        {
+            if (on) EventFilter.Current.Reconstruction = true;
+            StageColours.Show(quality, on);
+        }
+
+        // The rules a style draws a stage with, named for a tooltip: "positive, negative, neutral".
+        private static string RuleNames(ParticleStyleTable style, Stage stage)
+        {
+            if (!string.IsNullOrEmpty(style.ColourBy)) return "by " + style.ColourBy + ", through " + RootPalette.Name;
+            var names = new List<string>();
+            foreach (StyleRule rule in style.Rules)
+                if (rule != null && rule.Visible && (!rule.OneStage || rule.Stage == stage)) names.Add(rule.Name);
+            return names.Count == 0 ? "one colour" : string.Join(", ", names);
+        }
+
+        // What an event holds of each stage — particles, hits, tracks, clusters — its particles by kind (for tooltips)
+        // and its names: its header and its items are set when the event is made, so each is worked out once for it —
+        // the rows that say them are drawn every frame while it plays. (Which particles are background can be set
+        // later: that line is said as it stands. The particles' names come from the particle table: once it is asked
+        // of the bridge again — the bridge built — the names are made again.)
+        private static readonly ItemKind[] Counted = { ItemKind.Particle, ItemKind.Hit, ItemKind.Track, ItemKind.Cluster };
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, int[]> counted = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, int[]>();
+        private static System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string> described, shortNames, lineNames;
+        private static int namedFrom = -1;
+
+        // The names as the particle table has them now.
+        private static void NamesOfTheTable()
+        {
+            int read = EventTools.ParticlesRead;
+            if (read == namedFrom && described != null) return;
+            namedFrom = read;
+            described = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
+            shortNames = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
+            lineNames = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
+        }
+
+        /// <summary>How many items of a kind the event holds at a stage.</summary>
+        internal static int CountOf(Physics.Event e, ItemKind kind, Stage stage)
+        {
+            if (e == null) return 0;
+            int k = Array.IndexOf(Counted, kind);
+            return k < 0 ? e.Count(kind, stage) : counted.GetValue(e, CountEach)[k * 3 + (int)stage];
+        }
+
+        /// <summary>How many particles, hits, tracks and clusters the event holds at a stage.</summary>
+        internal static int ItemsOf(Physics.Event e, Stage stage) =>
+            CountOf(e, ItemKind.Particle, stage) + CountOf(e, ItemKind.Hit, stage) + CountOf(e, ItemKind.Track, stage) + CountOf(e, ItemKind.Cluster, stage);
+
+        private static int[] CountEach(Physics.Event e)
+        {
+            var n = new int[Counted.Length * 3];
+            for (int k = 0; k < Counted.Length; k++)
+                for (int s = 0; s < 3; s++)
+                    n[k * 3 + s] = e.Count(Counted[k], (Stage)s);
+            return n;
+        }
+
+        private static bool Holds(Physics.Event e, Stage stage) => ItemsOf(e, stage) > 0;
+
+        private static string Described(Physics.Event e)
+        {
+            NamesOfTheTable();
+            return described.GetValue(e, Describe) + (e.HasBackground ? $"\n{e.BackgroundParticles:N0} of its particles are background, merged from other sources." : "");
         }
 
         /// <summary>
@@ -358,47 +760,105 @@ namespace RootView.EditorTools
             RecoQuality q = RecoQuality.Of(current);
             EventFilter filter = EventFilter.Current;
             string near = RecoQuality.GoodCm.ToString("0.#") + " cm", far = RecoQuality.FarCm.ToString("0.#") + " cm";
+            // The squares hold the colours the picture is drawn in. In the plain look: the particle style's own
+            // for what was simulated (and for what was generated, where white would take the picture away),
+            // or the simulation's one blue in an event whose reconstruction is held against it. (Under the
+            // outreach look the picture is its own: the squares stay the stages' key colours.)
+            bool plain = TrackLayer.StyleOverride == null;
+            ParticleStyleTable style = ParticleStyleTable.Current;
+            bool byQuantity = !string.IsNullOrEmpty(style.ColourBy);
+            bool key = StageColours.KeySimulation(q) && !byQuantity;
+            bool styleDraws = plain && !key; // what was simulated in the style's own colours
+            bool whiteGenerated = !plain || (q.HasSimulation && !byQuantity);
+            bool anyGenerated = Holds(current, Stage.Generator), anySimulated = Holds(current, Stage.Simulation), anyReconstructed = Holds(current, Stage.Reconstruction);
+            const string noneOfIt = " None in the event shown; the switch is for every event.";
             var chips = new List<Chip>
             {
-                new Chip { Colour = StageColours.Generated, Text = "generated", Tooltip = "What the generator made: the collision itself, before any detector. White, unless the event holds nothing else or the style colours by a quantity. A path is solid, and dashed beside the same particle's simulated track where both are drawn.", Shown = filter.Generator, Click = () => FlipStage(Stage.Generator) },
-                new Chip { Colour = StageColours.Simulated, Text = "simulated", Tooltip = "What the simulation made of it in the detector: in the particle style's own colours (" + Where.EventDisplayStyle + ").", Shown = filter.Simulation, Click = () => FlipStage(Stage.Simulation) },
+                new Chip
+                {
+                    Colour = StageColours.Generated, Colours = whiteGenerated ? null : StageColours.BandsOf(style, Stage.Generator), Text = anyGenerated ? "generated" : "generated: none",
+                    Tooltip = "What the generator made: the collision itself, before any detector. " +
+                              (whiteGenerated ? "White. " : "In the particle style's own colours (" + RuleNames(style, Stage.Generator) + "): the event holds nothing simulated, or the style colours by a quantity. ") +
+                              "A path is solid, and dashed beside the same particle's simulated track where both are drawn." + (anyGenerated ? "" : noneOfIt),
+                    Shown = filter.Generator, None = !anyGenerated, Click = () => FlipStage(Stage.Generator), Set = on => SetStage(Stage.Generator, on),
+                },
+                new Chip
+                {
+                    Colour = StageColours.Simulated, Colours = styleDraws ? StageColours.BandsOf(style, Stage.Simulation) : null, Text = anySimulated ? "simulated" : "simulated: none",
+                    Tooltip = "What the simulation made of it in the detector. " +
+                              (key ? "In this one blue while the event's reconstruction is held against it: the particle style's own colours would be taken for the reconstruction's. (An event with no reconstruction, or the stage colours off: the style's colours.)"
+                                  : styleDraws ? "In the particle style's own colours (" + RuleNames(style, Stage.Simulation) + "): " + Where.ViewerStyle + "."
+                                  : "In the look's own colours.") + (anySimulated ? "" : noneOfIt),
+                    Shown = filter.Simulation, None = !anySimulated, Click = () => FlipStage(Stage.Simulation), Set = on => SetStage(Stage.Simulation, on),
+                },
             };
             bool r = filter.Reconstruction;
+            // While the segmented hits are drawn by whether each was put in the right collision, they are counted and
+            // switched by those colours (SegmentationChips): the colours of how the reconstruction stands against the
+            // simulation count, and switch, what is left.
+            SegmentationQuality judged = plain && HitLayer.JudgesSegmentation(current) ? SegmentationQuality.Of(current) : null;
+            int Left(Reconstructed quality, int count) => judged != null ? count - judged.Holds(quality) : count;
+            string apart = judged != null && q.HitsCompared && judged.Right + judged.Shared + judged.Wrong + judged.NotJudged > 0
+                ? "\n\nThe hits a segmentation put in collisions or rejected are not counted here: they are drawn, counted and switched by whether each was put in the right collision."
+                : "";
             if (!q.Compared)
-                chips.Add(new Chip { Colour = StageColours.Good, Text = "reconstructed", Tooltip = "What the reconstruction concluded: its hits and tracks. This event holds no simulation to hold it against, so it is not judged.", Shown = r, Click = () => FlipStage(Stage.Reconstruction) });
+                chips.Add(new Chip
+                {
+                    Colour = StageColours.Good, Text = anyReconstructed ? "reconstructed" : "reconstructed: none",
+                    Tooltip = "What the reconstruction concluded: its hits and tracks. " + (!anyReconstructed ? "This event holds no reconstruction; the switch is for every event."
+                        : judged != null ? "This event holds no simulation to hold it against; its hits are drawn by its segmentation into collisions, held against the true collision its file gives each hit (the colours that follow)."
+                        : "This event holds no simulation to hold it against, so it is not judged."),
+                    Shown = r, None = !anyReconstructed, Click = () => FlipStage(Stage.Reconstruction), Set = on => SetStage(Stage.Reconstruction, on),
+                });
             else
             {
-                chips.Add(new Chip { Colour = StageColours.Good, Text = $"good {q.Good:N0}", Tooltip = "Reconstructed, and standing for one thing of the simulation. A hit: the same cell or the file's own links, else the hits of one particle within " + near + ". A track: the file links it to one particle." + Tracks(q, Reconstructed.Good), Shown = r && StageColours.Shows(Reconstructed.Good), Click = () => FlipQuality(Reconstructed.Good) });
-                chips.Add(new Chip { Colour = StageColours.Ambiguous, Text = $"ambiguous {q.Ambiguous:N0}", Tooltip = "Reconstructed, but it could stand for several things of the simulation. A hit: several particles' hits, or only near one (within " + far + "). A track: the file links it to several particles." + Tracks(q, Reconstructed.Ambiguous), Shown = r && StageColours.Shows(Reconstructed.Ambiguous), Click = () => FlipQuality(Reconstructed.Ambiguous) });
-                chips.Add(new Chip { Colour = StageColours.Wrong, Text = $"wrong {q.Wrong:N0}", Tooltip = "Reconstructed, and nothing of the simulation is there: a ghost, a wrong combination. A hit: the simulation left nothing within " + far + ", where other hits of its collection stand for something simulated. A track: the file links it to no particle, where it links other tracks of its collection." + Tracks(q, Reconstructed.Wrong), Shown = r && StageColours.Shows(Reconstructed.Wrong), Click = () => FlipQuality(Reconstructed.Wrong) });
-                if (q.Noise > 0)
-                    chips.Add(new Chip { Colour = StageColours.Noise, Text = $"noise {q.Noise:N0}", Tooltip = "Reconstructed hits with nothing simulated about them, in collections the experiment's event display says hold its detector's own noise: not a mistake of the reconstruction.", Shown = r && StageColours.Shows(Reconstructed.Noise), Click = () => FlipQuality(Reconstructed.Noise) });
-                if (q.NotJudged > 0)
-                    chips.Add(new Chip { Colour = StageColours.NotJudged, Text = $"not judged {q.NotJudged:N0}", Tooltip = "Reconstructed, with nothing in the file to hold it against the simulation, so neither good nor wrong. A hit: no hit of its collection stands for anything simulated (the file lacks that detector's simulation). A track: the file links no track of its collection to a particle." + Tracks(q, Reconstructed.Unknown), Shown = r && StageColours.Shows(Reconstructed.Unknown), Click = () => FlipQuality(Reconstructed.Unknown) });
+                chips.Add(new Chip { Colour = StageColours.Good, Text = $"good {Left(Reconstructed.Good, q.Good):N0}", Tooltip = "Reconstructed, and standing for one thing of the simulation. A hit: the same cell or the file's own links, else the hits of one particle within " + near + ". A track: the file links it to one particle." + Tracks(q, Reconstructed.Good) + apart, Shown = r && StageColours.Shows(Reconstructed.Good), Click = () => FlipQuality(Reconstructed.Good), Set = on => SetQuality(Reconstructed.Good, on) });
+                chips.Add(new Chip { Colour = StageColours.Ambiguous, Text = $"ambiguous {Left(Reconstructed.Ambiguous, q.Ambiguous):N0}", Tooltip = "Reconstructed, but it could stand for several things of the simulation. A hit: several particles' hits, or only near one (within " + far + "). A track: the file links it to several particles." + Tracks(q, Reconstructed.Ambiguous) + apart, Shown = r && StageColours.Shows(Reconstructed.Ambiguous), Click = () => FlipQuality(Reconstructed.Ambiguous), Set = on => SetQuality(Reconstructed.Ambiguous, on) });
+                chips.Add(new Chip { Colour = StageColours.Wrong, Text = $"wrong {Left(Reconstructed.Wrong, q.Wrong):N0}", Tooltip = "Reconstructed, and nothing of the simulation is there: a ghost, a wrong combination. A hit: the simulation left nothing within " + far + ", where other hits of its collection stand for something simulated. A track: the file links it to no particle, where it links other tracks of its collection." + Tracks(q, Reconstructed.Wrong) + apart, Shown = r && StageColours.Shows(Reconstructed.Wrong), Click = () => FlipQuality(Reconstructed.Wrong), Set = on => SetQuality(Reconstructed.Wrong, on) });
+                int noise = Left(Reconstructed.Noise, q.Noise), notJudged = Left(Reconstructed.Unknown, q.NotJudged);
+                if (noise > 0)
+                    chips.Add(new Chip { Colour = StageColours.Noise, Text = $"noise {noise:N0}", Tooltip = "Reconstructed hits with nothing simulated about them, in collections the experiment's event display says hold its detector's own noise: not a mistake of the reconstruction. Drawn smaller and fainter than the hits that are judged, and under them." + apart, Shown = r && StageColours.Shows(Reconstructed.Noise), Click = () => FlipQuality(Reconstructed.Noise), Set = on => SetQuality(Reconstructed.Noise, on) });
+                if (notJudged > 0)
+                    chips.Add(new Chip { Colour = StageColours.NotJudged, Text = $"not judged {notJudged:N0}", Tooltip = "Reconstructed, with nothing in the file to hold it against the simulation, so neither good nor wrong. A hit: no hit of its collection stands for anything simulated (the file lacks that detector's simulation). A track: the file links no track of its collection to a particle." + Tracks(q, Reconstructed.Unknown) + apart, Shown = r && StageColours.Shows(Reconstructed.Unknown), Click = () => FlipQuality(Reconstructed.Unknown), Set = on => SetQuality(Reconstructed.Unknown, on) });
                 // (a ring in the simulation's colour: what was missed is drawn open, in the simulation's colours)
-                chips.Add(new Chip { Colour = StageColours.Simulated, Text = $"missed {q.Missed:N0}", Tooltip = "Simulated, and nothing reconstructed stands for it: a hit drawn as a ring, a particle's path dashed, in the simulation's colours.", Shown = filter.Simulation && StageColours.ShowMissed, Ring = true, Click = FlipMissed });
+                chips.Add(new Chip
+                {
+                    Colour = StageColours.Simulated, Colours = styleDraws ? StageColours.BandsOf(style, Stage.Simulation) : null, Text = $"missed {q.Missed:N0}",
+                    Tooltip = "Simulated, and nothing reconstructed stands for it: a hit drawn as a ring, a particle's path " + (key ? "dotted, in the simulation's blue." : "dashed, in the simulation's colours."),
+                    Shown = filter.Simulation && StageColours.ShowMissed, Ring = true, Click = FlipMissed,
+                    Set = on =>
+                    {
+                        if (on) EventFilter.Current.Simulation = true;
+                        StageColours.ShowMissed = on;
+                    },
+                });
             }
             // what was merged into the event from other sources, beside the judged colours (before "missed")
             if (q.HasBackground)
             {
+                int reconstructedOfIt = Left(Reconstructed.Background, q.Background);
                 var background = new Chip
                 {
-                    Colour = StageColours.Background, Text = q.Compared ? $"background {q.Background:N0}" : "background",
+                    Colour = StageColours.Background, Text = q.Compared ? $"background {reconstructedOfIt:N0}" : "background",
                     Tooltip = $"What was merged into the event from other sources (beam gas, synchrotron radiation, other collisions): its {q.BackgroundParticles:N0} particles and {q.BackgroundHits:N0} simulated hits"
-                              + (q.Compared ? $", and the {q.Background:N0} reconstructed hits and tracks that stand only for it" : "") + ", drawn in this colour. Never counted as wrong or missed." + Tracks(q, Reconstructed.Background),
-                    Shown = StageColours.ShowBackground, Click = FlipBackground,
+                              + (q.Compared ? $", and the {reconstructedOfIt:N0} reconstructed hits and tracks that stand only for it" : "") + ", drawn in this colour. Never counted as wrong or missed." + Tracks(q, Reconstructed.Background) + apart,
+                    Shown = StageColours.ShowBackground, Click = FlipBackground, Set = on => StageColours.ShowBackground = on,
                 };
                 if (q.Compared) chips.Insert(chips.Count - 1, background);
                 else chips.Add(background);
             }
-            bool someOut = StageColours.AnyHidden || filter.StagesShown < 3;
-            var showAll = new GUIContent("All colours", "Every stage and every colour of the legend drawn again.");
+            // the reconstruction's segmentation into collisions held against the truth's, where the hits are drawn so
+            // (or could be): in the plain look, coloured by their particle
+            if (plain) SegmentationChips(current, chips);
+            // under the outreach look, the colours it draws the hits in by the collision the reconstruction put each in
+            else CollisionChips(current, chips);
             // as many on a line as the window's width takes
             SwatchStyles();
             float room = PanelStyle.LineWidth - 4f, used = 0f;
             EditorGUILayout.BeginHorizontal();
-            foreach (Chip chip in chips)
+            for (int k = 0; k < chips.Count; k++)
             {
+                Chip chip = chips[k];
                 float width = swatchOn.CalcSize(new GUIContent(chip.Text)).x + swatchOn.margin.horizontal + 4f; // its margins and the gap after it
                 if (used > 0f && used + width > room)
                 {
@@ -408,32 +868,168 @@ namespace RootView.EditorTools
                     used = 0f;
                 }
                 used += width;
-                if (Swatch(chip.Colour, chip.Text, chip.Tooltip, chip.Shown, chip.Ring)) chip.Click();
-            }
-            if (someOut)
-            {
-                if (used + EditorStyles.miniButton.CalcSize(showAll).x > room)
+                Color[] colours = chip.Colours != null && chip.Colours.Length > 0 ? chip.Colours : new[] { chip.Colour };
+                if (Swatch(colours, chip.Text, chip.Tooltip, chip.Shown, chip.Ring, chip.None, chip.ClickSays))
                 {
-                    GUILayout.FlexibleSpace();
-                    EditorGUILayout.EndHorizontal();
-                    EditorGUILayout.BeginHorizontal();
-                }
-                if (GUILayout.Button(showAll, EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
-                {
-                    StageColours.ShowAll();
-                    filter.Generator = filter.Simulation = filter.Reconstruction = true;
-                    EventFilter.NotifyChanged();
-                    SceneView.RepaintAll();
+                    if (UnityEngine.Event.current.alt && chip.Set != null) Solo(chips, k);
+                    else chip.Click();
+                    GUIUtility.ExitGUI();
                 }
             }
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
         }
 
+        // The segmented hits by whether they were put in the right collision, each colour a switch, and the switch
+        // between that and a colour per collision; nothing where no hit layer draws them so, nor could: another look,
+        // the hits coloured by their collection or energy, no segmentation, or no truth to hold it against.
+        private static void SegmentationChips(Physics.Event current, List<Chip> chips)
+        {
+            if (!HitLayer.JudgesSegmentation(current, orCould: true)) return;
+            SegmentationQuality s = SegmentationQuality.Of(current);
+            if (s == null) return;
+            bool file = s.FromTrueSlots; // held against the true collision the reconstruction's file gives each hit
+            string mapping = SlotsFound(s);
+            bool r = EventFilter.Current.Reconstruction;
+            if (!StageColours.JudgeSegmentation)
+            {
+                chips.Add(new Chip
+                {
+                    Colours = new[] { StageColours.Good, StageColours.Ambiguous, StageColours.Wrong }, Text = "right or wrong collision",
+                    Tooltip = "The reconstructed hits its segmentation put in collisions are drawn in a colour for each collision, grey for what it rejected. " +
+                              "Click: draw them green, orange or red by whether each was put in the right collision, held against " +
+                              (file ? "the true collision its file gives each hit." : "the ground truth's.") + mapping,
+                    Shown = false, ClickSays = "Click: right or wrong.", Click = FlipJudgeSegmentation,
+                });
+                return;
+            }
+            const string quiet = " What was rejected is drawn smaller and fainter, under what was kept in a collision.";
+            string ofNone = file ? "the file says they are of no collision of the event" : "they stand for no collision (nothing simulated, or only background)";
+            string rejectedRightly = s.RejectedRightly == 0 ? "" : $" {s.RejectedRightly:N0} of them were rejected, rightly: {ofNone}.";
+            string wrongly = (s.RejectedWrongly == 0 ? "" : $" {s.RejectedWrongly:N0} of them are a collision's and were rejected.")
+                             + (s.KeptWrongly == 0 ? "" : $" {s.KeptWrongly:N0} of them were kept in a collision, while {ofNone}.");
+            chips.Add(new Chip
+            {
+                Colour = StageColours.Good, Text = $"right collision {s.Right:N0}",
+                Tooltip = (file
+                              ? "Segmented hits put in their true collision, as the reconstruction's file gives it for each hit: the reconstruction's collision matched to the file's by the hits in common. Also a hit rejected that the file says is of no collision of the event."
+                              : "Segmented hits put in the collision they stand for: the reconstruction's collision matched to the ground truth's of the simulated hits they stand for. Also a hit rejected that stands for no collision.")
+                          + rejectedRightly + quiet + mapping,
+                Shown = r && StageColours.Shows(Segmented.Right), Click = () => FlipSegmented(Segmented.Right), Set = on => SetSegmented(Segmented.Right, on),
+            });
+            if (s.Shared > 0)
+                chips.Add(new Chip
+                {
+                    Colour = StageColours.Ambiguous, Text = $"shared {s.Shared:N0}",
+                    Tooltip = "Segmented hits that stand for several collisions at once (or a collision and the background): no one collision is right for them, wherever they were put.",
+                    Shown = r && StageColours.Shows(Segmented.Shared), Click = () => FlipSegmented(Segmented.Shared), Set = on => SetSegmented(Segmented.Shared, on),
+                });
+            chips.Add(new Chip
+            {
+                Colour = StageColours.Wrong, Text = $"wrong collision {s.Wrong:N0}",
+                Tooltip = (file
+                              ? "Segmented hits put in another collision than their true one (or in a collision matched to none of the file's), rejected while they are a collision's, or put in a collision while the file says they are of none of the event's."
+                              : "Segmented hits put in another collision than the one they stand for (or in a collision matched to none of the truth's), rejected while they are a collision's, or put in a collision while they stand for none.")
+                          + wrongly + quiet + mapping,
+                Shown = r && StageColours.Shows(Segmented.Wrong), Click = () => FlipSegmented(Segmented.Wrong), Set = on => SetSegmented(Segmented.Wrong, on),
+            });
+            // with nothing simulated to hold them against, the hits the segmentation did not score go with these (HitLayer)
+            int notScored = s.NotScoredNotJudged ? s.NotScored : 0, notJudged = s.NotJudged + notScored;
+            if (notJudged > 0)
+            {
+                // what the chip holds, said of each part it has: segmented hits not judged, hits not scored
+                const string unscored = "reconstructed hits the segmentation did not score: with nothing simulated to hold them against, nothing judges them.";
+                string segmentedOnes = file
+                    ? "Segmented hits the file gives no true collision for: nothing to judge their collision by."
+                    : "Segmented hits with nothing to judge their collision by: their collection holds nothing to hold them against, or they stand for a particle whose collision the truth does not say (it could be any collision's).";
+                chips.Add(new Chip
+                {
+                    Colour = StageColours.NotJudged, Text = $"collision not judged {notJudged:N0}",
+                    Tooltip = s.NotJudged == 0 ? "The " + unscored : segmentedOnes + (notScored == 0 ? "" : $" Also the {notScored:N0} " + unscored) + quiet,
+                    Shown = r && StageColours.Shows(Segmented.Unknown), Click = () => FlipSegmented(Segmented.Unknown), Set = on => SetSegmented(Segmented.Unknown, on),
+                });
+            }
+            chips.Add(new Chip
+            {
+                Colours = HitLayer.SlotColours, Text = "by collision",
+                Tooltip = "Click: draw the segmented hits in a colour for each collision the reconstruction put them in, grey for what it rejected, as the outreach look does: not right or wrong.",
+                Shown = false, ClickSays = "Click: by collision.", Click = FlipJudgeSegmentation,
+            });
+        }
+
+        // The outreach look's colours of the collisions a reconstruction separated the hits into, as its caption says them
+        // (OutreachDisplay.CollisionColours), each with how many hits it holds. They are the look's own colouring, not a
+        // switch of what is drawn: a click opens the look's settings.
+        private static void CollisionChips(Physics.Event current, List<Chip> chips)
+        {
+            List<OutreachDisplay.CollisionColour> colours = OutreachDisplay.CollisionColours(current);
+            if (colours.Count == 0) return;
+            OutreachDisplay display = OutreachDisplay.Current;
+            bool clean = display != null && display.On && display.Look.Majestic && OutreachDisplay.MeasuredOnly(current);
+            string by = Verdict.Of(current)?.By ?? string.Empty;
+            string maker = by.Length > 0 ? "the " + by : "the reconstruction";
+            foreach (OutreachDisplay.CollisionColour c in colours)
+            {
+                string which = c.Slot == 1 ? "first" : c.Slot == 2 ? "second" : c.Name == "3+" ? "third or a later" : "third";
+                chips.Add(new Chip
+                {
+                    Colour = c.Colour, Text = (c.Slot == 0 ? "rejected" : "collision " + c.Name) + $" {c.Hits:N0}",
+                    Tooltip = c.Slot == 0
+                        ? $"Reconstructed hits {maker} rejected: in none of the collisions it separated the event into. Drawn grey" + (clean ? ", smaller and fainter, under the rest; what it did not score is left out of the clean collision." : ".")
+                        : $"Reconstructed hits {maker} put in its {which} collision, and the calorimeter towers they make, drawn in this colour.",
+                    Shown = true, ClickSays = "Click: the outreach look's settings.", Click = () => RootWindow.Open(RootWindow.Section.Outreach),
+                });
+            }
+        }
+
+        // "\n\nThe reconstruction's collisions, matched by the most hits in common to the ground truth's: its 1 is the
+        // truth's 2 (upsilon); its 2 is none of the truth's.", for a tooltip. Held against the true collisions its file
+        // gives: "… matched by the most hits in common to the true ones its file gives: its 2 is the truth's 1.", numbers
+        // alone (the file names no process).
+        private static string SlotsFound(SegmentationQuality s)
+        {
+            if (s.Slots.Count == 0) return string.Empty;
+            var said = new List<string>();
+            foreach (int slot in s.Slots)
+            {
+                int c = s.CollisionOfSlot(slot);
+                string process = s.ProcessOfSlot(slot);
+                said.Add(c == 0 ? $"its {slot} is none of the truth's" : $"its {slot} is the truth's {c}" + (process.Length > 0 ? " (" + process + ")" : ""));
+            }
+            return "\n\nThe reconstruction's collisions, matched by the most hits in common to " + (s.FromTrueSlots ? "the true ones its file gives" : "the ground truth's") + ": " + string.Join("; ", said) + ".";
+        }
+
+        private static void FlipJudgeSegmentation()
+        {
+            StageColours.JudgeSegmentation = !StageColours.JudgeSegmentation;
+            EditorPrefs.SetBool(JudgeSegmentationPref, StageColours.JudgeSegmentation);
+            SceneView.RepaintAll();
+        }
+
+        private static void FlipSegmented(Segmented judged)
+        {
+            EventFilter filter = EventFilter.Current;
+            if (!filter.Reconstruction)
+            {
+                // drawn off because its stage is off: the click draws this colour, stage and all
+                filter.Reconstruction = true;
+                StageColours.Show(judged, true);
+                EventFilter.NotifyChanged();
+            }
+            else StageColours.Show(judged, !StageColours.Shows(judged));
+            SceneView.RepaintAll();
+        }
+
+        private static void SetSegmented(Segmented judged, bool on)
+        {
+            if (on) EventFilter.Current.Reconstruction = true;
+            StageColours.Show(judged, on);
+        }
+
         // The stages told apart by colour: the switch, and what each colour says of the event shown.
         private static void StageColoursRow(Physics.Event current)
         {
-            bool on = EditorGUILayout.Toggle(new GUIContent("Stage colours", "Tell the three stages apart whatever the particle style: generated in white, simulated in the style's colours, reconstructed hits and tracks by how they stand against the simulation of the same event. Off: every stage in the style's colours."), StageColours.On);
+            bool on = EditorGUILayout.Toggle(new GUIContent("Stage colours", "Tell the three stages apart whatever the particle style: generated in white, simulated in the style's colours, reconstructed hits and tracks by how they stand against the simulation of the same event — and there what was simulated in one blue, since the style's red and green would be taken for the reconstruction's. Off: every stage in the style's colours."), StageColours.On);
             if (on != StageColours.On)
             {
                 StageColours.On = on;
@@ -452,28 +1048,32 @@ namespace RootView.EditorTools
             else StagesRow(current);
         }
 
-        /// <summary>What of the event is drawn besides its stages: tracks, hits, outside the detector, collections.</summary>
-        public static void ShowSwitches() => ShowRow(EventQueue.Current, EventTools.LayerOnDetector());
+        /// <summary>What of the event is drawn besides its stages: tracks, hits, collections; Show all, or Back.</summary>
+        public static void ShowSwitches() => ShowRow(EventQueue.Current);
 
-        private static void MoreDrawing(Physics.Event current, TrackLayer layer)
+        // How much of each track is drawn behind its particle, and how tracks show through the detector's parts;
+        // with no detector shown, why these cannot be set.
+        private static void TrackRows(TrackLayer layer)
         {
-            PanelStyle.Header("Drawing", "How the event is drawn, whatever the particle style below.");
-            StageColoursRow(current);
-            if (layer != null)
+            if (layer == null)
             {
-                EditorGUI.BeginChangeCheck();
-                float tail = EditorGUILayout.Slider(new GUIContent("Tail", "Only the last part of each track is drawn, fading behind its particle: this fraction of the event. 0: the whole track stays."), layer.Tail, 0f, 1f);
-                int percent = EditorGUILayout.IntSlider(new GUIContent("Behind parts (%)", "How opaque a track is drawn where a part of the detector is in front of it: 0 % hidden, 100 % as bright as in the open."), Mathf.RoundToInt(layer.HiddenOpacity * 100f), 0, 100);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    layer.Tail = tail;
-                    layer.HiddenOpacity = percent / 100f;
-                    SceneView.RepaintAll();
-                }
+                NoDetector("No detector is shown: tracks are drawn in one.");
+                return;
             }
-            else NoDetector("No detector is shown: tracks are drawn in one.");
-            HitsSection(current);
-            // where every hit of the event went, in one note: nothing is hidden without saying so
+            EditorGUI.BeginChangeCheck();
+            float tail = EditorGUILayout.Slider(new GUIContent("Tail", "Only the last part of each track is drawn, fading behind its particle: this fraction of the event. 0: the whole track stays."), layer.Tail, 0f, 1f);
+            int percent = EditorGUILayout.IntSlider(new GUIContent("Behind parts (%)", "How opaque a track is drawn where a part of the detector is in front of it: 0 % hidden, 100 % as bright as in the open."), Mathf.RoundToInt(layer.HiddenOpacity * 100f), 0, 100);
+            if (EditorGUI.EndChangeCheck())
+            {
+                layer.Tail = tail;
+                layer.HiddenOpacity = percent / 100f;
+                SceneView.RepaintAll();
+            }
+        }
+
+        // Where every hit of the event went, in one note: nothing is hidden without saying so.
+        private static void HitsAccount(Physics.Event current, TrackLayer layer)
+        {
             HitLayer hits = EventTools.HitsOnDetector();
             if (hits != null && hits.Hits + hits.Filtered + hits.InNoPart + hits.InPassive > 0)
                 PanelStyle.Note($"Hits: {current.Hits.Count:N0} in the event, in {current.Collections.Count} collections; {hits.Hits:N0} drawn, {hits.Reached:N0} of them reached by the clock" +
@@ -483,13 +1083,54 @@ namespace RootView.EditorTools
                     (layer != null && layer.Outside > 0 ? $". Tracks cut at the detector: {layer.Outside}" : ""));
         }
 
+        /// <summary>
+        /// The detector's own opacity, luminosity and saturation: the plain look's. (The outreach look has its
+        /// own, set with it; while it is on these rows wait, and say so.)
+        /// </summary>
+        public static void DetectorLook()
+        {
+            DetectorRenderer detector = DetectorImport.Shown;
+            if (detector == null) return;
+            bool lookOn = detector.LookStandsIn;
+            using (new EditorGUI.DisabledScope(lookOn))
+            {
+                EditorGUI.BeginChangeCheck();
+                float opacity = EditorGUILayout.Slider(new GUIContent("Detector opacity", "How much of the detector shows against what is behind it. 0: none of it, only what happens in it. 0.5: as it is made. 1: nothing shows through it or through its tracks and hits; for a picture saved without its background."), detector.Opacity, 0f, 1f);
+                float luminosity = EditorGUILayout.Slider(new GUIContent("Luminosity", "How light the detector is: 1 as its colours and its lighting make it, more for a lighter detector, less for a darker one."), detector.Luminosity, 0f, 4f);
+                float saturation = EditorGUILayout.Slider(new GUIContent("Saturation", "How much colour the detector has: 1 as it is, 0 grey, more for stronger colours."), detector.Saturation, 0f, 2f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(detector, "Detector opacity, luminosity, saturation");
+                    detector.Opacity = opacity;
+                    detector.Luminosity = luminosity;
+                    detector.Saturation = saturation;
+                    EditorUtility.SetDirty(detector);
+                    SceneView.RepaintAll();
+                }
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                // wrapped in what the row leaves it: one line of it would set the page's width (and cut every row's right end)
+                if (lookOn) GUILayout.Label(new GUIContent("The outreach look is on: it draws the detector with its own.", "These three are the detector's without the look. The look's own are set with it (" + Where.ViewerOutreach + ")."), PanelStyle.NoteStyle, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+                else GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(lookOn || detector.GradeIsAsMade))
+                    if (GUILayout.Button(new GUIContent("As made", "Opacity 0.5, luminosity 1, saturation 1: the detector as its colours and its lighting make it."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    {
+                        Undo.RecordObject(detector, "Detector as made");
+                        detector.GradeAsMade();
+                        EditorUtility.SetDirty(detector);
+                        SceneView.RepaintAll();
+                    }
+            }
+        }
+
         /// <summary>No detector is shown: said in a line, with the way to open a geometry.</summary>
         internal static void NoDetector(string said)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
                 PanelStyle.Warning(said);
-                if (PanelStyle.RowButton("Geometry…", Where.ViewerGeometry)) RootWindow.Open(RootWindow.Tab.Geometry);
+                if (PanelStyle.RowButton("Geometry…", Where.ViewerGeometry)) RootWindow.Open(RootWindow.Section.Geometry);
             }
         }
 
@@ -499,21 +1140,30 @@ namespace RootView.EditorTools
             GUIUtility.ExitGUI(); // the list this was drawn from has changed
         }
 
-        // What of the event is drawn: tracks, hits, what lies outside the detector, hits in passive
-        // material; and which collections.
-        private static void ShowRow(Physics.Event current, TrackLayer layer)
+        // What of the event is drawn: tracks, hits, which collections; and, while anything is left out, Show all
+        // (after it, Back, until anything else changes).
+        private static void ShowRow(Physics.Event current)
         {
             EventFilter filter = EventFilter.Current;
-            HitLayer hits = EventTools.HitsOnDetector();
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("Tracks", "The tracks, the incoming beams among them.", EventDrawing.ShowTracks, () => { EventDrawing.ShowTracks = !EventDrawing.ShowTracks; SceneView.RepaintAll(); }),
-                PanelStyle.Pill.Switch("Hits", "The hits. (Calorimeter towers, made of hits, are the outreach display's own switch.)", EventDrawing.ShowHits, () => { EventDrawing.ShowHits = !EventDrawing.ShowHits; SceneView.RepaintAll(); }),
-                PanelStyle.Pill.Switch("Outside detector", "What a simulation follows beyond the detector — escaping muons, neutrons, photons, through the world's air for tens of metres — and the energy it leaves there. Nothing measures it. Off: tracks end at the detector's box, hits in no part are left out; on: all of it, those hits grey.", EventDrawing.OutsideDetector, () => { EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector; SceneView.RepaintAll(); }),
-                PanelStyle.Pill.Switch("Passive material", "Hits in parts that hold no sensitive detector (magnets, beam pipe, supports). A simulation that scores every volume, as RootView's Geant4 run does, leaves most of the energy there; no detector measures it.", EventDrawing.PassiveMaterial, () => { EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial; SceneView.RepaintAll(); }),
+                PanelStyle.Pill.Switch("Tracks", "The tracks, the incoming beams among them.", EventDrawing.ShowTracks, () => { EventDrawing.ShowTracks = !EventDrawing.ShowTracks; SceneView.RepaintAll(); GUIUtility.ExitGUI(); }),
+                PanelStyle.Pill.Switch("Hits", "The hits. (Calorimeter towers, made of hits, are the outreach look's own switch.)", EventDrawing.ShowHits, () => { EventDrawing.ShowHits = !EventDrawing.ShowHits; SceneView.RepaintAll(); GUIUtility.ExitGUI(); }),
                 PanelStyle.Pill.MenuButton(filter.HiddenCollections.Count == 0 ? "All collections" : $"{filter.HiddenCollections.Count} collections hidden", "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in.", () => CollectionMenu.Of(current, filter).ShowAsContext(), !current.IsEmpty),
             };
+            if (CanGoBack) pills.Add(PanelStyle.Pill.Switch("Back", "What was left out before Show all, left out again.", false, () => { Back(); GUIUtility.ExitGUI(); }));
+            else if (SomethingLeftOut) pills.Add(PanelStyle.Pill.Switch("Show all", ShowAllTip, false, () => { ShowEverything(); GUIUtility.ExitGUI(); }));
             PanelStyle.Pills(new GUIContent("Show", "What of the event is drawn."), pills);
+        }
+
+        /// <summary>What lies outside the detector, and hits in passive material: drawn too, or left out (Viewer > Filter).</summary>
+        internal static void OutsideAndPassiveRow()
+        {
+            PanelStyle.Pills(new GUIContent("Show too", "What no detector measures, drawn or left out."), new List<PanelStyle.Pill>
+            {
+                PanelStyle.Pill.Switch("Outside detector", "What a simulation follows beyond the detector — escaping muons, neutrons, photons, through the world's air for tens of metres — and the energy it leaves there. Nothing measures it. Off: tracks end at the detector's box, hits in no part are left out; on: all of it, those hits grey.", EventDrawing.OutsideDetector, () => { EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector; SceneView.RepaintAll(); }),
+                PanelStyle.Pill.Switch("Passive material", "Hits in parts that hold no sensitive detector (magnets, beam pipe, supports). A simulation that scores every volume, as RootView's Geant4 run does, leaves most of the energy there; no detector measures it.", EventDrawing.PassiveMaterial, () => { EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial; SceneView.RepaintAll(); }),
+            });
         }
 
         // The three stages, with what the event holds of each; the same switches as the player bar's.
@@ -525,10 +1175,9 @@ namespace RootView.EditorTools
             {
                 Stage mine = stage;
                 bool on = filter.Passes(stage);
-                int particles = current.Count(ItemKind.Particle, stage), hits = current.Count(ItemKind.Hit, stage), tracks = current.Count(ItemKind.Track, stage);
+                int particles = CountOf(current, ItemKind.Particle, stage), hits = CountOf(current, ItemKind.Hit, stage), tracks = CountOf(current, ItemKind.Track, stage);
                 bool any = particles + hits + tracks > 0;
-                string colour = stage == Stage.Generator ? "Drawn grey." : stage == Stage.Simulation ? "Drawn in the particle style's colours; what the reconstruction missed open (a ring, a dashed path)." : "Drawn green where it stands for one thing of the simulation, orange where that is ambiguous, red where nothing of the simulation is there.";
-                string holds = (any ? $"{particles:N0} particles, {hits:N0} hits" + (tracks > 0 ? $", {tracks:N0} tracks" : "") : "Nothing in the event shown; the switch is for every event.") + (StageColours.On ? "\n\n" + colour : "");
+                string holds = (any ? $"{particles:N0} particles, {hits:N0} hits" + (tracks > 0 ? $", {tracks:N0} tracks" : "") : "Nothing in the event shown; the switch is for every event.") + (StageColours.On ? "" : "\n\nDrawn in the particle style's colours: the stages are not told apart by colour (Stage colours, under Style).");
                 pills.Add(PanelStyle.Pill.Switch(stage.ToString(), holds, on, () =>
                 {
                     if (mine == Stage.Generator) filter.Generator = !on;
@@ -583,7 +1232,7 @@ namespace RootView.EditorTools
         // holds, particles, hits, and × to forget it. A click shows one. Up to eight rows before it
         // scrolls (the grip beneath gives it more or less room); the one shown is kept in sight when
         // another is shown or more are added.
-        private void EventTable(IReadOnlyList<Physics.Event> kept, List<int> rows, ListState list)
+        private void EventTable(IReadOnlyList<Physics.Event> kept, List<int> rows, ListState list, bool fired)
         {
             if (list.Picked == null) list.Picked = new HashSet<Physics.Event>(); // (not serialized: gone after a reload)
             HashSet<Physics.Event> picked = list.Picked;
@@ -599,14 +1248,17 @@ namespace RootView.EditorTools
             bool narrow = EditorGUIUtility.currentViewWidth < 400f;
             // the counts' columns as wide as their widest count, and a gap before it, so that two never run together
             int mostParticles = 0, mostHits = 0;
+            long mostEntry = 0;
             foreach (int i in rows)
             {
                 mostParticles = Mathf.Max(mostParticles, kept[i].Particles.Count);
                 mostHits = Mathf.Max(mostHits, kept[i].Hits.Count);
+                mostEntry = Math.Max(mostEntry, kept[i].Header.Entry);
             }
             const float Gap = 8f;
             float Wide(int most) => cellRight.CalcSize(new GUIContent(most.ToString("N0"))).x + Gap;
-            float Index = narrow ? 20f : 30f, Particles = Mathf.Max(narrow ? 40f : 70f, Wide(mostParticles)), HitsWidth = Mathf.Max(narrow ? 40f : 62f, Wide(mostHits));
+            // the first column: the row in its list (fired), or the file's own entry (read), as wide as the largest
+            float Index = fired ? (narrow ? 20f : 30f) : Mathf.Max(narrow ? 30f : 38f, cellIndex.CalcSize(new GUIContent(mostEntry.ToString())).x + 4f), Particles = Mathf.Max(narrow ? 40f : 70f, Wide(mostParticles)), HitsWidth = Mathf.Max(narrow ? 40f : 62f, Wide(mostHits));
             const float Badges = 54f, Forget = 20f;
             // the columns, right to left, within a row's rect
             void Columns(Rect r, out Rect index, out Rect name, out Rect stages, out Rect particles, out Rect hits, out Rect forget)
@@ -623,8 +1275,8 @@ namespace RootView.EditorTools
             Rect head = EditorGUILayout.GetControlRect(false, HeaderHeight);
             head.xMin += 4f; head.xMax -= 4f + 14f; // the box's edge and its scrollbar
             Columns(head, out Rect hIndex, out Rect hName, out Rect hStages, out Rect hParticles, out Rect hHits, out _);
-            GUI.Label(hIndex, "#", PanelStyle.ColumnTitleRight);
-            GUI.Label(hName, "Event", PanelStyle.ColumnTitle);
+            GUI.Label(hIndex, fired ? new GUIContent("#", "The row in the list.") : new GUIContent(narrow ? "Ent." : "Entry", "The file's own entry: what Read took."), PanelStyle.ColumnTitleRight);
+            GUI.Label(hName, new GUIContent("Event", fired ? "What was fired, and what simulated it." : "What the file says of the event besides its name (the file's is the list's): its source, else its process."), PanelStyle.ColumnTitle);
             GUI.Label(hStages, new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds."), PanelStyle.ColumnTitle);
             GUI.Label(hParticles, new GUIContent(narrow ? "Part." : "Particles", "Particles"), PanelStyle.ColumnTitleRight);
             GUI.Label(hHits, "Hits", PanelStyle.ColumnTitleRight);
@@ -668,15 +1320,15 @@ namespace RootView.EditorTools
                     else if (r.Contains(e.mousePosition)) EditorGUI.DrawRect(r, hover);
                     else if (row % 2 == 1) EditorGUI.DrawRect(r, stripe);
                 }
-                GUI.Label(index, (row + 1).ToString(), cellIndex);
-                GUI.Label(name, new GUIContent(EventName(one), Describe(one)), isShown ? cellBold : cell);
+                GUI.Label(index, fired ? (row + 1).ToString() : one.Header.Entry.ToString(), cellIndex);
+                GUI.Label(name, new GUIContent(ShortName(one), Described(one)), isShown ? cellBold : cell);
                 // a badge per stage: lit in the stage's colour when the event holds some of it
                 float x = stages.x;
                 foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
                 {
                     var b = new Rect(x, r.y + 3f, 16f, r.height - 6f);
                     x += 19f;
-                    int n = one.Count(ItemKind.Particle, stage) + one.Count(ItemKind.Hit, stage) + one.Count(ItemKind.Track, stage) + one.Count(ItemKind.Cluster, stage);
+                    int n = ItemsOf(one, stage);
                     // a reconstruction beside a simulation run here is not that simulation's: said, not passed over
                     bool apart = stage == Stage.Reconstruction && n > 0 && (one.Header.Source ?? string.Empty).Contains(" + ") && !EventDisplayRun.IsReconstructedHere(one);
                     string letter = stage == Stage.Generator ? "G" : stage == Stage.Simulation ? "S" : "R";
@@ -687,41 +1339,15 @@ namespace RootView.EditorTools
                     }
                     Color was = GUI.contentColor;
                     GUI.contentColor = n > 0 ? Color.white : new Color(1f, 1f, 1f, 0.3f);
-                    string holds = $"{stage}: " + (n > 0 ? $"{one.Count(ItemKind.Particle, stage):N0} particles, {one.Count(ItemKind.Hit, stage):N0} hits" : "none");
-                    if (stage == Stage.Simulation)
-                    {
-                        // the one stage RootView runs itself: a click simulates the event (again) in the geometry and field shown
-                        string cannot = FireRun.CannotSimulate(one);
-                        bool can = cannot == null && !Geant4Tools.Running;
-                        string tip = holds + "\n\n" + (can ? (n > 0 ? "Click: simulate the gun's event again in the geometry and field shown (Geant4); the new simulation takes the place of this one, in this row." : "Click: simulate it in the geometry and field shown (Geant4).")
-                            : Geant4Tools.Running ? "Geant4 is running." : cannot);
-                        GUI.Label(b, new GUIContent(letter, tip), badge);
-                        if (can) EditorGUIUtility.AddCursorRect(b, MouseCursor.Link);
-                        if (can && e.type == EventType.MouseDown && e.button == 0 && b.Contains(e.mousePosition))
-                        {
-                            e.Use();
-                            Geant4Tools.Simulate(new[] { one });
-                        }
-                    }
-                    else if (stage == Stage.Reconstruction && FireRun.OfTheGun(one))
-                    {
-                        // an event of the gun simulated here: a click reconstructs it with the experiment's command
-                        string cannot = EventDisplayRun.CannotReconstruct(one, EventDisplay.OfActiveScene());
-                        bool can = cannot == null && !Busy;
-                        string tip = holds + "\n\n" + (can
-                            ? (n > 0 && !apart ? "Click: reconstruct it again" : "Click: reconstruct it") + " with the experiment's command (" + Where.EventDisplaySetup + "), on this event written as an EDM4hep file; the result takes its place, in this row.\n\n" + PodioWriter.NamesNote
-                            : cannot ?? (EventDisplayRun.Running ? "A reconstruction is running." : "Something else is running."));
-                        if (apart) tip += "\n\nThe reconstruction it holds is not this simulation's: it came with the file, and this event was simulated again here.";
-                        GUI.Label(b, new GUIContent(letter, tip), badge);
-                        if (can) EditorGUIUtility.AddCursorRect(b, MouseCursor.Link);
-                        if (can && e.type == EventType.MouseDown && e.button == 0 && b.Contains(e.mousePosition))
-                        {
-                            e.Use();
-                            EventDisplayRun.Reconstruct(EventDisplay.OfActiveScene(), one);
-                            RootViewWindow.RepaintAll();
-                        }
-                    }
-                    else GUI.Label(b, new GUIContent(letter, holds + (stage == Stage.Reconstruction ? (apart ? "\n\nNot this simulation's: it was made from the file's own simulation, and this event was simulated again here. Read the entry again to have the three together." : "\n\nAn experiment's own algorithms, not run here: it comes with an event file, beside the file's own simulation.") : "")), badge);
+                    string holds = $"{stage}: " + (n > 0 ? $"{CountOf(one, ItemKind.Particle, stage):N0} particles, {CountOf(one, ItemKind.Hit, stage):N0} hits" : "none");
+                    // what the event holds of the stage: said, not done (Simulate and Reconstruct are under the list)
+                    string tip = holds;
+                    if (stage == Stage.Simulation && n > 0 && FireRun.OfTheGun(one)) tip += "\n\nSimulated here, in the geometry and field shown.";
+                    else if (stage == Stage.Reconstruction && n > 0)
+                        tip += apart ? "\n\nNot this simulation's: it was made from the file's own simulation, and this event was simulated again here. Read the entry again to have the three together."
+                            : EventDisplayRun.IsReconstructedHere(one) ? "\n\nReconstructed here, with the experiment's command (" + Where.ViewerExperiment + ")."
+                            : "\n\nAn experiment's own algorithms, not run here: it comes with an event file, beside the file's own simulation.";
+                    GUI.Label(b, new GUIContent(letter, tip), badge);
                     GUI.contentColor = was;
                 }
                 GUI.Label(particles, one.Particles.Count.ToString("N0"), cellRight);
@@ -780,13 +1406,66 @@ namespace RootView.EditorTools
             return string.Join("  ·  ", parts);
         }
 
-        // An event's name in a line: where it came from and its number there; RootView's own Geant4 runs
-        // as "Geant4" (the version and physics list are in the tooltip, with everything else).
-        private static string EventName(Physics.Event one)
+        // RootView's own Geant4 runs as "Geant4": the version and physics list are in the tooltip, with everything else.
+        private static string Geant4Short(string source) => System.Text.RegularExpressions.Regex.Replace(source, @"Geant4 \d[\d.]*( \S+)?", "Geant4");
+
+        // An event's name at the top of the Viewer: a read one's file and entry ("pions.edm4hep.root #2"), a fired one's as in its list.
+        private static string LineName(Physics.Event one)
         {
-            string source = string.IsNullOrEmpty(one.Header.Source) ? "event" : one.Header.Source;
-            source = System.Text.RegularExpressions.Regex.Replace(source, @"Geant4 \d[\d.]*( \S+)?", "Geant4");
-            return $"{source} #{one.Header.Entry}";
+            NamesOfTheTable();
+            return lineNames.GetValue(one, e =>
+                FireRun.OfTheGun(e) ? ShortName(e) : Geant4Short(string.IsNullOrEmpty(e.Header.Source) ? "event" : e.Header.Source) + " #" + e.Header.Entry);
+        }
+
+        // An event's name in its list, without what the list's head and first column say: of a read event what its
+        // source says besides the file's name, else its process, else "event"; of a fired one what was fired and
+        // what simulated it ("10 × pi+ at 1 GeV/c + Geant4", "Collision 12 + Geant4").
+        private static string ShortName(Physics.Event one)
+        {
+            NamesOfTheTable();
+            return shortNames.GetValue(one, NamedOnce);
+        }
+
+        private static string NamedOnce(Physics.Event one)
+        {
+            string source = Geant4Short(one.Header.Source ?? string.Empty);
+            int plus = source.IndexOf(" + ", StringComparison.Ordinal);
+            string head = plus >= 0 ? source.Substring(0, plus) : source, tail = plus >= 0 ? source.Substring(plus) : string.Empty;
+            if (FireRun.OfTheGun(one))
+                return (head.StartsWith(Collisions.SourcePrefix, StringComparison.Ordinal) ? $"Collision {one.Header.Entry}" : Primaries(one)) + tail;
+            if (head.EndsWith(".root", StringComparison.OrdinalIgnoreCase)) head = string.Empty;
+            string rest = (head + tail).Trim(' ', '+');
+            if (rest.Length == 0) rest = one.Header.Process ?? string.Empty;
+            return rest.Length > 0 ? rest : "event";
+        }
+
+        // What the gun fired in an event, in a few words: "pi- at 1 GeV/c", "10 × pi+ at 2 GeV/c", "12 particles".
+        private static string Primaries(Physics.Event one)
+        {
+            ParticleTable particles = one.Particles;
+            int n = 0, pdg = 0;
+            bool samePdg = true, sameMomentum = true;
+            double momentum = 0;
+            for (int i = 0; i < particles.Count; i++)
+            {
+                if (particles.Stage[i] != Stage.Generator || particles.Status[i] != ParticleStatus.Primary) continue;
+                Vec3 m = particles.Momentum[i];
+                double size = Math.Sqrt(m.X * m.X + m.Y * m.Y + m.Z * m.Z);
+                if (n == 0)
+                {
+                    pdg = particles.Pdg[i];
+                    momentum = size;
+                }
+                else
+                {
+                    if (particles.Pdg[i] != pdg) samePdg = false;
+                    if (Math.Abs(size - momentum) > 1e-6 * Math.Max(1.0, momentum)) sameMomentum = false;
+                }
+                n++;
+            }
+            if (n == 0) return "event";
+            if (!samePdg) return $"{n} particles";
+            return (n > 1 ? n + " × " : "") + NameOf(pdg) + (sameMomentum ? $" at {momentum:0.###} GeV/c" : "");
         }
 
         /// <summary>
@@ -826,32 +1505,37 @@ namespace RootView.EditorTools
         }
 
         // Playing the event shown, as the player bar along the Scene view does it: the event before and
-        // after, a step back and on, play, the clock. The same EventPlayer behind both.
+        // after (within its list, whether it plays or not), a step back and on beside play, the clock; at the
+        // end ▾, how events play (open or not). The same EventPlayer behind both.
         private static GUIStyle rightLabel;
         private static GUIStyle RightLabel => rightLabel ?? (rightLabel = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip });
 
-        private static void PlayRow(Physics.Event current)
+        internal static void PlayRow(Physics.Event current, ref bool optionsOpen)
         {
             bool playable = current != null && !current.IsEmpty && current.TimeMax > current.TimeMin;
+            bool steps = PanelStyle.LineWidth >= StepsWidth; // narrower: the steps are with the playing options, and the slider keeps its room
+            bool others = EventPlayer.InItsList.Of >= 2;
             using (new EditorGUILayout.HorizontalScope())
             {
+                using (new EditorGUI.DisabledScope(!others))
+                    if (GUILayout.Button(Icon("Animation.FirstKey", "The event before in its list (from the first, the last)"), EditorStyles.miniButtonLeft, GUILayout.Width(26), GUILayout.Height(20)) && EventPlayer.Previous()) Shown();
                 using (new EditorGUI.DisabledScope(!playable))
                 {
-                    // the event before and after on the outside, a step back and on beside play
-                    using (new EditorGUI.DisabledScope(EventPlayer.Events.Count < 2))
-                        if (GUILayout.Button(Icon("Animation.FirstKey", "The event before (from the first, the last)"), EditorStyles.miniButtonLeft, GUILayout.Width(26), GUILayout.Height(20)) && EventPlayer.Previous()) Shown();
-                    if (GUILayout.Button(Icon("Animation.PrevKey", "A step back: a fiftieth of the event"), EditorStyles.miniButtonMid, GUILayout.Width(26), GUILayout.Height(20))) { EventPlayer.Step(-0.02); SceneView.RepaintAll(); }
+                    if (steps && GUILayout.Button(Icon("Animation.PrevKey", "A step back: a fiftieth of the event"), EditorStyles.miniButtonMid, GUILayout.Width(26), GUILayout.Height(20))) { EventPlayer.Step(-0.02); SceneView.RepaintAll(); }
                     if (GUILayout.Button(Icon(EventPlayer.Playing ? "PauseButton" : "PlayButton", EventPlayer.Playing ? "Pause" : "Play"), EditorStyles.miniButtonMid, GUILayout.Width(30), GUILayout.Height(20)))
                     {
                         if (EventPlayer.Playing) EventTools.Pause(); else EventTools.Play();
                         SceneView.RepaintAll();
                     }
-                    if (GUILayout.Button(Icon("Animation.NextKey", "A step on: a fiftieth of the event"), EditorStyles.miniButtonMid, GUILayout.Width(26), GUILayout.Height(20))) { EventPlayer.Step(0.02); SceneView.RepaintAll(); }
-                    using (new EditorGUI.DisabledScope(EventPlayer.Events.Count < 2))
-                        if (GUILayout.Button(Icon("Animation.LastKey", "The event after (from the last, the first)"), EditorStyles.miniButtonRight, GUILayout.Width(26), GUILayout.Height(20)) && EventPlayer.Next()) Shown();
+                    if (steps && GUILayout.Button(Icon("Animation.NextKey", "A step on: a fiftieth of the event"), EditorStyles.miniButtonMid, GUILayout.Width(26), GUILayout.Height(20))) { EventPlayer.Step(0.02); SceneView.RepaintAll(); }
+                }
+                using (new EditorGUI.DisabledScope(!others))
+                    if (GUILayout.Button(Icon("Animation.LastKey", "The event after in its list (from the last, the first)"), EditorStyles.miniButtonRight, GUILayout.Width(26), GUILayout.Height(20)) && EventPlayer.Next()) Shown();
+                using (new EditorGUI.DisabledScope(!playable))
+                {
                     // The clock, even along the slider at the pace set; the reading in ns.
                     EditorGUI.BeginChangeCheck();
-                    float progress = GUILayout.HorizontalSlider((float)EventPlayer.Progress, 0f, 1f, GUILayout.MinWidth(40), GUILayout.ExpandWidth(true));
+                    float progress = GUILayout.HorizontalSlider((float)EventPlayer.Progress, 0f, 1f, GUILayout.MinWidth(70), GUILayout.ExpandWidth(true));
                     if (EditorGUI.EndChangeCheck())
                     {
                         EventPlayer.Pause();
@@ -865,17 +1549,18 @@ namespace RootView.EditorTools
                     string digits = span / unit >= 100 ? "F1" : "F2";
                     string whole = (span / unit).ToString(digits);
                     // in a narrow window the clock alone, the event's length in the tooltip: the slider keeps some room
-                    bool both = PanelStyle.LineWidth >= 320f;
+                    bool both = PanelStyle.LineWidth >= 360f;
                     string longest = both ? $"{whole} / {whole} {unitName}" : $"{whole} {unitName}";
                     float reading = playable ? RightLabel.CalcSize(new GUIContent(longest)).x + 4f : 0f;
-                    string now = ((clock - current.TimeMin) / unit).ToString(digits);
+                    string now = playable ? ((clock - current.TimeMin) / unit).ToString(digits) : string.Empty;
                     GUILayout.Label(new GUIContent(playable ? (both ? $"{now} / {whole} {unitName}" : $"{now} {unitName}") : "", $"The clock, of the event's length: {whole} {unitName} ({span:N1} ns)."), RightLabel, GUILayout.Width(reading));
                 }
+                if (PanelStyle.Switch(optionsOpen, new GUIContent("▾", "How events play: at the end, the clock, the slow-down."), GUILayout.Width(20), GUILayout.Height(20))) optionsOpen = !optionsOpen;
             }
             if (EventPlayer.Playing) EditorWindow.focusedWindow?.Repaint();
         }
 
-        // An event in a line: its source and number, and what it is made of.
+        // An event in a line: its source and number, and what it is made of (which of it is background is added as it stands).
         private static string Describe(Physics.Event one)
         {
             var counts = new SortedDictionary<int, int>();
@@ -894,8 +1579,7 @@ namespace RootView.EditorTools
                 }
                 parts.Add((kind.Value > 1 ? kind.Value + " " : "") + NameOf(kind.Key));
             }
-            return EventPlayer.Describe(one) + (parts.Count > 0 ? "  (" + string.Join(", ", parts) + ")" : "")
-                   + (one.HasBackground ? $"\n{one.BackgroundParticles:N0} of its particles are background, merged from other sources." : "");
+            return EventPlayer.Describe(one) + (parts.Count > 0 ? "  (" + string.Join(", ", parts) + ")" : "");
         }
 
         private static string askedWhatItHolds;

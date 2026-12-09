@@ -44,6 +44,9 @@ namespace RootView.EditorTools
         /// <summary>True from Fire until the last step that can run has run.</summary>
         public static bool Running => Generation.State == State.Running || Simulation.State == State.Running;
 
+        /// <summary>How many Fires and Reads were started (this session of scripts): each is looked at once it has ended.</summary>
+        internal static int Runs { get; private set; }
+
         // ---- the chain: where each stage of what Fire makes comes from ---------------------------
 
         public enum SimulationFrom { None = 0, File = 1, Here = 2 }
@@ -76,7 +79,7 @@ namespace RootView.EditorTools
         public static string CannotSimulate(Physics.Event e) =>
             e == null || e.IsEmpty ? "No event is shown."
             : !OfTheGun(e) ? "An event of a file is shown as the file has it: a simulation is run here only on what the particle gun fires."
-            : Geant4Tools.Primaries(e).Count == 0 ? "No generator particles to simulate."
+            : !Geant4Tools.HasPrimary(e) ? "No generator particles to simulate."
             : SimulationUnavailable;
 
         /// <summary>Whether Fire's events come with the event file's reconstruction: only with the file's own simulation.</summary>
@@ -109,7 +112,7 @@ namespace RootView.EditorTools
 
         /// <summary>Why the simulation step cannot run now, or null if it can.</summary>
         public static string SimulationUnavailable =>
-            Geant4Tools.UsesNpsim ? "npsim and ddsim are not run from RootView yet: choose Geant4 in " + RootView.Rendering.Where.Geant4Simulation + "."
+            Geant4Tools.UsesNpsim ? "npsim and ddsim are not run from RootView yet: choose Geant4 in " + RootView.Rendering.Where.ViewerGun + "."
             : Geant4Tools.Unavailable;
 
         /// <summary>
@@ -156,7 +159,7 @@ namespace RootView.EditorTools
             if (SimulatedFrom == SimulationFrom.None)
             {
                 Simulation.State = State.Skipped;
-                Simulation.Summary = "Not asked for (" + RootView.Rendering.Where.Geant4Simulation + "): the events are their generation alone.";
+                Simulation.Summary = "Not asked for (" + RootView.Rendering.Where.ViewerGun + "): the events are their generation alone.";
                 return;
             }
             string cannot = SimulationUnavailable;
@@ -179,6 +182,7 @@ namespace RootView.EditorTools
 
         private static void Begin()
         {
+            Runs++;
             foreach (Step step in Steps) { step.State = State.Idle; step.Summary = string.Empty; step.Log = string.Empty; step.Seconds = 0; }
             reading = false;
         }
@@ -295,6 +299,7 @@ namespace RootView.EditorTools
         static EventLists()
         {
             RootView.Physics.EventPlayer.SameList = (a, b) => FireRun.OfTheGun(a) == FireRun.OfTheGun(b);
+            RootView.Physics.EventPlayer.ListWord = e => FireRun.OfTheGun(e) ? "fired" : "read";
         }
     }
 }

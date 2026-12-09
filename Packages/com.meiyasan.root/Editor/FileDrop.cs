@@ -151,7 +151,7 @@ namespace RootView.EditorTools
                     bool there = File.Exists(full);
                     anyMissing |= !there;
                     var name = role == Role.Events && displayReads
-                        ? new GUIContent("Scene events", "The events the scene reads when it opens. Show file reads the display's own, above.")
+                        ? new GUIContent("Scene events", "The events the scene reads when it opens. Read file, in " + Where.ViewerExperiment + ", reads the display's own.")
                         : new GUIContent(Said(role));
                     if (PanelStyle.FileRow(name, full, true, there, true) == PanelStyle.FileAsked.Choose) chosen = role;
                 }
@@ -246,6 +246,7 @@ namespace RootView.EditorTools
                             // a file dropped is read as it is, and Read goes on from there (the gun's own choice of simulation is left alone)
                             EventTools.FireSettings.GenerateFrom = 1;
                             EventTools.FireSettings.GenerationEntry = some;
+                            TopLine.Clear();
                             PodioTools.Read(0, some);
                         }
                         else Debug.LogWarning("RootView: " + PodioTools.Status);

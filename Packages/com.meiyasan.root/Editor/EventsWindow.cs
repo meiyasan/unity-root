@@ -8,32 +8,30 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// Never shown itself: the one hidden host of the pages about events that RootView's windows draw —
-    /// the event lists and the event file (ROOT Viewer > Events), the gun, scoring and Geant4 (Geant4
-    /// Viewer), the player, the legend, the filter and the style (Event Display). The tables of what an
+    /// Never shown itself: the one hidden host of the pages about events that the ROOT Viewer draws — the
+    /// rows at its top (the event shown, what is drawn of it, playing it, the legend), its Events, Filter
+    /// and Style sections, and the sources: the event file, the gun and Geant4. The tables of what an
     /// event holds are <see cref="EventBrowserWindow"/>'s.
     /// </summary>
     public sealed partial class EventsWindow : EditorWindow
     {
         public const int EventsTab = 0, ParticlesTab = 1, HitsTab = 2, FilterTab = 3;
-        /// <summary>The sources: an event file (the ROOT Viewer's Events tab) and the particle gun (the Geant4 Viewer).</summary>
+        /// <summary>Where events come from: the Viewer's Events (Read and Fire are at its top).</summary>
         public const int SourcesTab = EventsTab;
 
         private static readonly int[] Common = { 11, -11, 13, -13, 211, -211, 321, -321, 2212, -2212, 2112, 22 };
 
         // The gun's aim and Fire's settings are the session's (EventTools.FireSettings): kept across reloads and restarts.
         private static EventTools.FireSetup Kept => EventTools.FireSettings;
-        /// <summary>What the gun is set to shoot, in a few words ("1 pi- at 1 GeV/c").</summary>
+        /// <summary>What the gun is set to shoot, in a few words: "pi- at 1 GeV/c", "10 × pi+ at 2 GeV/c", "collisions of dis.hepmc3.tree.root".</summary>
         internal static string GunSummary()
         {
+            if (Collisions.On) return "collisions of " + System.IO.Path.GetFileName(Collisions.File ?? string.Empty);
             EventTools.FireSetup set = EventTools.FireSettings;
             string name = EventTools.Particle(set.Pdg)?.Name ?? ("PDG " + set.Pdg);
-            return $"{Mathf.Max(1, set.Count)} {name} at {set.Momentum:0.###} GeV/c";
+            int count = Mathf.Max(1, set.Count);
+            return (count > 1 ? count + " × " : "") + $"{name} at {set.Momentum:0.###} GeV/c";
         }
-
-        /// <summary>How the gun's events are simulated, in a few words ("FTFP_BERT", or "not simulated").</summary>
-        internal static string Geant4Summary() =>
-            (FireRun.SimulationFrom)Mathf.Clamp(EventTools.FireSettings.Simulate, 0, 2) == FireRun.SimulationFrom.None ? "not simulated" : Geant4Tools.Settings.PhysicsList;
 
         private int pdg { get => Kept.Pdg; set => Kept.Pdg = value; }
         private float momentum { get => Kept.Momentum; set => Kept.Momentum = value; }
@@ -54,15 +52,15 @@ namespace RootView.EditorTools
         private string geant4Config;
         private Vector2 scroll;
 
-        // Old ways in: they open the window that now holds the page.
-        public static void ShowWindow() => RootWindow.Open(RootWindow.Tab.Events);
+        // Old ways in: they open the section of the ROOT Viewer that now holds the page.
+        public static void ShowWindow() => RootWindow.Open(RootWindow.Section.Events);
 
-        /// <summary>Opens the window and the tab that now hold this tab's page (<see cref="SourcesTab"/> … <see cref="FilterTab"/>).</summary>
+        /// <summary>Opens the section of the ROOT Viewer that now holds this page (<see cref="SourcesTab"/> … <see cref="FilterTab"/>).</summary>
         public static void ShowWindow(int onTab)
         {
-            if (onTab == FilterTab) EventDisplayWindow.Open(EventDisplayWindow.Tab.Filter);
-            else if (onTab == ParticlesTab || onTab == HitsTab) EventDisplayWindow.OpenTable(onTab == HitsTab);
-            else RootWindow.Open(RootWindow.Tab.Events);
+            if (onTab == FilterTab) RootWindow.Open(RootWindow.Section.Filter);
+            else if (onTab == ParticlesTab || onTab == HitsTab) RootWindow.OpenTable(onTab == HitsTab);
+            else RootWindow.Open(RootWindow.Section.Events);
         }
 
         // The tables of the event shown, drawn on the Particles and Hits tabs.

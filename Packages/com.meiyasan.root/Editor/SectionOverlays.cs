@@ -10,8 +10,8 @@ namespace RootView.EditorTools
 {
     /// <summary>
     /// What is drawn, in the Scene view: which stages of the event, what of it is shown, the magnetic
-    /// field, the outreach look and attract mode (as Event Display's Filter, Style and Outreach tabs and
-    /// the Viewer's Field tab have them).
+    /// field, the outreach look and attract mode (as the Viewer's Filter, Style, Outreach and Field
+    /// sections have them).
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class DisplayOverlay : Overlay
@@ -67,8 +67,8 @@ namespace RootView.EditorTools
             VisualElement showRow = rows.SubRow("show", "What of the event and the detector is drawn.");
             Button tracks = OverlayRows.Pill(showRow, "Tracks", "Draw the tracks, the incoming beams among them.", () => EventDrawing.ShowTracks = !EventDrawing.ShowTracks);
             Button hits = OverlayRows.Pill(showRow, "Hits", "Draw the hits. (Calorimeter towers are the outreach look's.)", () => EventDrawing.ShowHits = !EventDrawing.ShowHits);
-            Button passive = OverlayRows.Pill(showRow, "Passive", "Hits in passive material: parts that hold no sensitive detector (magnets, beam pipe, supports). Off: only hits in parts that measure.", () => EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial);
-            Button outside = OverlayRows.Pill(showRow, "Outside", "What a simulation follows beyond the detector, and the energy left in the air round it. Off: tracks end at the detector's box, hits in no part are left out.", () => EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector);
+            Button passive = OverlayRows.Pill(showRow, "Passive material", "Hits in passive material: parts that hold no sensitive detector (magnets, beam pipe, supports). Off: only hits in parts that measure.", () => EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial);
+            Button outside = OverlayRows.Pill(showRow, "Outside detector", "What a simulation follows beyond the detector, and the energy left in the air round it. Off: tracks end at the detector's box, hits in no part are left out.", () => EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector);
             Button smooth = OverlayRows.Pill(showRow, "Smooth edges", "Anti-aliasing of the Scene view's picture (FXAA): no stairs on edges, no shimmer of fine detail as one zooms.", () => EdgeSmoothingPreference.On = !EdgeSmoothingPreference.On);
             var collections = OverlayRows.Pill(showRow, "Collections ▾", "Show or hide the event's collections, grouped by the part of the detector they lie in.", () => CollectionMenu.Of(EventQueue.Current, EventFilter.Current).ShowAsContext());
             var tailLabel = new Label("Tail") { tooltip = "Only the last part of each track is drawn, fading behind its particle: this fraction of the event. 0: the whole track stays.", style = { unityTextAlign = TextAnchor.MiddleLeft } };
@@ -83,7 +83,7 @@ namespace RootView.EditorTools
             showRow.Add(tail);
 
             // the magnetic field drawn
-            // What is drawn of it in one place, as the Viewer's Field tab has it: shown, isolines, their values, haze.
+            // What is drawn of it in one place, as the Viewer's Field section has it: shown, isolines, their values, haze.
             VisualElement fieldRow = rows.Row("Field", "The magnetic field drawn in the scene: its isolines, their values, its haze. Which field it is, and the magnets: " + Where.ViewerField + ".");
             OverlayRows.StartsSection(fieldRow);
             // a word of its own, as the Event lines have: the pills start where theirs do
@@ -124,7 +124,7 @@ namespace RootView.EditorTools
             }
             Button outreach = OverlayRows.Pill(outreachRow, "On", "Show the events as experiments show them to the public.", () => { OutreachDisplay d = OutreachTools.Current; OutreachTools.Switch(!(d != null && d.On)); });
             Button towers = OverlayRows.Pill(outreachRow, "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", () => LookChanged(l => l.Towers = !l.Towers));
-            Button cones = OverlayRows.Pill(outreachRow, "Cones", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", () => LookChanged(l => l.Jets = !l.Jets));
+            Button cones = OverlayRows.Pill(outreachRow, "Jets", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", () => LookChanged(l => l.Jets = !l.Jets));
             Button attract = OverlayRows.Pill(outreachRow, "Attract", "Attract mode: the simulated events one after another in a random order, in the outreach look. A pause, End or a choice of what happens at the end ends it.", () => AttractMode.Switch(!AttractMode.On));
 
             rows.EvenSpacing();
@@ -143,7 +143,7 @@ namespace RootView.EditorTools
                 for (int k = 0; k < 3; k++)
                 {
                     var stage = (Stage)k;
-                    int items = current.Count(ItemKind.Particle, stage) + current.Count(ItemKind.Hit, stage) + current.Count(ItemKind.Cluster, stage) + current.Count(ItemKind.Track, stage);
+                    int items = EventsWindow.ItemsOf(current, stage);
                     OverlayRows.Light(stageButtons[k], on[k], items > 0);
                     stageButtons[k].tooltip = StageTips[k] + (items > 0 ? (on[k] ? " Shown: click to hide." : " Hidden: click to show.") : " The event shown has none.");
                 }
@@ -180,10 +180,10 @@ namespace RootView.EditorTools
                 OverlayRows.Light(towers, showing && display.Look.Towers, showing);
                 OverlayRows.Light(cones, showing && display.Look.Jets, showing);
                 towers.text = showing && display.Look.Towers && energy != null ? $"Towers ({energy.Towers})" : "Towers";
-                cones.text = showing && display.Look.Jets && energy != null ? $"Cones ({energy.Jets})" : "Cones";
+                cones.text = showing && display.Look.Jets && energy != null ? $"Jets ({energy.Jets})" : "Jets";
                 OverlayRows.Light(attract, AttractMode.On, EventPlayer.Events.Count > 0);
                 // for the public one stage at a time, whenever outreach is on
-                if (showing && f.KeepOneStage(current)) { EventFilter.NotifyChanged(); SceneView.RepaintAll(); }
+                if (showing && OutreachDisplay.KeepOneStage(current)) SceneView.RepaintAll();
             }).Every(100);
             return root;
         }
@@ -191,7 +191,7 @@ namespace RootView.EditorTools
 
     /// <summary>
     /// The Events panel in the Scene view: more events from the last source (the event file read, or
-    /// the particle gun fired: <see cref="Where.EventSources"/>), what the filter leaves out, and the plots.
+    /// the particle gun fired: <see cref="Where.ReadOrFire"/>), what the filter leaves out, and the plots.
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class PhysicsOverlay : Overlay
@@ -208,10 +208,10 @@ namespace RootView.EditorTools
             const string FireTip = "More events from the last source: the next entries of the event file, or new ones from the particle gun.";
             VisualElement fireRow = rows.Row("Events", FireTip);
             // the source's own page: the event file's or the gun's, whichever was used last
-            Button source = OverlayRows.Pill(fireRow, "Gun…", "The particle gun: " + Where.Geant4Gun + ".", () =>
+            Button source = OverlayRows.Pill(fireRow, "Gun…", "The particle gun: " + Where.ViewerGun + ".", () =>
             {
-                if (FireRun.FromFile) RootWindow.Open(RootWindow.Tab.Events);
-                else Geant4Window.Open(Geant4Window.Tab.Gun);
+                if (FireRun.FromFile) RootWindow.Open(RootWindow.Section.EventFile);
+                else RootWindow.Open(RootWindow.Section.Gun);
             });
             Button fire = OverlayRows.Pill(fireRow, "Fire", FireTip, () => HostedPages.Instance<EventsWindow>().FireNow());
             Label fireNote = OverlayRows.Note(fireRow);
@@ -219,13 +219,17 @@ namespace RootView.EditorTools
             VisualElement filterRow = rows.Row("Filter", "What of the event the filter leaves out — so that a picture with little in it is never a mystery — and the way back.");
             OverlayRows.StartsSection(filterRow);
             Label filterNote = OverlayRows.Note(filterRow);
-            Button showAll = OverlayRows.Pill(filterRow, "Show all", "Take every filter off: all stages, charges and kinds of particle, every collection, no range, no selection, every colour of the legend.", () => { EventFilter.Current = new EventFilter(); StageColours.ShowAll(); });
-            Button filterOpen = OverlayRows.Pill(filterRow, "Filter…", "The filter: " + Where.EventDisplayFilter + ".", () => EventDisplayWindow.Open(EventDisplayWindow.Tab.Filter));
+            Button showAll = OverlayRows.Pill(filterRow, "Show all", "Everything drawn: no filter, every colour of the legend, tracks and hits. Back, in its place then, leaves out again what was left out.", () =>
+            {
+                if (EventsWindow.CanGoBack) EventsWindow.Back();
+                else EventsWindow.ShowEverything();
+            });
+            Button filterOpen = OverlayRows.Pill(filterRow, "Filter…", "The filter: " + Where.ViewerFilter + ".", () => RootWindow.Open(RootWindow.Section.Filter));
 
-            VisualElement plotsRow = rows.Row("Plots", "Histograms and spider plots of the event, filling as it plays (" + Where.Plot + ").");
+            VisualElement plotsRow = rows.Row("Plots", "Histograms and spider plots of the event, filling as it plays (" + Where.ViewerPlots + ").");
             OverlayRows.StartsSection(plotsRow);
             Label plotsNote = OverlayRows.Note(plotsRow);
-            OverlayRows.Pill(plotsRow, "ROOT Plot", "The plots on their canvas: " + Where.Plot + ".", PlotsWindow.ShowWindow);
+            OverlayRows.Pill(plotsRow, "Canvas", "The plots on their canvas, a window of its own (" + Where.ViewerPlots + " opens it too).", () => PlotsWindow.OpenCanvas());
 
             rows.EvenSpacing();
 
@@ -236,7 +240,7 @@ namespace RootView.EditorTools
                 bool busy = FireRun.Running || Geant4Tools.Running || PodioTools.Reading;
                 bool fromFile = FireRun.FromFile;
                 source.text = fromFile ? "File…" : "Gun…";
-                source.tooltip = fromFile ? "The event file: " + Where.ViewerEvents + "." : "The particle gun: " + Where.Geant4Gun + ".";
+                source.tooltip = fromFile ? "The event file: " + Where.ViewerEventFile + "." : "The particle gun: " + Where.ViewerGun + ".";
                 // a file is read, the gun is fired: the Viewer's own button says Read. The count of a
                 // "Fire N" is the gun's events, not the file's entries per read: not borrowed for Read.
                 string label = physics.FireLabel;
@@ -249,7 +253,9 @@ namespace RootView.EditorTools
                 EventFilter f = EventFilter.Current;
                 // a colour of the legend switched off leaves things out too
                 bool open = f.IsOpen && !StageColours.AnyHidden;
-                showAll.style.display = open ? DisplayStyle.None : DisplayStyle.Flex;
+                bool back = EventsWindow.CanGoBack;
+                showAll.text = back ? "Back" : "Show all";
+                showAll.style.display = back || EventsWindow.SomethingLeftOut ? DisplayStyle.Flex : DisplayStyle.None;
                 bool nothingLeft = false; // everything filtered out: amber, the one thing to look at
                 if (current.IsEmpty) filterNote.text = "no event shown";
                 else if (open) filterNote.text = "nothing left out";
@@ -283,7 +289,7 @@ namespace RootView.EditorTools
         private static DetectorRenderer Shown => DetectorImport.Shown;
 
         // The field in a few words: the map's name (shortened), a uniform field's strength, or none.
-        private static string FieldSaid(ToolchainSettings.SavedField field)
+        internal static string FieldSaid(ToolchainSettings.SavedField field)
         {
             switch (field.Source)
             {
@@ -333,7 +339,7 @@ namespace RootView.EditorTools
                 d.ShowAllSubsystems();
             });
             Button partNames = OverlayRows.Pill(geometryRow, "Part names", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", () => DetectorLabels.Enabled = !DetectorLabels.Enabled);
-            OverlayRows.Pill(geometryRow, "Parts…", "The parts as a tree, materials, changes: " + Where.ViewerGeometry + ".", () => RootWindow.Open(RootWindow.Tab.Geometry));
+            OverlayRows.Pill(geometryRow, "Geometry…", "The geometry: its file, its parts and systems, materials, changes: " + Where.ViewerGeometry + ".", () => RootWindow.Open(RootWindow.Section.Geometry));
             OverlayRows.OneLine(geometryRow, geometryNote);
 
             VisualElement systemsRow = rows.SubRow("systems", "The detector's systems (from its description and your systems file): each drawn or not. All: every one; when all are on, none.");
@@ -351,7 +357,7 @@ namespace RootView.EditorTools
             OverlayRows.StartsSection(fieldRow);
             OverlayRows.SubWord(fieldRow, "field", "The magnetic field the detector is in: a field map, a uniform field or none.");
             Label fieldNote = OverlayRows.Note(fieldRow);
-            OverlayRows.Pill(fieldRow, "Field…", "Which field, its scale, the magnets file, further maps: " + Where.ViewerField + ".", () => RootWindow.Open(RootWindow.Tab.Field));
+            OverlayRows.Pill(fieldRow, "Field…", "Which field, its scale, the magnets file, further maps: " + Where.ViewerField + ".", () => RootWindow.Open(RootWindow.Section.Field));
             OverlayRows.OneLine(fieldRow, fieldNote);
 
             // The magnets: the solenoid (the field map's) and the description's beamline magnets.
@@ -372,7 +378,7 @@ namespace RootView.EditorTools
             });
 
             // The map scored on the detector: what it is, painted or not, which of the file's maps.
-            VisualElement scoringRow = rows.Row("Scoring", "A map scored on the detector — dose, 1 MeV-neutron-equivalent fluence, hadron fluence, energy deposited (FLUKA, Geant4 scoring, ROOT) — painted on its surfaces and cut faces, read out under the pointer.");
+            VisualElement scoringRow = rows.Row("Maps", "A map scored on the detector — dose, 1 MeV-neutron-equivalent fluence, hadron fluence, energy deposited (FLUKA, Geant4 scoring, ROOT) — painted on its surfaces and cut faces, read out under the pointer.");
             OverlayRows.StartsSection(scoringRow);
             Label scoringNote = OverlayRows.Note(scoringRow);
             Button painted = OverlayRows.Pill(scoringRow, "Painted", "The map painted on the detector; off, the detector as it is (the map stays read).", () => ScoredMapsPanel.Painted = !ScoredMapsPanel.Painted);
@@ -388,7 +394,7 @@ namespace RootView.EditorTools
                 }
                 menu.DropDown(whichMap.worldBound);
             });
-            OverlayRows.Pill(scoringRow, "Scored…", "The file, its scale and unit, the colour bar, per-part values, slices: " + Where.ViewerMaps + ".", () => RootWindow.Open(RootWindow.Tab.Maps));
+            OverlayRows.Pill(scoringRow, "Maps…", "The file, its scale and unit, the colour bar, per-part values, slices: " + Where.ViewerMaps + ".", () => RootWindow.Open(RootWindow.Section.Maps));
 
             rows.EvenSpacing();
 

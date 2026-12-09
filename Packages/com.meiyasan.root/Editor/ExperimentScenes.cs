@@ -128,7 +128,11 @@ namespace RootView.EditorTools
                 if (!string.IsNullOrEmpty(file) && File.Exists(file))
                 {
                     PodioTools.Choose(file);
-                    if (kept.Count == 0 && PodioTools.Holds != null) PodioTools.Read(0, Mathf.Max(1, experiment.EventsToRead));
+                    if (kept.Count == 0 && PodioTools.Holds != null)
+                    {
+                        TopLine.Clear();
+                        PodioTools.Read(0, Mathf.Max(1, experiment.EventsToRead));
+                    }
                 }
             }
             // each experiment its own plots (a plot that adds up adds up that experiment's events)
@@ -191,8 +195,8 @@ namespace RootView.EditorTools
             return true;
         }
 
-        [MenuItem("ROOT/Experiments/New Experiment Scene…", priority = 30)]
-        private static void NewScene()
+        /// <summary>A new scene of an experiment, saved where the user says, with its ExperimentScene.</summary>
+        internal static void NewScene()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             string path = EditorUtility.SaveFilePanelInProject("A scene of an experiment", "Experiment", "unity", "Where to keep the scene");

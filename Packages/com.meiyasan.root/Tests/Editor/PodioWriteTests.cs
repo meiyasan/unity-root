@@ -21,6 +21,10 @@ namespace RootView.Tests
     /// </summary>
     public sealed class PodioWriteTests
     {
+        // The bridge as it is now, not a failure kept from earlier in the editor's session (a timeout that has passed).
+        [OneTimeSetUp]
+        public void AskTheBridgeAgain() => Toolchain.AskBridgeAgain();
+
         private static readonly Vec3 PionMomentum = new Vec3(0.3, 0.4, 1.2), MuonMomentum = new Vec3(-0.5, 0.1, 2.0);
 
         // A gun's event as Geant4Tools makes it: the gun's primaries (and the beams), then what Geant4 made of
@@ -94,6 +98,8 @@ namespace RootView.Tests
 
         private static string Writable()
         {
+            // Each test sees the bridge as it is: a query that failed once in an earlier test is not kept for this one.
+            Toolchain.AskBridgeAgain();
             string why = PodioWriter.Unavailable();
             Assume.That(why, Is.Null, why);
             return Path.Combine(Path.GetTempPath(), "rootview-write-test-" + System.Guid.NewGuid().ToString("N"));
@@ -185,12 +191,23 @@ namespace RootView.Tests
             public override string DefaultCommand => Default;
         }
 
-        // How a reconstruction ended: the event in the row, and what was said.
+        // How a reconstruction went: whether it could start, the event in the row, and what was said. (Asserted by
+        // the test itself: an exception thrown in the run below would not let the test's KeptSession go.)
         private sealed class Ended
         {
+            public string Cannot, NotStarted;
+            public bool OfAnEvent, TimedOut;
             public Event Shown;
             public bool Failed;
             public string Status = string.Empty, Log = string.Empty;
+
+            public void AssertRan()
+            {
+                Assert.That(Cannot, Is.Null);
+                Assert.That(NotStarted, Is.Null);
+                Assert.That(OfAnEvent, Is.True);
+                Assert.That(TimedOut, Is.False, "the stand-in reconstruction took more than a minute");
+            }
         }
 
         private static IEnumerator Reconstructed(string command, Event one, Ended ended)
@@ -204,29 +221,50 @@ namespace RootView.Tests
             foreach (string file in new[] { EventDisplayRun.EventInput, EventDisplayRun.EventOutput })
                 if (!File.Exists(file)) made.Add(file);
             var holder = new GameObject("stand-in display") { hideFlags = HideFlags.HideAndDontSave };
-            try
+            bool started = false;
+            int ours = -1; // which reconstruction is the test's: a later one is not the test's to stop
+            bool OursGoesOn() => started && EventDisplayRun.Running && KeptSession.Reconstructions() == ours;
+            // Undone as the test ends — or, the tests cancelled while it waits, by the safety net, before the session:
+            // the test's run stopped first, so that what it ends with does not fall into the user's events.
+            using (KeptSession.Beside(OursGoesOn, () => { if (OursGoesOn()) EventDisplayRun.Stop(); }, () =>
+                   {
+                       EventDisplayRun.PutBack(said); // what the user's last run said, theirs again
+                       foreach (string file in made) if (File.Exists(file)) File.Delete(file);
+                       Object.DestroyImmediate(holder);
+                       RecoQuality.NoiseIn = noise;
+                       Verdict.Layout = layout;
+                   }))
             {
                 StandInDisplay display = holder.AddComponent<StandInDisplay>();
                 display.Default = command;
-                Assert.That(EventDisplayRun.CannotReconstruct(one, display), Is.Null);
-                Assert.That(EventDisplayRun.Reconstruct(display, one), Is.True, EventDisplayRun.Status);
-                Assert.That(EventDisplayRun.OfAnEvent, Is.True);
+                ended.Cannot = EventDisplayRun.CannotReconstruct(one, display);
+                if (ended.Cannot != null) yield break;
+                // the test's own run: the Viewer's top line says nothing of it
+                started = KeptSession.TestsOwn(() => EventDisplayRun.Reconstruct(display, one));
+                if (!started)
+                {
+                    ended.NotStarted = EventDisplayRun.Status ?? "not started";
+                    yield break;
+                }
+                ours = KeptSession.Reconstructions();
+                ended.OfAnEvent = EventDisplayRun.OfAnEvent;
                 double until = EditorApplication.timeSinceStartup + 60;
                 while (EventDisplayRun.Running && EditorApplication.timeSinceStartup < until) yield return null;
+                if (EventDisplayRun.Running)
+                {
+                    // stopped, and its end taken up before what the user's last run said is given back
+                    ended.TimedOut = true;
+                    EventDisplayRun.Stop();
+                    double stopping = EditorApplication.timeSinceStartup + 10;
+                    while (EventDisplayRun.Running && EditorApplication.timeSinceStartup < stopping) yield return null;
+                }
+                if (!EventDisplayRun.Running) started = false; // the test's run is over: a run going on later is not the test's to stop
                 yield return null; // the run's end taken up
+                yield return null; // and looked at by the Viewer's top line, which says nothing of it
                 ended.Shown = EventPlayer.Events.Count > 0 ? EventPlayer.Events[0] : null;
                 ended.Failed = EventDisplayRun.LastFailed;
                 ended.Status = EventDisplayRun.Status;
                 ended.Log = EventDisplayRun.LastLog;
-            }
-            finally
-            {
-                EventDisplayRun.Stop();
-                EventDisplayRun.PutBack(said); // what the user's last run said, theirs again
-                foreach (string file in made) if (File.Exists(file)) File.Delete(file);
-                Object.DestroyImmediate(holder);
-                RecoQuality.NoiseIn = noise;
-                Verdict.Layout = layout;
             }
         }
 
@@ -236,6 +274,7 @@ namespace RootView.Tests
             Writable();
             string sample = PodioTests.MakeSamples();
             Assume.That(sample, Is.Null, sample);
+            KeptSession.NoRunOfTheUsers();
             using (new KeptSession())
             {
                 Event one = GunEvent(3);
@@ -245,6 +284,7 @@ namespace RootView.Tests
                 string command = "test -s {input} && cp " + CommandTemplate.Quote(PodioTests.TreeSample) + " {output}";
                 var ended = new Ended();
                 yield return Reconstructed(command, one, ended);
+                ended.AssertRan();
                 Event shown = ended.Shown;
                 Assert.That(ended.Failed, Is.False, ended.Status + "\n" + ended.Log);
                 Assert.That(EventPlayer.Events.Count, Is.EqualTo(1), "in its own row, not beside it");
@@ -268,6 +308,7 @@ namespace RootView.Tests
         public IEnumerator ACommandThatWritesNothingReconstructedLeavesTheRowAsItIs()
         {
             Writable();
+            KeptSession.NoRunOfTheUsers();
             using (new KeptSession())
             {
                 Event one = GunEvent(4);
@@ -275,6 +316,7 @@ namespace RootView.Tests
                 // the simplest stand-in: its input copied to its output, generation and simulation alone
                 var ended = new Ended();
                 yield return Reconstructed("cp {input} {output}", one, ended);
+                ended.AssertRan();
                 Assert.That(ended.Failed, Is.True);
                 Assert.That(ended.Status, Does.Contain("holds nothing reconstructed"));
                 Assert.That(ended.Shown, Is.SameAs(one), "the row is left as it was");
@@ -285,15 +327,19 @@ namespace RootView.Tests
         public IEnumerator AProgramNotFoundIsSaid()
         {
             Writable();
+            KeptSession.NoRunOfTheUsers();
             using (new KeptSession())
             {
                 Event one = GunEvent(5);
                 EventPlayer.Add(one);
                 var ended = new Ended();
                 yield return Reconstructed("rootview_no_such_program {input} {output}", one, ended);
+                ended.AssertRan();
                 Assert.That(ended.Failed, Is.True);
                 Assert.That(ended.Status, Does.StartWith("rootview_no_such_program was not found (exit code 127)"));
                 Assert.That(ended.Shown, Is.SameAs(one));
+                // said by the run, not by the Viewer's top line: a test's run is not the user's
+                Assert.That(KeptSession.TopLineSays() ?? string.Empty, Does.Not.Contain("rootview_no_such_program"));
             }
         }
     }

@@ -93,6 +93,12 @@ namespace RootView.Physics
         /// </summary>
         public List<ScoringSurface> Surfaces = new List<ScoringSurface>();
 
+        /// <summary>
+        /// Whether the surfaces score what is fired: on by default. Off where something else makes the hits
+        /// (a simulation run on what is fired), so that two kinds of hits are not mixed in one event.
+        /// </summary>
+        public bool Score = true;
+
         /// <summary>The incoming beams shown before the event's particles appear; off by default.</summary>
         public BeamSetup Beams = new BeamSetup();
 
@@ -128,7 +134,7 @@ namespace RootView.Physics
                     point.Id = ((long)i << 32) | (uint)k;
                     builder.Add(point);
                 }
-                Scoring.Score(points, i, Surfaces, hits);
+                if (Score) Scoring.Score(points, i, Surfaces, hits);
             }
             foreach (Hit hit in hits) builder.Add(hit);
             if (Beams != null && Beams.On && shots.Count > 0) AddBeams(builder, shots[0].Vertex, shots[0].Time);

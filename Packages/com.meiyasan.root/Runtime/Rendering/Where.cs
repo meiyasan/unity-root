@@ -3,41 +3,42 @@ namespace RootView.Rendering
     /// <summary>
     /// Where things are, as texts say it: every "see …" in a tooltip, a note or a message names its place
     /// with one of these, so a place that moves is renamed once and no text points at what is gone.
-    /// Three windows under the ROOT menu, each made of sections; and the plots'.
+    /// Two windows under the ROOT menu, each made of sections; the plots' canvas opens from the Viewer.
     /// </summary>
     public static class Where
     {
-        /// <summary>What ROOT reads, as it is: the geometry, the field, an event file, scored maps; and how the detector is looked at.</summary>
+        /// <summary>The event shown and how it is drawn, the detector, and where events come from.</summary>
         public const string Viewer = "ROOT > Viewer";
+        public const string ViewerEvents = Viewer + " > Events";
+        public const string ViewerParticles = Viewer + " > Particles & hits";
+        public const string ViewerPlots = Viewer + " > Plots";
+        public const string ViewerFilter = Viewer + " > Filter";
+        public const string ViewerStyle = Viewer + " > Style";
+        public const string ViewerCamera = Viewer + " > Camera";
+        public const string ViewerOutreach = Viewer + " > Outreach";
         public const string ViewerGeometry = Viewer + " > Geometry";
         public const string ViewerField = Viewer + " > Field";
-        public const string ViewerEvents = Viewer + " > Events";
         public const string ViewerMaps = Viewer + " > Maps";
-        public const string ViewerView = Viewer + " > View";
+        public const string ViewerEventFile = Viewer + " > Event file";
+        public const string ViewerGun = Viewer + " > Gun";
+        public const string ViewerGeant4 = Viewer + " > Geant4";
+        public const string ViewerExperiment = Viewer + " > Experiment";
 
-        /// <summary>The event shown: playing it, what of it is drawn and in which colours.</summary>
-        public const string EventDisplay = "ROOT > Event Display";
-        public const string EventDisplayEvent = EventDisplay + " > Event";
-        public const string EventDisplayFilter = EventDisplay + " > Filter";
-        public const string EventDisplayStyle = EventDisplay + " > Style";
-        public const string EventDisplayOutreach = EventDisplay + " > Outreach";
+        /// <summary>Where events come from, either way: the two buttons that stay at the top of the Viewer.</summary>
+        public const string ReadOrFire = Viewer + ": Read or Fire, at its top";
+        /// <summary>How events play (what happens at an event's end, the clock, the slow-down): beside the Viewer's play row.</summary>
+        public const string PlayingOptions = Viewer + ": the ▾ at the end of the play row";
 
-        /// <summary>The particle gun and the simulation run here, with their own events.</summary>
-        public const string Geant4 = "ROOT > Geant4 Viewer";
-        public const string Geant4Events = Geant4 + " > Events";
-        public const string Geant4Gun = Geant4 + " > Gun";
-        public const string Geant4Scoring = Geant4 + " > Scoring";
-        public const string Geant4Simulation = Geant4 + " > Simulation";
+        /// <summary>Everything written to a file: events, pictures, the geometry, settings, new scenes.</summary>
+        public const string Writer = "ROOT > Writer";
+        public const string WriterEvents = Writer + " > Events";
+        public const string WriterPicture = Writer + " > Picture";
+        public const string WriterGeometry = Writer + " > Geometry";
+        public const string WriterSettings = Writer + " > Settings";
+        public const string WriterScenes = Writer + " > Scenes";
 
-        /// <summary>The experiment's own display: its files, its reconstruction.</summary>
-        public const string EventDisplaySetup = EventDisplay + " > Setup";
-        public const string NewExperimentScene = "ROOT > Experiments > New Experiment Scene…";
-
-        public const string Plot = "ROOT > Plot";
         public const string BuildBridge = "ROOT > Toolchain > Build Bridge";
         public const string BuildGeant4Bridge = "ROOT > Toolchain > Build Geant4 Bridge";
-
-        /// <summary>Where events come from, either way.</summary>
-        public const string EventSources = ViewerEvents + " or " + Geant4;
+        public const string ReportToConsole = "ROOT > Toolchain > Report To Console";
     }
 }

@@ -292,6 +292,8 @@ namespace RootView.EditorTools
         /// <summary>What is happening, or what the last run did.</summary>
         public static string Status { get; private set; } = string.Empty;
         public static bool LastFailed { get; private set; }
+        /// <summary>How many simulations were asked for (this session of scripts), those that could not start included.</summary>
+        internal static int Runs { get; private set; }
         /// <summary>Seconds the run in progress has taken so far.</summary>
         public static double RunningFor => Running ? EditorApplication.timeSinceStartup - startedAt : 0;
 
@@ -327,18 +329,29 @@ namespace RootView.EditorTools
         private static List<Physics.Event> sources; // the kept events simulated: each is replaced by its simulation
         private static string geometrySaid;
 
-        /// <summary>The generator's own particles of an event: what Geant4 is given to start from (not the background merged into it).</summary>
         // True if an event holds anything of a stage.
         private static bool HasStage(Physics.Event e, Stage stage) =>
             e.Count(ItemKind.Particle, stage) + e.Count(ItemKind.Hit, stage) + e.Count(ItemKind.Track, stage) + e.Count(ItemKind.Cluster, stage) > 0;
 
+        /// <summary>The generator's own particles of an event: what Geant4 is given to start from (not the background merged into it).</summary>
         public static List<int> Primaries(Physics.Event source)
         {
             var primaries = new List<int>();
             for (int i = 0; i < source.Particles.Count; i++)
-                if (source.Particles.Stage[i] == Stage.Generator && source.Particles.Status[i] == ParticleStatus.Primary && !source.Particles.IsBackground(i)) primaries.Add(i);
+                if (IsPrimary(source, i)) primaries.Add(i);
             return primaries;
         }
+
+        /// <summary>Whether an event has any of the generator's own particles (see <see cref="Primaries"/>): asked as rows are drawn, it stops at the first.</summary>
+        public static bool HasPrimary(Physics.Event source)
+        {
+            for (int i = 0; i < source.Particles.Count; i++)
+                if (IsPrimary(source, i)) return true;
+            return false;
+        }
+
+        private static bool IsPrimary(Physics.Event source, int i) =>
+            source.Particles.Stage[i] == Stage.Generator && source.Particles.Status[i] == ParticleStatus.Primary && !source.Particles.IsBackground(i);
 
         /// <summary>
         /// Simulates some events: their generator primaries, through the detector that is shown, in
@@ -347,7 +360,9 @@ namespace RootView.EditorTools
         public static bool Simulate(IReadOnlyList<Physics.Event> events)
         {
             if (Running) return false;
+            Runs++;
             LastFailed = true;
+            Status = "Geant4 could not start."; // until said better (or the run starts)
             string why = Unavailable;
             if (why != null)
             {
@@ -562,7 +577,7 @@ namespace RootView.EditorTools
                     EventFilter.NotifyChanged();
                 }
                 int shownAt = firstMade != null ? IndexOf(firstMade) : -1;
-                if (shownAt >= 0 && shownAt != EventPlayer.Index) EventPlayer.Show(shownAt);
+                if (shownAt >= 0 && shownAt != EventPlayer.Index) EventPlayer.Show(shownAt, EventPlayer.KeepTime); // brought by the run, not gone to by hand
                 JToken seconds = result.Json["seconds"];
                 bool reused = result.Json.Value<bool?>("reused") == true;
                 string timing = reused
