@@ -37,14 +37,16 @@ namespace RootView.Physics
     /// <summary>
     /// One field of numbers of a collection a file holds beside what is drawn: the scores and labels
     /// a reconstruction adds (a classifier's verdict on the event, a label on each hit), kept as they
-    /// are, one number per element, with the item each element is about when it relates to one.
+    /// are, one number per element, with the item each element is about when it relates to one. Or
+    /// a vector member of numbers, whole (an EventHeader's weights): every number of the event, the
+    /// elements' ranges one after another, about no item.
     /// What they mean is said elsewhere (<see cref="Verdict"/>): the file only gives the numbers.
     /// </summary>
     public sealed class ValueColumn
     {
-        /// <summary>The collection's name in the file ("CandidateGNNSegmentation").</summary>
+        /// <summary>The collection's name in the file ("Segmentation").</summary>
         public string Collection = string.Empty;
-        /// <summary>The field ("slot", "position.x"); empty for a collection of plain numbers.</summary>
+        /// <summary>The field ("slot", "position.x") or the vector member ("weights"); empty for a collection of plain numbers.</summary>
         public string Field = string.Empty;
         public double[] Values = Array.Empty<double>();
         /// <summary>The item each element is about, as many as <see cref="Values"/>; empty when the elements relate to none.</summary>

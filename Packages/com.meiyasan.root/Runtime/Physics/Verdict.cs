@@ -7,20 +7,28 @@ namespace RootView.Physics
     /// <summary>
     /// Where an experiment's reconstruction writes what it made of an event, beside its hits and
     /// tracks: the class of physics it took the event for, and which collision each hit belongs to
-    /// (a classifier separating collisions laid over one another). Collection and field names, as
-    /// the experiment's event display says them (<c>EventDisplay.Verdict</c>); nothing of any one
-    /// experiment here.
+    /// (a classifier separating collisions laid over one another); and, when it writes it too, the
+    /// collision each hit truly belongs to. Collection and field names, as the experiment's event
+    /// display says them (<c>EventDisplay.Classifier</c>); nothing of any one experiment here.
     ///
     /// The forms read:
     ///   class:        a collection with one element per event (the first is read), whose field
     ///                 <see cref="ClassField"/> is the class's number and <see cref="ProbabilityField"/>
-    ///                 its probability; or, with no class field, the collection's numbers are a score
-    ///                 for each class, the highest taken (as probabilities if they sum to one, else
-    ///                 through a softmax).
+    ///                 its probability. A field named with a place, "weights[1]", is that number of the
+    ///                 field's (from 0): a vector member of numbers, read whole, holds several (an
+    ///                 EventHeader's weights, say). Or, with no class field, the collection's numbers are
+    ///                 a score for each class, the highest taken (as probabilities if they sum to one,
+    ///                 else through a softmax).
     ///   segmentation: a collection with one element per hit, each related to its hit, whose field
     ///                 <see cref="SlotField"/> is the hit's collision: 0 rejected, 1, 2, 3… the first,
-    ///                 second, third collision. A collection of plain numbers relates to no hit: it
-    ///                 is read in the order of the hits of <see cref="SegmentationHits"/>.
+    ///                 second, third collision; below 0 the hit was not scored, and is not held (nor is a
+    ///                 number above <see cref="Verdict.LargestSlot"/>). A collection of plain numbers, or
+    ///                 a field whose elements relate to no hit, is read in the order of the hits of
+    ///                 <see cref="SegmentationHits"/>: collection by collection, each one's hits by their
+    ///                 number in it.
+    ///   truth:        the same forms (<see cref="TruthCollection"/>, <see cref="TruthSlotField"/>): the
+    ///                 collision each hit truly belongs to, as the reconstruction numbers its own; 0 none
+    ///                 of the event's (background, or a collision of another frame).
     /// </summary>
     [Serializable]
     public sealed class VerdictLayout
@@ -29,7 +37,9 @@ namespace RootView.Physics
         public string Classifier = string.Empty;
 
         public string ClassCollection = string.Empty;
+        /// <summary>The field of the class's number ("physicsClass"), or a number of a field ("weights[0]").</summary>
         public string ClassField = string.Empty;
+        /// <summary>The field of the class's probability ("probability"), or a number of a field ("weights[1]").</summary>
         public string ProbabilityField = string.Empty;
         /// <summary>The classes' names, by their number; a number without a name is shown as "class N".</summary>
         public string[] ClassNames = Array.Empty<string>();
@@ -38,16 +48,26 @@ namespace RootView.Physics
 
         public string SegmentationCollection = string.Empty;
         public string SlotField = string.Empty;
-        /// <summary>For a segmentation of plain numbers: the hit collections, in order, whose hits its numbers are of.</summary>
+        /// <summary>For numbers that relate to no hit: the hit collections, in order, whose hits they are of.</summary>
         public string[] SegmentationHits = Array.Empty<string>();
 
-        /// <summary>The collections to read from a file for it (what the reader is asked for).</summary>
+        /// <summary>Where the reconstruction writes each hit's true collision, in the forms of the segmentation; empty if it does not.</summary>
+        public string TruthCollection = string.Empty;
+        /// <summary>The field of each hit's true collision ("trueSlot", "weights"), as <see cref="SlotField"/> is the segmentation's.</summary>
+        public string TruthSlotField = string.Empty;
+
+        /// <summary>The collections to read from a file for it (what the reader is asked for), each once.</summary>
         public IEnumerable<string> Collections
         {
             get
             {
-                if (!string.IsNullOrEmpty(ClassCollection)) yield return ClassCollection;
-                if (!string.IsNullOrEmpty(SegmentationCollection)) yield return SegmentationCollection;
+                var named = new List<string>();
+                foreach (string c in new[] { ClassCollection, SegmentationCollection, TruthCollection })
+                    if (!string.IsNullOrEmpty(c) && !named.Contains(c))
+                    {
+                        named.Add(c);
+                        yield return c;
+                    }
             }
         }
     }
@@ -58,17 +78,24 @@ namespace RootView.Physics
         /// <summary>The layout of the scene's experiment; null when it has none (then no event has a verdict).</summary>
         public static VerdictLayout Layout;
 
+        /// <summary>The largest collision number held: a number above it is not taken for a collision.</summary>
+        public const int LargestSlot = 255;
+
         /// <summary>The class the event was taken for; empty if the file says none.</summary>
         public string Class = string.Empty;
         /// <summary>What took it for that (<see cref="VerdictLayout.Classifier"/>); empty if not said.</summary>
         public string By = string.Empty;
         /// <summary>Its probability, 0 to 1; NaN if not known.</summary>
         public double Probability = double.NaN;
-        /// <summary>The collision each hit was put in: 0 rejected, 1, 2, 3…; a hit not in it was not segmented.</summary>
+        /// <summary>The collision each hit was put in: 0 rejected, 1, 2, 3…; a hit not in it was not segmented (or not scored).</summary>
         public readonly Dictionary<ItemKey, int> Slots = new Dictionary<ItemKey, int>();
+        /// <summary>The collision each hit truly belongs to, as the reconstruction's file says it (<see cref="VerdictLayout.TruthCollection"/>): 0 none of the event's, 1, 2, 3…; a hit not in it, not known.</summary>
+        public readonly Dictionary<ItemKey, int> TrueSlots = new Dictionary<ItemKey, int>();
 
         public bool HasClass => Class.Length > 0;
         public bool HasSegmentation => Slots.Count > 0;
+        /// <summary>Whether the file says the true collision of hits too, to hold the segmentation against.</summary>
+        public bool HasTrueSlots => TrueSlots.Count > 0;
 
         /// <summary>"Classified by the GNN as DIS (p = 0.87)", or without a classifier named "Reconstructed as: DIS (p = 0.87)"; empty without a class.</summary>
         public string Line => !HasClass ? string.Empty
@@ -88,15 +115,42 @@ namespace RootView.Physics
             return last = Of(e, Layout);
         }
 
-        /// <summary>The verdict on an event with a layout; null if there is none.</summary>
+        /// <summary>The verdict on an event with a layout; null if there is none (no class and no segmentation: a truth alone is no verdict).</summary>
         public static Verdict Of(Event e, VerdictLayout layout)
         {
             EventValues values = e?.Header.Values;
             if (layout == null || values == null || values.Columns.Count == 0) return null;
             var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
             ReadClass(values, layout, verdict);
-            ReadSegmentation(e, values, layout, verdict);
+            List<ItemKey> inOrder = null; // the hits of SegmentationHits in order, found once for both
+            ReadSlots(e, values, layout, layout.SegmentationCollection, layout.SlotField, verdict.Slots, ref inOrder);
+            ReadSlots(e, values, layout, layout.TruthCollection, layout.TruthSlotField, verdict.TrueSlots, ref inOrder);
             return verdict.HasClass || verdict.HasSegmentation ? verdict : null;
+        }
+
+        /// <summary>
+        /// A field as a layout names it: "probability", the field's first number; "weights[1]", the second
+        /// number of the field "weights" (from 0). The field's name, and the place of the number in it.
+        /// </summary>
+        public static string FieldAt(string named, out int place)
+        {
+            place = 0;
+            if (string.IsNullOrEmpty(named)) return string.Empty;
+            string field = named.Trim();
+            int open = field.LastIndexOf('[');
+            if (open <= 0 || field[field.Length - 1] != ']') return field;
+            string inside = field.Substring(open + 1, field.Length - open - 2).Trim();
+            if (!int.TryParse(inside, NumberStyles.None, CultureInfo.InvariantCulture, out int at)) return field;
+            place = at;
+            return field.Substring(0, open).TrimEnd();
+        }
+
+        // The number a layout names in a collection ("weights[1]"); NaN if the event has none there.
+        private static double NumberAt(EventValues values, string collection, string named)
+        {
+            string field = FieldAt(named, out int place);
+            ValueColumn c = values.Find(collection, field);
+            return c != null && place < c.Values.Length ? c.Values[place] : double.NaN;
         }
 
         private static void ReadClass(EventValues values, VerdictLayout layout, Verdict verdict)
@@ -106,11 +160,10 @@ namespace RootView.Physics
             double probability = double.NaN;
             if (!string.IsNullOrEmpty(layout.ClassField))
             {
-                ValueColumn classes = values.Find(layout.ClassCollection, layout.ClassField);
-                if (classes == null || classes.Values.Length == 0) return;
-                number = (int)Math.Round(classes.Values[0]);
-                ValueColumn p = string.IsNullOrEmpty(layout.ProbabilityField) ? null : values.Find(layout.ClassCollection, layout.ProbabilityField);
-                if (p != null && p.Values.Length > 0) probability = p.Values[0];
+                double found = NumberAt(values, layout.ClassCollection, layout.ClassField);
+                if (double.IsNaN(found) || double.IsInfinity(found) || Math.Abs(found) > int.MaxValue) return;
+                number = (int)Math.Round(found);
+                if (!string.IsNullOrEmpty(layout.ProbabilityField)) probability = NumberAt(values, layout.ClassCollection, layout.ProbabilityField);
             }
             else
             {
@@ -142,15 +195,29 @@ namespace RootView.Physics
             return (best, total > 0 ? 1 / total : double.NaN);
         }
 
-        private static void ReadSegmentation(Event e, EventValues values, VerdictLayout layout, Verdict verdict)
+        // A collision number as the file has it, held when it is 0 to LargestSlot: below 0 the hit was not
+        // scored; above, or not a number, it is no collision's.
+        private static bool Held(double value, out int slot)
         {
-            if (string.IsNullOrEmpty(layout.SegmentationCollection) || !values.Has(layout.SegmentationCollection)) return;
-            ValueColumn slots = values.Find(layout.SegmentationCollection, layout.SlotField ?? string.Empty);
-            if (slots == null && string.IsNullOrEmpty(layout.SlotField))
+            slot = -1;
+            if (double.IsNaN(value)) return false;
+            double rounded = Math.Round(value);
+            if (rounded < 0 || rounded > LargestSlot) return false;
+            slot = (int)rounded;
+            return true;
+        }
+
+        // Each hit's collision number from a collection (the segmentation's, or the truth's): by the hit each
+        // element relates to; or, numbers that relate to no hit, one for each hit of SegmentationHits in order.
+        private static void ReadSlots(Event e, EventValues values, VerdictLayout layout, string collection, string field, Dictionary<ItemKey, int> into, ref List<ItemKey> inOrder)
+        {
+            if (string.IsNullOrEmpty(collection) || !values.Has(collection)) return;
+            ValueColumn slots = values.Find(collection, field ?? string.Empty);
+            if (slots == null && string.IsNullOrEmpty(field))
             {
                 // no field named: the collection's one field, if it has only one
                 foreach (ValueColumn c in values.Columns)
-                    if (string.Equals(c.Collection, layout.SegmentationCollection, StringComparison.Ordinal))
+                    if (string.Equals(c.Collection, collection, StringComparison.Ordinal))
                     {
                         if (slots != null) return;
                         slots = c;
@@ -160,32 +227,48 @@ namespace RootView.Physics
             if (slots.Of.Length == slots.Values.Length && slots.Of.Length > 0)
             {
                 for (int i = 0; i < slots.Values.Length; i++)
-                    if (slots.Of[i].IsValid) verdict.Slots[slots.Of[i]] = Math.Max(0, (int)Math.Round(slots.Values[i]));
+                    if (slots.Of[i].IsValid && Held(slots.Values[i], out int slot)) into[slots.Of[i]] = slot;
                 return;
             }
-            // plain numbers: one for each hit of the named collections, in their order
+            // numbers that relate to no hit: one for each hit of the named collections, in their order
             if (layout.SegmentationHits == null || layout.SegmentationHits.Length == 0) return;
-            HitTable hits = e.Hits;
-            int at = 0;
-            foreach (string collection in layout.SegmentationHits)
-            {
-                var ofCollection = new List<(long Id, int Index)>();
-                for (int i = 0; i < hits.Count; i++)
-                    if (string.Equals(e.CollectionName(ItemKind.Hit, i), collection, StringComparison.Ordinal)) ofCollection.Add((hits.Id[i], i));
-                ofCollection.Sort((a, b) => a.Id.CompareTo(b.Id));
-                foreach ((long id, int _) in ofCollection)
-                {
-                    if (at >= slots.Values.Length) return;
-                    verdict.Slots[new ItemKey(ItemKind.Hit, collection, id)] = Math.Max(0, (int)Math.Round(slots.Values[at++]));
-                }
-            }
+            if (inOrder == null) inOrder = HitsInOrder(e, layout.SegmentationHits);
+            int count = Math.Min(inOrder.Count, slots.Values.Length);
+            for (int i = 0; i < count; i++)
+                if (Held(slots.Values[i], out int slot)) into[inOrder[i]] = slot;
         }
 
-        /// <summary>The collision a hit of the event was put in: 0 rejected, 1, 2, 3…; -1 if the segmentation does not hold it.</summary>
-        public int SlotOf(Event e, int hit)
+        // The hits of some collections, collection by collection in the order named, each one's by their number in it.
+        private static List<ItemKey> HitsInOrder(Event e, string[] collections)
         {
+            var of = new Dictionary<string, List<long>>(StringComparer.Ordinal);
+            foreach (string c in collections)
+                if (!string.IsNullOrEmpty(c)) of[c] = new List<long>();
+            HitTable hits = e.Hits;
+            for (int i = 0; i < hits.Count; i++)
+                if (of.TryGetValue(e.CollectionName(ItemKind.Hit, i), out List<long> ids)) ids.Add(hits.Id[i]);
+            var inOrder = new List<ItemKey>(hits.Count);
+            foreach (string c in collections)
+            {
+                if (string.IsNullOrEmpty(c)) continue;
+                List<long> ids = of[c];
+                ids.Sort();
+                foreach (long id in ids) inOrder.Add(new ItemKey(ItemKind.Hit, c, id));
+            }
+            return inOrder;
+        }
+
+        /// <summary>The collision a hit of the event was put in: 0 rejected, 1, 2, 3…; -1 if the segmentation does not hold it (or did not score it).</summary>
+        public int SlotOf(Event e, int hit) => Find(Slots, e, hit);
+
+        /// <summary>The collision a hit of the event truly belongs to, as the reconstruction's file says it: 0 none of the event's, 1, 2, 3…; -1 if not known.</summary>
+        public int TrueSlotOf(Event e, int hit) => Find(TrueSlots, e, hit);
+
+        private static int Find(Dictionary<ItemKey, int> slots, Event e, int hit)
+        {
+            if (slots.Count == 0) return -1;
             ItemKey key = ItemKey.Of(e, ItemKind.Hit, hit);
-            return key.IsValid && Slots.TryGetValue(key, out int slot) ? slot : -1;
+            return key.IsValid && slots.TryGetValue(key, out int slot) ? slot : -1;
         }
     }
 }

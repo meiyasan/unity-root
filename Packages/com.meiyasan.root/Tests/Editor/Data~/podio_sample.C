@@ -1,6 +1,6 @@
 // A small podio file of EDM4hep classes, written twice — as a TTree and as an RNTuple — the way podio
-// lays them out, for RootView's tests (PodioTests). The classes are declared here with EDM4hep's field
-// names; the bridge that reads the files has no dictionary for any of them, as with a real file.
+// lays them out, for RootView's tests (PodioTests, PodioValuesTests). The classes are declared here with
+// EDM4hep's field names; the bridge that reads the files has no dictionary for any of them, as with a real file.
 //
 //   root -l -b -q 'podio_sample.C+("OUTPUT_DIRECTORY")'
 //
@@ -12,6 +12,12 @@
 // a calorimeter's two raw hits (cells 11 and 12), its two reconstructed hits, each with its raw hit as a
 // one-to-one relation (as models built on EDM4hep relate them), one simulated hit in cell 11, and a link
 // from raw hit 0 to that simulated hit.
+//
+// Numbers a reconstruction keeps in vector members, each element's a range of the member (PodioValuesTests):
+// in each entry a label, one event header whose weights are [class, probability, …] ("Labels",
+// "_Labels_weights"); the track's hit numbers per subdetector (int, "_SiTracks_subdetectorHitNumbers"); and in
+// entry 1 an event header per reconstructed calorimeter hit, related to its hit, its weights one number each
+// ("HitLabels", "_HitLabels_hit", "_HitLabels_weights": 2 and -1).
 #include <ROOT/RNTupleModel.hxx>
 #include <ROOT/RNTupleWriter.hxx>
 #include <TFile.h>
@@ -32,7 +38,7 @@ struct ObjectID {
 namespace edm4hep {
 struct Vector3f { float x = 0, y = 0, z = 0; };
 struct Vector3d { double x = 0, y = 0, z = 0; };
-struct EventHeaderData { uint64_t eventNumber = 0; uint32_t runNumber = 0; uint64_t timeStamp = 0; double weight = 1; };
+struct EventHeaderData { uint64_t eventNumber = 0; uint32_t runNumber = 0; uint64_t timeStamp = 0; double weight = 1; uint32_t weights_begin = 0, weights_end = 0; };
 struct MCParticleData {
    int32_t PDG = 0, generatorStatus = 0, simulatorStatus = 0;
    float charge = 0, time = 0;
@@ -56,6 +62,7 @@ struct TrackData {
    int32_t type = 0;
    float chi2 = 0;
    int32_t ndf = 0, Nholes = 0;
+   uint32_t subdetectorHitNumbers_begin = 0, subdetectorHitNumbers_end = 0;
    uint32_t trackStates_begin = 0, trackStates_end = 0, trackerHits_begin = 0, trackerHits_end = 0;
 };
 struct TrackMCParticleLinkData { float weight = 1; };
@@ -147,6 +154,7 @@ struct Event {
    std::vector<edm4hep::SimTrackerHitData> hits;
    std::vector<podio::ObjectID> hitParticle;
    std::vector<edm4hep::TrackData> tracks;
+   std::vector<int32_t> trackHitNumbers;
    std::vector<edm4hep::TrackState> states;
    std::vector<podio::ObjectID> trackHits;
    std::vector<edm4hep::TrackMCParticleLinkData> links;
@@ -159,7 +167,18 @@ struct Event {
    std::vector<edm4hep::SimCalorimeterHitData> simCaloHits;
    std::vector<myexp::CaloRawHitSimHitLinkData> caloLinks;
    std::vector<podio::ObjectID> caloLinkFrom, caloLinkTo;
+   std::vector<edm4hep::EventHeaderData> labels, hitLabels;
+   std::vector<double> labelWeights, hitLabelWeights;
+   std::vector<podio::ObjectID> hitLabelHit;
 };
+
+// An element of numbers kept in a vector member: its range there.
+void Keep(edm4hep::EventHeaderData &element, std::vector<double> &member, std::initializer_list<double> weights)
+{
+   element.weights_begin = uint32_t(member.size());
+   member.insert(member.end(), weights);
+   element.weights_end = uint32_t(member.size());
+}
 
 // The helix the track's states lie on (mm, GeV, T): EDM4hep's convention, omega > 0 turning clockwise seen from +z.
 const double kBz = 2.0, kPt = 1.0, kPhi = 0.3, kTanL = 0.5, kD0 = 0.2, kZ0 = 1.0;
@@ -203,7 +222,11 @@ std::vector<Event> Make()
       }
       edm4hep::TrackData t;
       t.chi2 = 3.5f; t.ndf = 4; t.trackStates_begin = 0; t.trackStates_end = 3; t.trackerHits_begin = 0; t.trackerHits_end = 2;
+      t.subdetectorHitNumbers_begin = 0; t.subdetectorHitNumbers_end = 3;
       e.tracks.push_back(t);
+      e.trackHitNumbers = {2, 0, 1};
+      e.labels.emplace_back();
+      Keep(e.labels.back(), e.labelWeights, {3, 0.75, 0.125, 1, 1});
       // At the IP (location 1) with the impact parameters; at the first (2) and last (3) hit, each about itself.
       edm4hep::TrackState ip;
       ip.location = 1; ip.D0 = float(kD0); ip.phi = float(kPhi); ip.omega = float(kOmega); ip.Z0 = float(kZ0); ip.tanLambda = float(kTanL);
@@ -245,14 +268,21 @@ std::vector<Event> Make()
       made.parents_begin = 0; made.parents_end = 1;
       e.particles.push_back(made);
       e.parents.push_back({5, mc});
-      const uint32_t raw = Id("CaloRawHits"), sim = Id("CaloSimHits");
+      const uint32_t raw = Id("CaloRawHits"), sim = Id("CaloSimHits"), calo = Id("CaloHits");
       for (uint64_t cell : {11u, 12u}) {
          e.rawHits.push_back({cell, 100, 0});
          edm4hep::CalorimeterHitData h;
          h.cellID = cell; h.energy = 0.5f; h.position = {0, 1000, float(10 * cell)};
          e.caloHits.push_back(h);
          e.caloRawHit.push_back({int32_t(e.rawHits.size() - 1), raw});
+         // what a reconstruction made of the hit: a plain field, and one weight in the member
+         e.hitLabels.emplace_back();
+         e.hitLabels.back().weight = cell == 11 ? 0.9 : 0.2;
+         Keep(e.hitLabels.back(), e.hitLabelWeights, {cell == 11 ? 2.0 : -1.0});
+         e.hitLabelHit.push_back({int32_t(e.caloHits.size() - 1), calo});
       }
+      e.labels.emplace_back();
+      Keep(e.labels.back(), e.labelWeights, {7, 0.5, 0.25, 2, 1});
       edm4hep::SimCalorimeterHitData s;
       s.cellID = 11; s.energy = 0.4f; s.position = {0, 1000, 110};
       e.simCaloHits.push_back(s);
@@ -280,6 +310,7 @@ void podio_sample(const char *directory)
       tree.Branch("VXDCollection", &e.hits, 32000, 99);
       tree.Branch("_VXDCollection_particle", &e.hitParticle, 32000, 99);
       tree.Branch("SiTracks", &e.tracks, 32000, 99);
+      tree.Branch("_SiTracks_subdetectorHitNumbers", &e.trackHitNumbers, 32000, 99);
       tree.Branch("_SiTracks_trackStates", &e.states, 32000, 99);
       tree.Branch("_SiTracks_trackerHits", &e.trackHits, 32000, 99);
       tree.Branch("SiTracksMCTruthLink", &e.links, 32000, 99);
@@ -294,6 +325,11 @@ void podio_sample(const char *directory)
       tree.Branch("CaloRawHitLinks", &e.caloLinks, 32000, 99);
       tree.Branch("_CaloRawHitLinks_from", &e.caloLinkFrom, 32000, 99);
       tree.Branch("_CaloRawHitLinks_to", &e.caloLinkTo, 32000, 99);
+      tree.Branch("Labels", &e.labels, 32000, 99);
+      tree.Branch("_Labels_weights", &e.labelWeights, 32000, 99);
+      tree.Branch("HitLabels", &e.hitLabels, 32000, 99);
+      tree.Branch("_HitLabels_hit", &e.hitLabelHit, 32000, 99);
+      tree.Branch("_HitLabels_weights", &e.hitLabelWeights, 32000, 99);
       for (const Event &one : events) {
          e = one;
          tree.Fill();
@@ -309,6 +345,7 @@ void podio_sample(const char *directory)
       auto hits = model->MakeField<std::vector<edm4hep::SimTrackerHitData>>("VXDCollection");
       auto hitParticle = model->MakeField<std::vector<podio::ObjectID>>("_VXDCollection_particle");
       auto tracks = model->MakeField<std::vector<edm4hep::TrackData>>("SiTracks");
+      auto trackHitNumbers = model->MakeField<std::vector<int32_t>>("_SiTracks_subdetectorHitNumbers");
       auto states = model->MakeField<std::vector<edm4hep::TrackState>>("_SiTracks_trackStates");
       auto trackHits = model->MakeField<std::vector<podio::ObjectID>>("_SiTracks_trackerHits");
       auto links = model->MakeField<std::vector<edm4hep::TrackMCParticleLinkData>>("SiTracksMCTruthLink");
@@ -323,13 +360,20 @@ void podio_sample(const char *directory)
       auto caloLinks = model->MakeField<std::vector<myexp::CaloRawHitSimHitLinkData>>("CaloRawHitLinks");
       auto caloLinkFrom = model->MakeField<std::vector<podio::ObjectID>>("_CaloRawHitLinks_from");
       auto caloLinkTo = model->MakeField<std::vector<podio::ObjectID>>("_CaloRawHitLinks_to");
+      auto labels = model->MakeField<std::vector<edm4hep::EventHeaderData>>("Labels");
+      auto labelWeights = model->MakeField<std::vector<double>>("_Labels_weights");
+      auto hitLabels = model->MakeField<std::vector<edm4hep::EventHeaderData>>("HitLabels");
+      auto hitLabelHit = model->MakeField<std::vector<podio::ObjectID>>("_HitLabels_hit");
+      auto hitLabelWeights = model->MakeField<std::vector<double>>("_HitLabels_weights");
       auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", dir + "/podio_sample.rntuple.root");
       for (const Event &one : events) {
          *header = one.header; *particles = one.particles; *parents = one.parents; *daughters = one.daughters;
-         *hits = one.hits; *hitParticle = one.hitParticle; *tracks = one.tracks; *states = one.states; *trackHits = one.trackHits;
-         *links = one.links; *linkFrom = one.linkFrom; *linkTo = one.linkTo; *wireHits = one.wireHits; *wireHitParticle = one.wireHitParticle;
-         *rawHits = one.rawHits; *caloHits = one.caloHits; *caloRawHit = one.caloRawHit; *simCaloHits = one.simCaloHits;
-         *caloLinks = one.caloLinks; *caloLinkFrom = one.caloLinkFrom; *caloLinkTo = one.caloLinkTo;
+         *hits = one.hits; *hitParticle = one.hitParticle; *tracks = one.tracks; *trackHitNumbers = one.trackHitNumbers; *states = one.states;
+         *trackHits = one.trackHits; *links = one.links; *linkFrom = one.linkFrom; *linkTo = one.linkTo; *wireHits = one.wireHits;
+         *wireHitParticle = one.wireHitParticle; *rawHits = one.rawHits; *caloHits = one.caloHits; *caloRawHit = one.caloRawHit;
+         *simCaloHits = one.simCaloHits; *caloLinks = one.caloLinks; *caloLinkFrom = one.caloLinkFrom; *caloLinkTo = one.caloLinkTo;
+         *labels = one.labels; *labelWeights = one.labelWeights; *hitLabels = one.hitLabels; *hitLabelHit = one.hitLabelHit;
+         *hitLabelWeights = one.hitLabelWeights;
          writer->Fill();
       }
    }

@@ -7,8 +7,9 @@ namespace RootView.Tests
 {
     /// <summary>
     /// The ground truth an experiment writes into its particles' generator statuses: the process and the
-    /// collision of each particle, the background's bands, recovered when the status went through a 16-bit
-    /// field; the event's processes, its background, and its hits' collisions.
+    /// collision of each particle, the background's bands (below the first class, where a scheme starts its
+    /// classes above them), recovered when the status went through a 16-bit field; the event's processes, its
+    /// background, and its hits' collisions.
     /// </summary>
     public sealed class TruthTests
     {
@@ -82,6 +83,61 @@ namespace RootView.Tests
             // a status written whole keeps its collision
             o = code.Decode(2 * 1000000 + 140001);
             Assert.That((o.Slot, o.Class, o.Code), Is.EqualTo((2, 14, 1)));
+        }
+
+        // Streams of 1000: the background's bands 1 to 9 below 10 000, then a class every 1000 from there; a
+        // collision of the frame every 1 000 000.
+        private static GeneratorStatusCode Streams(int classes = 26, int largestCode = 999, bool through16Bits = false)
+        {
+            var names = new string[classes + 1];
+            names[0] = "background";
+            for (int i = 1; i < names.Length; i++) names[i] = "c" + i;
+            return new GeneratorStatusCode
+            {
+                ClassStep = 1000, FirstClassAt = 10000, BandStep = 1000, SlotStep = 1000000, LargestCode = largestCode, Through16Bits = through16Bits,
+                ClassNames = names, BandNames = new[] { "b1", "b2", "b3", "b4", "b5", "b6" },
+            };
+        }
+
+        [Test]
+        public void AClassesFirstStatusAboveTheBandsSaysWhereTheClassesStart()
+        {
+            GeneratorStatusCode code = Streams();
+            GeneratorStatusCode.Origin o = code.Decode(10001);
+            Assert.That((o.Class, o.Band, o.Code, code.Name(o)), Is.EqualTo((1, 0, 1, "c1")), "the first class at 10 000");
+            Assert.That((code.Decode(10999).Class, code.Decode(10999).Code), Is.EqualTo((1, 999)));
+            Assert.That((code.Decode(11000).Class, code.Decode(11000).Code), Is.EqualTo((2, 0)), "the next class 1000 on");
+            Assert.That(code.Name(code.Decode(35001)), Is.EqualTo("c26"), "the last");
+            Assert.That(code.Name(code.Decode(36001)), Is.EqualTo("class 27"), "a class without a name");
+            // below the first class: the background's bands, named or not, and the generator's own codes
+            o = code.Decode(2001);
+            Assert.That((o.Class, o.Band, o.Code, o.IsBackground, code.Name(o)), Is.EqualTo((0, 2, 1, true, "b2")));
+            o = code.Decode(9001);
+            Assert.That((o.Class, o.Band, code.Name(o)), Is.EqualTo((0, 9, "background 9")), "a band without a name, still below the classes");
+            Assert.That(code.Decode(999).Known, Is.False, "the generator's own code");
+            // a collision of the frame above them all
+            o = code.Decode(2 * 1000000 + 17001);
+            Assert.That((o.Slot, o.Class, o.Code), Is.EqualTo((2, 8, 1)));
+            // without a first class of its own the classes start at one step, as ever
+            code.FirstClassAt = 0;
+            Assert.That((code.Decode(2001).Class, code.Decode(2001).Code), Is.EqualTo((2, 1)));
+        }
+
+        [Test]
+        public void AStatusThatLostItsHighBitsIsRecoveredUpToTheLastClassAfterTheFirst()
+        {
+            // 100 classes from 10 000: the largest status, 109 200 (class 100's code 200), is over 16 bits
+            GeneratorStatusCode code = Streams(100, 200, true);
+            // 105001 % 65536 = 39465: not class 30's code 465, no generator's, but class 96's code 1
+            GeneratorStatusCode.Origin o = code.Decode(105001 % 65536);
+            Assert.That((o.Class, o.Code, o.Recovered), Is.EqualTo((96, 1, true)));
+            o = code.Decode(39001);
+            Assert.That((o.Class, o.Code, o.Recovered), Is.EqualTo((30, 1, false)), "what never went over stays as it is");
+            // a scheme whose statuses all fit in 16 bits (to 35 200) has nothing to recover: a status it cannot
+            // write is not taken for another
+            code = Streams(26, 200, true);
+            Assert.That(code.Name(code.Decode(35001)), Is.EqualTo("c26"));
+            Assert.That(code.Decode(39465).Known, Is.False, "class 30's code 465: no value of the scheme");
         }
 
         // Two collisions of the frame and a band of background, each a particle and what the simulation

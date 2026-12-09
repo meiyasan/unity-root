@@ -471,6 +471,7 @@ MonoBehaviour:
   Elevation: 18
   Distance: 0
   PlayEvents: 1
+  DragSpeed: 0.25
 --- !u!20 &351572672
 Camera:
   m_ObjectHideFlags: 0
@@ -655,13 +656,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1c12e6bc880534877aebb3cd348ba2a1, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EIC.EicEventDisplay
+  command: 
+  variables: []
   SimulationFile: var/data/sim/pions.edm4hep.root
   NoiseFile: var/data/sim/noise.edm4hep.root
   NoiseEvents: 4
-  FrameNs: 200
+  Frame: 200
   Seed: 1
-  Image: eic-shell-container
-  Platform: linux/amd64
   DetectorConfig: 
   Parameters: 
 --- !u!1 &623530512
@@ -1174,6 +1175,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   look:
     On: 1
+    Majestic: 1
     Background: {r: 0.015, g: 0.02, b: 0.045, a: 1}
     GlassOpacity: 0.35
     GlassTint: {r: 0.32, g: 0.45, b: 0.8, a: 0.85}
@@ -1182,11 +1184,11 @@ MonoBehaviour:
     FaceOpacity: 1
     Field: 0
     TrackColour: {r: 1, g: 0.82, b: 0.16, a: 0.95}
-    TrackWidth: 2
+    TrackWidth: 0.98
     Neutrals: 0
     NeutralColour: {r: 1, g: 0.95, b: 0.7, a: 0.35}
     BeamColour: {r: 0.75, g: 0.9, b: 1, a: 0.9}
-    GeneratorColour: {r: 0.45, g: 1, b: 0.85, a: 0.9}
+    GeneratedColour: {r: 1, g: 1, b: 1, a: 1}
     HitColour: {r: 0.35, g: 1, b: 0.4, a: 0.95}
     Towers: 1
     TowersInside: 1
@@ -1312,9 +1314,9 @@ MonoBehaviour:
   detailDepth: 4
   triangleBudget: 6000000
   colourSource: 0
-  m_Opacity: 1
-  m_Luminosity: 2.55
-  m_Saturation: 1.33
+  m_Opacity: 0.971
+  m_Luminosity: 2.47
+  m_Saturation: 1.75
 --- !u!4 &1230392720
 Transform:
   m_ObjectHideFlags: 0
@@ -1389,7 +1391,7 @@ MonoBehaviour:
   opacity: 0.35
   floor: 0.03
   fullScale: 0
-  visible: 1
+  visible: 0
   look: 0
   isoStep: 0.25
   isoWidth: 1.5

@@ -6,13 +6,15 @@ using RootView.Physics;
 using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
+using Event = RootView.Physics.Event;
 
 namespace EIC.Tests
 {
     /// <summary>
     /// The EIC's reconstruction as a command line: EICrecon on the simulation, or timeframe_builder then
     /// EICrecon with noise, run where EICrecon is installed; each file given whole, quoted for the shell;
-    /// laid out one option a line, and the same command, word for word, as it was on one line.
+    /// laid out one option a line, and the same command, word for word, as it was on one line. And what
+    /// the files say of each event: the campaign's statuses, and the event builder's GNN as its files hold it.
     /// </summary>
     public sealed class EICEventDisplayTests
     {
@@ -56,24 +58,144 @@ namespace EIC.Tests
         }
 
         [Test]
-        public void TheCampaignsStatusesSayTheirProcessEvenAfterNpsimKeptTheirLow16Bits()
+        public void TheCampaignsStatusesSayTheirStreamsProcessOrBackground()
         {
             GeneratorStatusCode code = EICEventDisplay.Campaign;
-            // what npsim wrote of them, from DD4hep's report of the truncation
-            Assert.That(code.Name(code.Decode(4465)), Is.EqualTo("ddis"), "70001");
-            Assert.That(code.Name(code.Decode(8929)), Is.EqualTo("tcs"), "140001");
-            Assert.That(code.Name(code.Decode(3393)), Is.EqualTo("upsilon"), "200001");
-            Assert.That(code.Name(code.Decode(63393)), Is.EqualTo("photoprod"), "260001");
-            Assert.That(code.Name(code.Decode(10001)), Is.EqualTo("ncdisq1"), "below the limit, as it was");
-            Assert.That(code.Name(code.Decode(60001)), Is.EqualTo("ccdisq1000"));
-            // the background, in its bands
-            Assert.That(code.Name(code.Decode(3001)), Is.EqualTo("electron beam gas"));
-            Assert.That(code.Name(code.Decode(6001)), Is.EqualTo("proton beam gas"));
-            Assert.That(code.Name(code.Decode(1001)), Is.EqualTo("noise"), "what timeframe_builder lays over the simulation here");
+            string Named(int status) => code.Name(code.Decode(status));
+            // streams 10 and up: the processes, a status's class its stream - 10 in the GNN's list
+            Assert.That(Named(10001), Is.EqualTo("ncdisq1"));
+            Assert.That(Named(15001), Is.EqualTo("ccdisq1000"));
+            Assert.That(Named(17001), Is.EqualTo("dvcs"));
+            Assert.That(Named(20001), Is.EqualTo("dempq3to10"));
+            Assert.That(Named(30001), Is.EqualTo("mesonsf"));
+            Assert.That(Named(31001), Is.EqualTo("cohphi"));
+            Assert.That(Named(32001), Is.EqualTo("rho"));
+            Assert.That(Named(35001), Is.EqualTo("photoprod"));
+            Assert.That(Named(35999), Is.EqualTo("photoprod"), "the largest status in the files");
+            // streams 1 to 6: the background, in its bands
+            Assert.That(Named(2001), Is.EqualTo("synchrotron radiation"));
+            Assert.That(Named(3001), Is.EqualTo("electron beam gas"));
+            Assert.That(Named(6001), Is.EqualTo("proton beam gas"));
+            Assert.That(Named(1001), Is.EqualTo("noise"), "what timeframe_builder lays over the simulation here");
             Assert.That(code.Decode(3001).IsBackground, Is.True);
-            // a plain generator's file: nothing said
+            Assert.That(code.Decode(17001).IsBackground, Is.False);
+            // stream 0: the generator's own code, nothing said
             Assert.That(code.Decode(1).Known, Is.False);
+            Assert.That(code.Name(code.Decode(1)), Is.Empty);
             Assert.That(code.Decode(4).Known, Is.False);
+            // a collision of the frame, were it said
+            GeneratorStatusCode.Origin o = code.Decode(1017001);
+            Assert.That((o.Slot, code.Name(o), o.Code), Is.EqualTo((1, "dvcs", 1)), "dvcs, of the frame's collision 1");
+            Assert.That(code.Through16Bits, Is.False, "35 999 fits in npsim's 16 bits: nothing to recover");
+        }
+
+        // The GNN's collections of hits, in the order of its numbers per hit (the event builder's 21, then the Roman pots').
+        private static readonly string[] SegmentedHits =
+        {
+            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "B0TrackerRecHits",
+            "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
+            "TOFBarrelRecHits", "TOFEndcapRecHits", "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits",
+            "EcalEndcapNRecHits", "EcalEndcapPRecHits", "EcalFarForwardZDCRecHits", "B0ECalRecHits",
+            "HcalBarrelRecHits", "HcalEndcapNRecHits", "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits",
+            "LFHCALRecHits", "ForwardRomanPotRecHits",
+        };
+
+        // An event as the event builder's files hold one: two hits in each of the GNN's collections (each
+        // collection's second hit first, as a file need not keep them in order), and its numbers as event
+        // headers' weights. The label: dvcs (class 7) with p 0.95, two collisions, accepted. Per hit, in
+        // the collections' order and each one's hits by their number: the GNN's collision (-1 for the
+        // silicon's, not scored; 1 for the first hit of each other collection, 2 for the second) and the
+        // truth's, numbered again (2 and 1; the silicon's 0, background). Without the Roman pots' hits the
+        // numbers keep theirs at the end, as the files without them do.
+        private static Event Candidate(bool romanPots)
+        {
+            var predicted = new List<double>();
+            var truth = new List<double>();
+            var b = new EventBuilder();
+            int along = 0;
+            foreach (string collection in SegmentedHits)
+            {
+                bool silicon = collection.StartsWith("Si", System.StringComparison.Ordinal);
+                for (int id = 0; id < 2; id++)
+                {
+                    predicted.Add(silicon ? -1 : id + 1);
+                    truth.Add(silicon ? 0 : 2 - id);
+                }
+                if (!romanPots && collection == "ForwardRomanPotRecHits") continue;
+                for (int id = 1; id >= 0; id--)
+                    b.Add(new Hit { Stage = Stage.Reconstruction, Collection = collection, Id = id, Position = new Vec3(10 * ++along, id, 0), Energy = 1e-3, Particle = -1 });
+            }
+            b.Header = new EventHeader
+            {
+                Source = "chk_prod11rp_disp_o.root", Entry = 3712,
+                Values = new EventValues(new List<ValueColumn>
+                {
+                    new ValueColumn { Collection = "CandidateGNNLabel", Field = "weight", Values = new double[] { 1 } },
+                    new ValueColumn { Collection = "CandidateGNNLabel", Field = "weights_begin", Values = new double[] { 0 } },
+                    new ValueColumn { Collection = "CandidateGNNLabel", Field = "weights_end", Values = new double[] { 5 } },
+                    new ValueColumn { Collection = "CandidateGNNLabel", Field = "weights", Values = new[] { 7, 0.95, 0.01, 2, 1 } },
+                    new ValueColumn { Collection = "CandidateGNNSegmentation", Field = "weights", Values = predicted.ToArray() },
+                    new ValueColumn { Collection = "CandidateGNNSegmentationTruth", Field = "weights", Values = truth.ToArray() },
+                }),
+            };
+            return b.Build();
+        }
+
+        private static int HitOf(Event e, string collection, long id)
+        {
+            for (int i = 0; i < e.Hits.Count; i++)
+                if (e.CollectionName(ItemKind.Hit, i) == collection && e.Hits.Id[i] == id) return i;
+            Assert.Fail($"no hit {id} of {collection}");
+            return -1;
+        }
+
+        [Test]
+        public void TheGNNsVerdictIsReadAsTheEventBuildersFilesHoldIt()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                VerdictLayout layout = display.Classifier;
+                Assert.That(layout.SegmentationHits, Is.EqualTo(SegmentedHits), "the collections, in the order of the numbers");
+                Assert.That(layout.Collections, Is.EqualTo(new[] { "CandidateGNNLabel", "CandidateGNNSegmentation", "CandidateGNNSegmentationTruth" }), "what the reader is asked for");
+                Assert.That(layout.ClassNames.Length, Is.EqualTo(26));
+                Assert.That((layout.ClassNames[0], layout.ClassNames[7], layout.ClassNames[25]), Is.EqualTo(("ncdisq1", "dvcs", "photoprod")), "the GNN's classes, from 0");
+                var withBackground = new List<string> { "background" };
+                withBackground.AddRange(layout.ClassNames);
+                Assert.That(EICEventDisplay.Campaign.ClassNames, Is.EqualTo(withBackground), "the statuses' classes: the same list, one up");
+
+                foreach (bool romanPots in new[] { true, false })
+                {
+                    Event e = Candidate(romanPots);
+                    string which = romanPots ? "with the Roman pots" : "without the Roman pots' hits";
+                    Verdict v = Verdict.Of(e, layout);
+                    Assert.That(v, Is.Not.Null, which);
+                    Assert.That(v.Line, Is.EqualTo("Classified by the GNN as dvcs (p = 0.95)"), which);
+                    foreach (string collection in SegmentedHits)
+                    {
+                        if (!romanPots && collection == "ForwardRomanPotRecHits") continue;
+                        bool silicon = collection.StartsWith("Si", System.StringComparison.Ordinal);
+                        for (int id = 0; id < 2; id++)
+                        {
+                            int hit = HitOf(e, collection, id);
+                            Assert.That(v.SlotOf(e, hit), Is.EqualTo(silicon ? -1 : id + 1), $"{which}: {collection} {id}: the GNN's collision; -1 not scored");
+                            Assert.That(v.TrueSlotOf(e, hit), Is.EqualTo(silicon ? 0 : 2 - id), $"{which}: {collection} {id}: the truth's");
+                        }
+                    }
+
+                    // held against the truth the file gives: the GNN's 1 is the truth's 2, and every scored hit right
+                    SegmentationQuality s = SegmentationQuality.Judge(e, v, null, null);
+                    Assert.That(s, Is.Not.Null, which + ": no simulated hits needed");
+                    Assert.That((s.CollisionOfSlot(1), s.CollisionOfSlot(2)), Is.EqualTo((2, 1)), which);
+                    int scored = 2 * (romanPots ? 19 : 18);
+                    Assert.That((s.Right, s.Wrong, s.Shared, s.NotJudged), Is.EqualTo((scored, 0, 0, 0)), which + ": the silicon's hits, not scored, not counted");
+                    Assert.That(s.OfHit(HitOf(e, "SiBarrelVertexRecHits", 0)), Is.EqualTo(Segmented.Unknown), which);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
         }
 
         [Test]

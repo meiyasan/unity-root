@@ -31,7 +31,17 @@ namespace RootView.Physics
         /// <see cref="StageOnly"/> keeps them (a file's generation and reconstruction without its
         /// simulation, which is made again).
         /// </summary>
-        public static Event Stages(Event e, Func<Stage, bool> kept)
+        public static Event Stages(Event e, Func<Stage, bool> kept) => Copy(e, kept, null, null);
+
+        /// <summary>
+        /// The event again, each particle's time and each track point's what <paramref name="particleTime"/>
+        /// and <paramref name="pointTime"/> say of it by its index, all else as it was: what a reader gave no
+        /// time is placed so once it can be (<see cref="Paths"/>).
+        /// </summary>
+        public static Event Retimed(Event e, Func<int, double> particleTime, Func<int, double> pointTime) => Copy(e, s => true, particleTime, pointTime);
+
+        // The items of the stages kept, their times as given (null: as they were).
+        private static Event Copy(Event e, Func<Stage, bool> kept, Func<int, double> particleTime, Func<int, double> pointTime)
         {
             int[] Map(int count, Func<int, bool> kept)
             {
@@ -69,8 +79,8 @@ namespace RootView.Physics
                     builder.Add(new Particle
                     {
                         Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
-                        Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i],
-                        Parent = Index(particleMap, p.Parent[i]), Source = p.Source[i],
+                        Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = particleTime != null ? particleTime(i) : p.Time[i],
+                        Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i], Parent = Index(particleMap, p.Parent[i]), Source = p.Source[i],
                     });
             TrackPointTable tp = e.TrackPoints;
             for (int i = 0; i < tp.Count; i++)
@@ -78,7 +88,7 @@ namespace RootView.Physics
                     builder.Add(new TrackPoint
                     {
                         Stage = tp.Stage[i], Collection = e.CollectionName(ItemKind.TrackPoint, i), Id = tp.Id[i], Position = tp.Position[i], Momentum = tp.Momentum[i],
-                        HasMomentum = tp.HasMomentum[i], Time = tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]),
+                        HasMomentum = tp.HasMomentum[i], Time = pointTime != null ? pointTime(i) : tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]),
                     });
             HitTable h = e.Hits;
             for (int i = 0; i < h.Count; i++)

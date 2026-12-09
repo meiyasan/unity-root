@@ -57,6 +57,9 @@ namespace RootView.Physics
 
         private Reconstructed[] hit = Array.Empty<Reconstructed>(), track = Array.Empty<Reconstructed>();
         private bool[] hitMissed = Array.Empty<bool>(), particleMissed = Array.Empty<bool>();
+        // The particles each reconstructed hit was matched to, one after another: those of hit i end at
+        // particlesEnd[i] and begin where those of hit i - 1 end. Empty when the hits are not compared.
+        private int[] particlesEnd = Array.Empty<int>(), particlesOf = Array.Empty<int>();
 
         /// <summary>Whether the event holds anything simulated: only then is what was generated one stage among others.</summary>
         public bool HasSimulation { get; private set; }
@@ -112,6 +115,18 @@ namespace RootView.Physics
         public Reconstructed OfTrack(int i) => i >= 0 && i < track.Length ? track[i] : Reconstructed.Unknown;
         public bool HitMissed(int i) => i >= 0 && i < hitMissed.Length && hitMissed[i];
         public bool ParticleMissed(int i) => i >= 0 && i < particleMissed.Length && particleMissed[i];
+
+        /// <summary>
+        /// The particles of the simulated hits a reconstructed hit was matched to, by index, each once, in order:
+        /// by the file's links, by the same cell, else within <see cref="GoodCm"/> (nothing there: within
+        /// <see cref="FarCm"/>). Empty when it was matched to none, or the hits are not compared.
+        /// </summary>
+        public IReadOnlyList<int> ParticlesOf(int hit)
+        {
+            if (hit < 0 || hit >= particlesEnd.Length) return Array.Empty<int>();
+            int from = hit == 0 ? 0 : particlesEnd[hit - 1];
+            return from == particlesEnd[hit] ? (IReadOnlyList<int>)Array.Empty<int>() : new ArraySegment<int>(particlesOf, from, particlesEnd[hit] - from);
+        }
 
         // One event at a time is drawn, by several layers: the last worked out is kept.
         private static Event keptFor;
@@ -197,7 +212,24 @@ namespace RootView.Physics
                     there.Add(s);
                 }
                 var seen = new HashSet<int>();
+                var seenFar = new HashSet<int>(); // the particles within FarCm, for a hit with nothing within GoodCm
                 var stoodFor = new bool[hits.Count];
+                // each hit's particles kept, in the order of the hits (the reconstructed are in that order)
+                q.particlesEnd = new int[hits.Count];
+                var matched = new List<int>();
+                var sorted = new List<int>();
+                int keptUpTo = 0;
+                void Keep(int r, HashSet<int> particlesOfHit)
+                {
+                    for (; keptUpTo < r; keptUpTo++) q.particlesEnd[keptUpTo] = matched.Count;
+                    sorted.Clear();
+                    foreach (int particle in particlesOfHit)
+                        if (particle >= 0) sorted.Add(particle);
+                    sorted.Sort();
+                    matched.AddRange(sorted);
+                    q.particlesEnd[r] = matched.Count;
+                    keptUpTo = r + 1;
+                }
                 // The collections with a hit that stands for something simulated: only there is a hit
                 // with nothing simulated about it a mistake. Elsewhere the event holds nothing of that
                 // detector's simulation (a file that kept only the reconstruction of it).
@@ -219,6 +251,7 @@ namespace RootView.Physics
                         }
                         q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                         comparedIn.Add(hits.Collection[r]);
+                        Keep(r, seen);
                         continue;
                     }
                     if (hits.CellId[r] != 0 && byCell.TryGetValue(hits.CellId[r], out List<int> sameCell))
@@ -233,11 +266,13 @@ namespace RootView.Physics
                         }
                         q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                         comparedIn.Add(hits.Collection[r]);
+                        Keep(r, seen);
                         continue;
                     }
                     Vec3 p = hits.Position[r];
                     int cx = At(p.X), cy = At(p.Y), cz = At(p.Z);
                     seen.Clear();
+                    seenFar.Clear();
                     // ownNear, ownFar: a simulated hit of the event's own (not background) within reach
                     bool near = false, anywhere = false, unowned = false, ownNear = false, ownFar = false;
                     for (int dx = -1; dx <= 1; dx++)
@@ -253,6 +288,7 @@ namespace RootView.Physics
                                     stoodFor[s] = true;
                                     bool own = !particles.IsBackground(hits.Particle[s]);
                                     ownFar |= own;
+                                    seenFar.Add(hits.Particle[s]);
                                     if (d > good) continue;
                                     near = true;
                                     ownNear |= own;
@@ -265,7 +301,11 @@ namespace RootView.Physics
                         : !ownNear ? Reconstructed.Background
                         : seen.Count + (unowned && seen.Count == 0 ? 1 : 0) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                     if (anywhere) comparedIn.Add(hits.Collection[r]);
+                    if (near) Keep(r, seen);
+                    else if (anywhere) Keep(r, seenFar);
                 }
+                for (; keptUpTo < hits.Count; keptUpTo++) q.particlesEnd[keptUpTo] = matched.Count;
+                q.particlesOf = matched.ToArray();
                 foreach (int r in reconstructed)
                 {
                     if (q.hit[r] == Reconstructed.Wrong && !comparedIn.Contains(hits.Collection[r])) q.hit[r] = Reconstructed.Unknown;

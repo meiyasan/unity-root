@@ -12,6 +12,9 @@ namespace RootView.Physics
     /// Class 0 is the background, itself made of bands of <see cref="BandStep"/> (one source of background
     /// each: band k is k × <see cref="BandStep"/> + code); classes 1, 2, 3… are processes of physics. A
     /// status below <see cref="BandStep"/> is the generator's own code alone, nothing said of its process.
+    /// A scheme whose first class does not start at <see cref="ClassStep"/> says where it does
+    /// (<see cref="FirstClassAt"/>): class c is then at <see cref="FirstClassAt"/> + <see cref="ClassStep"/> × (c − 1),
+    /// and the bands of background fill the statuses below it.
     ///
     /// A status written into a 16-bit field (<see cref="Through16Bits"/>) has lost all but its low 16
     /// bits; it is recovered as the one value of the scheme it can have come from, when the generator's
@@ -23,6 +26,8 @@ namespace RootView.Physics
     {
         /// <summary>The status from one class of process to the next; 0: the status says no process.</summary>
         public int ClassStep;
+        /// <summary>The status class 1 starts at (its code 0); 0: at <see cref="ClassStep"/>, as class c is at <see cref="ClassStep"/> × c.</summary>
+        public int FirstClassAt;
         /// <summary>The status from one collision of a frame to the next; 0: it says no collision.</summary>
         public int SlotStep;
         /// <summary>The status from one band of background to the next, within class 0; 0: no bands.</summary>
@@ -57,7 +62,10 @@ namespace RootView.Physics
         }
 
         /// <summary>The largest status the scheme writes without a collision (its last class's last code).</summary>
-        private int LargestWithoutSlot => (ClassStep > 0 ? ClassStep * Math.Max(1, (ClassNames?.Length ?? 0) - 1) : BandStep * Math.Max(1, BandNames?.Length ?? 0)) + LargestOfCodes;
+        private int LargestWithoutSlot => (ClassStep > 0 ? FirstClass + ClassStep * (Math.Max(1, (ClassNames?.Length ?? 0) - 1) - 1) : BandStep * Math.Max(1, BandNames?.Length ?? 0)) + LargestOfCodes;
+
+        // The status class 1 starts at.
+        private int FirstClass => FirstClassAt > 0 ? FirstClassAt : ClassStep;
 
         private int LargestOfCodes
         {
@@ -110,10 +118,11 @@ namespace RootView.Physics
                 o.Slot = rest / SlotStep;
                 rest %= SlotStep;
             }
-            if (ClassStep > 0 && rest >= ClassStep)
+            int first = FirstClass;
+            if (ClassStep > 0 && rest >= first)
             {
-                o.Class = rest / ClassStep;
-                o.Code = rest % ClassStep;
+                o.Class = (rest - first) / ClassStep + 1;
+                o.Code = (rest - first) % ClassStep;
                 return o;
             }
             if (BandStep > 0 && rest >= BandStep)

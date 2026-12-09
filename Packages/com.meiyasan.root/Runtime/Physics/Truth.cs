@@ -84,7 +84,13 @@ namespace RootView.Physics
         /// <summary>
         /// The truth of an event with a scheme; null if the event's file gave no statuses, or none says a
         /// process. The particles' background is set from it (<see cref="ParticleTable.IsBackground"/>): a
-        /// band of background is the source of that number, every other particle the event's own.
+        /// band of background is the source of that number, every other particle the event's own. So is
+        /// what each of the generator's particles is (<see cref="ParticleTable.Status"/>), by the code the
+        /// scheme leaves of its status: 1, the final state (<see cref="ParticleStatus.Primary"/>); any other,
+        /// the generator's history (<see cref="ParticleStatus.Intermediate"/>). The reader, which knows no
+        /// scheme, takes every status but 1 for history, a collision's final state among them once a class
+        /// or a collision is written beside its code. What the simulation made (status 0) is left as it was read,
+        /// and so is all of an event whose statuses say nothing (null).
         /// </summary>
         public static Truth Of(Event e, GeneratorStatusCode code)
         {
@@ -137,6 +143,14 @@ namespace RootView.Physics
             }
             if (truth.Processes.Count == 0 && !Array.Exists(truth.Origins, o => o.IsBackground)) return null;
             e.SetSources(sources);
+
+            // the generator's particles: final state or history, by the code their status holds
+            var kinds = new ParticleStatus[p.Count];
+            for (int i = 0; i < p.Count; i++)
+                kinds[i] = p.Stage[i] == Stage.Generator && statuses[i] != 0
+                    ? truth.Origins[i].Code == 1 ? ParticleStatus.Primary : ParticleStatus.Intermediate
+                    : p.Status[i];
+            e.SetStatuses(kinds);
             return truth;
         }
 

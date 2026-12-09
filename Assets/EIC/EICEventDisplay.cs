@@ -47,59 +47,87 @@ namespace EIC
 
         public override string Experiment => "EIC";
 
-        // The streaming-readout campaign's classes (the GNN's classes too), by their number: 0 the background,
-        // then the processes of physics, each the directory name of its samples.
+        // The classes of physics of the event builder's candidate GNN, by its number: 0-based, as the
+        // first of CandidateGNNLabel's weights gives it. They are the streaming-readout campaign's
+        // processes too, each the directory name of its samples (a status's class, below, is its stream
+        // − 10 in this list). The one list of them: the scheme of the statuses is made from it.
         private static readonly string[] Classes =
         {
-            "background", "ncdisq1", "ncdisq10", "ncdisq100", "ncdisq1000", "ccdisq100", "ccdisq1000", "ddis", "dvcs", "ddvcs",
+            "ncdisq1", "ncdisq10", "ncdisq100", "ncdisq1000", "ccdisq100", "ccdisq1000", "ddis", "dvcs", "ddvcs",
             "dvmp", "dempq3to10", "dempq10to20", "dempq20to35", "tcs", "jpsi", "jpsiphoto", "urho", "cohrho", "upi0",
             "upsilon", "mesonsf", "cohphi", "rho", "spectroscopy", "omega", "photoprod",
         };
 
-        // The background's sources, by their band of 1000: the noise timeframe_builder lays over the
-        // simulation here (StatusStep), then the machine's (synchrotron radiation 2000 … hadron beam gas 6000).
+        // The background's sources, by their stream (a status of 1000 × stream + code): 1 the noise
+        // timeframe_builder lays over the simulation here (StatusStep), then the machine's (2 synchrotron
+        // radiation … 6 proton beam gas).
         private static readonly string[] Bands =
         {
             "noise", "synchrotron radiation", "electron beam gas", "Coulomb", "Touschek", "proton beam gas",
         };
 
-        // The event builder's candidate GNN (vendor/sro-gnn, CandidateGNN_factory in EICrecon's event
-        // builder): its class of physics for each candidate, and its collision for each hit. Kept here
-        // rather than as settings of the display, so that a saved setup does not change with them.
-        //
-        // Assumed, as no file of the event builder's output was at hand to read them from:
-        //   CandidateGNNClassification  the 26 class scores of the candidate, one number each (the
-        //                               highest taken; a softmax if they are not probabilities); or one
-        //                               element with the class's number and its probability: name its
-        //                               two fields in ClassField and ProbabilityField.
-        //   CandidateGNNSegmentation    one element per hit, related to its hit, with the hit's slot
-        //                               (0 reject, 1, 2, 3+) as its one field (or named in SlotField);
-        //                               plain numbers in the order of the hits of SegmentationHits.
-        // The class names are the 27 of the SRO campaign (Classes), by their number, 0 the background:
-        // assumed to be the model's order too (the JSON sidecar of share/models/candidate-gnn-*.json would say).
+        // The hit collections the GNN's numbers per hit are of, in their order: the 21 of the event builder,
+        // then the Roman pots' (in the files that have them). A file without the Roman pots' hits still has
+        // numbers for them at the end: those are left over, and not read.
+        private static readonly string[] SegmentedHits =
+        {
+            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "B0TrackerRecHits",
+            "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
+            "TOFBarrelRecHits", "TOFEndcapRecHits", "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits",
+            "EcalEndcapNRecHits", "EcalEndcapPRecHits", "EcalFarForwardZDCRecHits", "B0ECalRecHits",
+            "HcalBarrelRecHits", "HcalEndcapNRecHits", "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits",
+            "LFHCALRecHits", "ForwardRomanPotRecHits",
+        };
+
+        // The event builder's candidate GNN (CandidateGNN_factory in EICrecon's event builder), as its
+        // files hold it: EDM4hep event headers, whose weights (a vector member, "_CandidateGNNLabel_weights")
+        // are the numbers, read whole. Kept here rather than as settings of the display, so that a saved
+        // setup does not change with them.
+        //   CandidateGNNLabel             [class, P(class), P(fake), collisions (4: four or more), accepted]:
+        //                                 the class (Classes) is weights[0], its probability weights[1].
+        //   CandidateGNNSegmentation      one number per hit, in the order of SegmentedHits: -1 not scored
+        //                                 (the model does not use the silicon's hits), 0 rejected, 1, 2, 3+
+        //                                 the candidate's collisions.
+        //   CandidateGNNSegmentationTruth the same order, the truth: 0 none of the candidate's collisions
+        //                                 (background, or a collision of a neighbouring frame), 1, 2, 3+. In
+        //                                 the files of split candidates it is numbered again (1 the split
+        //                                 event's own collision) while the prediction keeps the candidate's
+        //                                 numbers: the two are matched by the hits they share.
+        // (CandidateGNNScores, [P(fake), P(class 0) … P(class 25)], is not read: the label says the class taken.)
         private static readonly VerdictLayout CandidateGNN = new VerdictLayout
         {
             Classifier = "GNN",
-            ClassCollection = "CandidateGNNClassification", ClassField = "", ProbabilityField = "", ClassNames = Classes,
-            SegmentationCollection = "CandidateGNNSegmentation", SlotField = "", SegmentationHits = new string[0],
+            ClassCollection = "CandidateGNNLabel", ClassField = "weights[0]", ProbabilityField = "weights[1]", ClassNames = Classes,
+            SegmentationCollection = "CandidateGNNSegmentation", SlotField = "weights", SegmentationHits = SegmentedHits,
+            TruthCollection = "CandidateGNNSegmentationTruth", TruthSlotField = "weights",
         };
 
         public override VerdictLayout Classifier => CandidateGNN;
 
         /// <summary>
-        /// The streaming-readout campaign's ground truth, in each particle's generator status: its code
-        /// + 10 000 × its class + 1 000 000 × its collision of the frame (the background's sources in bands
-        /// of 1000 within class 0). npsim keeps the status in 16 bits (DD4hep's Geant4Particle::genStatus),
-        /// so a file it wrote holds it modulo 65 536: recovered as the one value of the scheme it can come
-        /// from (a generator's codes: HepMC's and Pythia's to 200, RAPGAP's 999; with them there is only one).
-        /// A collision is not recovered (the campaign's files never said one); each process is then
-        /// a collision of its own.
+        /// The streaming-readout campaign's ground truth, in each particle's generator status: 1000 × its
+        /// stream + its code (to 999). Streams 10 and up are the processes of physics, a status's class its
+        /// stream − 10 in the GNN's list (10 ncdisq1 … 35 photoprod); streams 1 to 6 the background's sources
+        /// (1 the noise timeframe_builder lays over the simulation here, 2 synchrotron radiation … 6 proton
+        /// beam gas); stream 0 the generator's own code, nothing said. A collision of the frame would be
+        /// 1 000 000 × it more; the statuses say none (the raw hits' links do, apart), so each process is a
+        /// collision of its own. The largest status, 35 999, fits in the 16 bits npsim keeps (DD4hep's
+        /// Geant4Particle::genStatus): nothing is lost, nothing to recover.
         /// </summary>
         public static readonly GeneratorStatusCode Campaign = new GeneratorStatusCode
         {
-            ClassStep = 10000, SlotStep = 1000000, BandStep = StatusStep, LargestCode = 200, MoreCodes = new[] { 999 }, Through16Bits = true,
-            ClassNames = Classes, BandNames = Bands,
+            ClassStep = StatusStep, FirstClassAt = 10 * StatusStep, BandStep = StatusStep, SlotStep = 1000000,
+            ClassNames = WithBackground(Classes), BandNames = Bands,
         };
+
+        // The classes of a status: 0 the background, then the GNN's, each one up.
+        private static string[] WithBackground(string[] classes)
+        {
+            var all = new string[classes.Length + 1];
+            all[0] = "background";
+            System.Array.Copy(classes, 0, all, 1, classes.Length);
+            return all;
+        }
 
         public override GeneratorStatusCode StatusCode => Campaign;
 

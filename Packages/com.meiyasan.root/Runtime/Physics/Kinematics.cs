@@ -83,7 +83,7 @@ namespace RootView.Physics
             return last = Compute(e);
         }
 
-        /// <summary>The kinematics of an event, worked out afresh; null without a lepton–hadron collision.</summary>
+        /// <summary>The kinematics of an event, worked out afresh; null without a lepton–hadron collision. What was merged into the event from another source (background) has no part in it.</summary>
         public static Kinematics Compute(Event e)
         {
             if (e == null || e.IsEmpty) return null;
@@ -91,7 +91,7 @@ namespace RootView.Physics
             int lepton = -1, hadron = -1;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Parent[i] >= 0 || p.Status[i] == ParticleStatus.Primary) continue;
+                if (p.Stage[i] != Stage.Generator || p.Parent[i] >= 0 || p.Status[i] == ParticleStatus.Primary || p.IsBackground(i)) continue;
                 int a = Math.Abs(p.Pdg[i]);
                 if ((a == 11 || a == 13) && (lepton < 0 || Energy(p, i) > Energy(p, lepton))) lepton = i;
                 else if (IsHadronBeam(p.Pdg[i]) && (hadron < 0 || Energy(p, i) > Energy(p, hadron))) hadron = i;
@@ -104,7 +104,7 @@ namespace RootView.Physics
             bool fromBeam = false;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || (p.Pdg[i] != same && p.Pdg[i] != neutrino)) continue;
+                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || p.IsBackground(i) || (p.Pdg[i] != same && p.Pdg[i] != neutrino)) continue;
                 bool descends = Descends(p, i, lepton);
                 if (scattered < 0 || (descends && !fromBeam) || (descends == fromBeam && Energy(p, i) > Energy(p, scattered)))
                 {
@@ -118,7 +118,7 @@ namespace RootView.Physics
             bool whole = false;
             double beamEnergy = Energy(p, hadron);
             for (int i = 0; i < p.Count && !whole; i++)
-                whole = p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && p.Pdg[i] == p.Pdg[hadron] && Energy(p, i) >= WholeShare * beamEnergy;
+                whole = p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i) && p.Pdg[i] == p.Pdg[hadron] && Energy(p, i) >= WholeShare * beamEnergy;
 
             int nucleons = NucleonsOf(p.Pdg[hadron]);
             double[] k = Four(p, lepton), kOut = Four(p, scattered), P = Four(p, hadron);

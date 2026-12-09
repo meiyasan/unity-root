@@ -263,6 +263,9 @@ namespace RootView.Physics
         // Where a particle comes from, as decoded after the event was read (Truth): before anyone draws it.
         internal void SetSource(int i, byte value) => source[i] = value;
 
+        // What a particle is, as decoded after the event was read (Truth): before anyone draws it.
+        internal void SetStatus(int i, ParticleStatus value) => status[i] = value;
+
         internal static ParticleTable From(List<Particle> rows, CollectionNames names)
         {
             var t = new ParticleTable();
@@ -613,6 +616,12 @@ namespace RootView.Physics
         {
             for (int i = 0; i < sources.Length && i < Particles.Count; i++) Particles.SetSource(i, sources[i]);
             CountBackground();
+        }
+
+        /// <summary>Sets what each particle is (<see cref="Particle.Status"/>), as decoded from what the file says of it.</summary>
+        internal void SetStatuses(ParticleStatus[] statuses)
+        {
+            for (int i = 0; i < statuses.Length && i < Particles.Count; i++) Particles.SetStatus(i, statuses[i]);
         }
 
         public bool IsEmpty => ItemCount == 0;

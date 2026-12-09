@@ -17,6 +17,8 @@ namespace RootView.Physics
     /// vertex) is followed through the field from there, and drawn as far as the last of the event's
     /// reconstructed hits that lies on its way (within <see cref="OnTheWayCm"/>): a track is drawn as
     /// far as the measurements it explains, whatever the detector.
+    ///
+    /// What the reconstruction holds no time for is first placed with the collision (<see cref="Placed"/>).
     /// </summary>
     public static class Paths
     {
@@ -29,6 +31,9 @@ namespace RootView.Physics
         /// <summary>How far a track with no hit on its way is drawn, cm.</summary>
         public const double WithoutHitsCm = 100.0;
 
+        // The mass a reconstructed track is followed with: not the fit's to give, a pion's (it sets only the time along the path).
+        private const double PionMass = 0.13957;
+
         /// <summary>The event with a path for each particle and each reconstructed track drawn; how many were traced, out.</summary>
         public static Event Fill(Event e, IField field, out int traced) => Fill(e, field, out traced, out _);
 
@@ -39,11 +44,43 @@ namespace RootView.Physics
             tracksOnHits = 0;
             if (e == null) return e;
             if (field == null) field = NoField.Instance;
+            e = Placed(e);
             e = FillTracks(e, field, out int tracks, out tracksOnHits);
             traced += tracks;
             e = FillParticles(e, field, out int particles);
             traced += particles;
             return e;
+        }
+
+        /// <summary>
+        /// The event with what its reconstruction holds no time for placed with its collision, at its impact
+        /// (<see cref="EventFilter.ImpactTime"/>, which never takes a reconstruction's time): a reconstructed
+        /// particle the reader gives no time (EDM4eic's and EDM4hep's hold none; one whose track or cluster was
+        /// timed has theirs) starts at the impact, and a point of a reconstructed track the reader gives no time
+        /// (a fit that no detector timed: EICrecon's are 0 ± 2 µs) is reached as long after it as a pion of its
+        /// momentum takes to fly the track's path length to it. So neither starts the clock at 0 nor draws a path
+        /// long before the hits it explains. The event itself when nothing of it lacks a time.
+        /// </summary>
+        public static Event Placed(Event e)
+        {
+            if (e == null) return e;
+            ParticleTable p = e.Particles;
+            TrackPointTable tp = e.TrackPoints;
+            bool Untimed(Stage stage, double time) => stage == Stage.Reconstruction && double.IsNaN(time);
+            bool any = false;
+            for (int i = 0; i < p.Count && !any; i++) any = Untimed(p.Stage[i], p.Time[i]);
+            for (int k = 0; k < tp.Count && !any; k++) any = Untimed(tp.Stage[k], tp.Time[k]);
+            if (!any) return e;
+            double impact = EventFilter.ImpactTime(e);
+            double Reached(int k)
+            {
+                double along = tp.PathLength[k];
+                if (!(along > 0)) return impact;
+                return impact + along / (tp.HasMomentum[k] ? Speed(tp.Momentum[k].Magnitude, PionMass) : LorentzStepper.LightSpeed);
+            }
+            return EventMerge.Retimed(e,
+                i => Untimed(p.Stage[i], p.Time[i]) ? impact : p.Time[i],
+                k => Untimed(tp.Stage[k], tp.Time[k]) ? Reached(k) : tp.Time[k]);
         }
 
         // A path for each particle that has none: those with points of their own (a simulation's steps)
@@ -255,8 +292,7 @@ namespace RootView.Physics
                 else
                     options.MaxPathCm = WithoutHitsCm;
                 run.Clear();
-                // The mass is not the fit's to give: a pion's (it sets only the time along the path).
-                LorentzStepper.Propagate(tp.Position[first], tp.Momentum[first], Math.Sign(t.QOverP[i]), 0.13957, tp.Time[first], field, options, run, owner, Stage.Reconstruction, collection);
+                LorentzStepper.Propagate(tp.Position[first], tp.Momentum[first], Math.Sign(t.QOverP[i]), PionMass, tp.Time[first], field, options, run, owner, Stage.Reconstruction, collection);
                 int last = -1;
                 for (int k = run.Count - 1; k >= 0 && last < 0; k--)
                     if (OnAHit(run[k].Position)) last = k;

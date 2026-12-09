@@ -71,7 +71,10 @@ namespace RootView.Physics
         /// among microseconds of background — it keeps the collision.
         /// </summary>
         public bool TimeWindow;
-        /// <summary>The window is about the event's impact (<see cref="ImpactTime"/>), found for each event; off: about <see cref="TimeCentre"/>.</summary>
+        /// <summary>
+        /// The window is about the event's impact (<see cref="ImpactTime"/>), found for each event, and holds
+        /// the hits of its collisions (<see cref="WindowFor"/>); off: about <see cref="TimeCentre"/>.
+        /// </summary>
         public bool TimeAtImpact = true;
         /// <summary>The window's centre, ns, when it is not the impact.</summary>
         public double TimeCentre;
@@ -166,10 +169,11 @@ namespace RootView.Physics
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, object> impacts = new System.Runtime.CompilerServices.ConditionalWeakTable<Event, object>();
 
         /// <summary>
-        /// When an event's collision happens, ns: when the simulation's primaries start, if it has a
-        /// simulation of them (in an event with background merged into it, when its own primaries start,
-        /// generated or simulated, whatever the background's do); else where its hits (or, without hits, its track points) are densest —
-        /// the start of the 100 ns that hold the most of them; else its first item.
+        /// When an event's collision happens, ns: when its own primaries start — the simulation's; in an
+        /// event with background merged into it, the generator's too, whatever the background's do — never
+        /// what a reconstruction made of it, whose particles hold no time of their own; else where its hits
+        /// (or, without hits, its track points) are densest: the start of the 100 ns that hold the most of
+        /// them; else its first item.
         /// </summary>
         public static double ImpactTime(Event e)
         {
@@ -179,7 +183,10 @@ namespace RootView.Physics
             ParticleTable p = e.Particles;
             bool merged = e.HasBackground;
             for (int i = 0; i < p.Count; i++)
-                if ((p.Stage[i] == Stage.Simulation || merged) && p.Status[i] == ParticleStatus.Primary && p.Source[i] == 0 && !double.IsNaN(p.Time[i]) && !(p.Time[i] >= impact)) impact = p.Time[i];
+            {
+                bool own = p.Stage[i] == Stage.Simulation || (merged && p.Stage[i] == Stage.Generator);
+                if (own && p.Status[i] == ParticleStatus.Primary && p.Source[i] == 0 && !double.IsNaN(p.Time[i]) && !(p.Time[i] >= impact)) impact = p.Time[i];
+            }
             if (double.IsNaN(impact))
             {
                 ReadOnlySpan<double> from = e.Hits.Count > 0 ? e.Hits.Time : e.TrackPoints.Time;
@@ -198,15 +205,73 @@ namespace RootView.Physics
             return impact;
         }
 
+        // The first and last time of an event's hits of its collisions, with the layout they were read with.
+        private sealed class CollisionSpan
+        {
+            public VerdictLayout Layout;
+            public double First, Last;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, CollisionSpan> collisionSpans = new System.Runtime.CompilerServices.ConditionalWeakTable<Event, CollisionSpan>();
+
+        /// <summary>
+        /// When the hits of an event's collisions were made, ns: the first's time and the last's, of the hits
+        /// its reconstruction put in one of its collisions and of those its file says truly belong to one, as
+        /// its <see cref="Verdict"/> (the scene's layout) has them; NaN and NaN when it says neither. A hit the
+        /// reconstruction left out of a collision that was one of it counts: it is what its verdict is judged by.
+        /// </summary>
+        public static (double First, double Last) CollisionTimes(Event e)
+        {
+            if (e == null || e.IsEmpty) return (double.NaN, double.NaN);
+            VerdictLayout layout = Verdict.Layout;
+            if (collisionSpans.TryGetValue(e, out CollisionSpan known))
+            {
+                if (ReferenceEquals(known.Layout, layout)) return (known.First, known.Last);
+                collisionSpans.Remove(e);
+            }
+            double first = double.NaN, last = double.NaN;
+            Verdict verdict = layout != null ? Verdict.Of(e, layout) : null;
+            if (verdict != null && (verdict.HasSegmentation || verdict.HasTrueSlots))
+                for (int i = 0; i < e.Hits.Count; i++)
+                {
+                    double t = e.Hits.Time[i];
+                    if (double.IsNaN(t) || (verdict.SlotOf(e, i) < 1 && verdict.TrueSlotOf(e, i) < 1)) continue;
+                    if (!(t >= first)) first = t;
+                    if (!(t <= last)) last = t;
+                }
+            collisionSpans.Add(e, new CollisionSpan { Layout = layout, First = first, Last = last });
+            return (first, last);
+        }
+
         /// <summary>The centre of the time window for an event, ns.</summary>
         public double TimeCentreFor(Event e) => TimeAtImpact ? ImpactTime(e) : TimeCentre;
+
+        /// <summary>
+        /// The time window for an event, ns: <see cref="TimeHalfWidth"/> before and after its centre. About
+        /// the impact, it reaches further where it must to hold every hit of the event's collisions, those its
+        /// reconstruction put in one and those its file says belong to one (<see cref="CollisionTimes"/>): a
+        /// detector far down the beam sees a collision late (light takes 100 ns to fly 30 m), a slow readout
+        /// tens of ns after it, and a frame of time can hold several collisions. An event whose file says
+        /// nothing of its collisions (a simulation of one's own, a gun's, noise merged into a collision) has
+        /// the window about its impact alone.
+        /// </summary>
+        public (double From, double To) WindowFor(Event e)
+        {
+            double half = Math.Max(0, TimeHalfWidth);
+            if (!TimeAtImpact) return (TimeCentre - half, TimeCentre + half);
+            double impact = ImpactTime(e), from = impact - half, to = impact + half;
+            (double first, double last) = CollisionTimes(e);
+            if (first < from) from = first;
+            if (last > to) to = last;
+            return (from, to);
+        }
 
         /// <summary>True if a time is within the window (or there is none, or the time is not known).</summary>
         public bool PassesTime(Event source, double time)
         {
             if (!TimeWindow || double.IsNaN(time)) return true;
-            double centre = TimeCentreFor(source), half = Math.Max(0, TimeHalfWidth);
-            return time >= centre - half && time <= centre + half;
+            (double from, double to) = WindowFor(source);
+            return time >= from && time <= to;
         }
 
         /// <summary>Holds an event's clock to the time window, or frees it if there is none.</summary>
@@ -214,8 +279,8 @@ namespace RootView.Physics
         {
             if (e == null || e.IsEmpty) return;
             if (!TimeWindow) { e.FreeClock(); return; }
-            double centre = TimeCentreFor(e), half = Math.Max(0, TimeHalfWidth);
-            e.HoldClock(centre - half, centre + half);
+            (double from, double to) = WindowFor(e);
+            e.HoldClock(from, to);
         }
 
         private bool PassesCharge(double charge) => charge > 0 ? Positive : charge < 0 ? Negative : Neutral;

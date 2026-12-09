@@ -10,13 +10,14 @@
     "  simCalorimeterHits        position/energy/cellID, contributions (time/energy, relation particle)",
     "  trackerHits               position/edep|eDep|energy/time/cellID        (reconstruction)",
     "  calorimeterHits           position/energy/time/cellID                   (reconstruction)",
-    "  clusters                  position/energy/time/nhits|hits               (reconstruction)",
-    "  reconstructedParticles    PDG|type/charge/mass/momentum/referencePoint  (reconstruction)",
+    "  clusters                  position/energy/time(/timeError)/nhits|hits   (reconstruction)",
+    "  reconstructedParticles    PDG|type/charge/mass/momentum/referencePoint, relations tracks, clusters (their time)",
     "  helixTracks               trackStates (D0 phi omega Z0 tanLambda referencePoint), chi2/ndf",
-    "  tracks                    position/momentum/charge/chi2/ndf/time: one point, followed through the field",
-    "  trackSegments             points (position/momentum/time/pathlength), relation track",
+    "  tracks                    position/momentum/charge/chi2/ndf/time(/timeError): one point, followed through the field",
+    "  trackSegments             points (position/momentum/time(/timeError)/pathlength), relation track",
     "  associations              any two one-to-one relations and a weight: a link",
-    "  other                     left alone"
+    "  other                     left alone",
+    "A time whose timeError is above 100 ns was not measured: it is given as not known."
   ],
   "types": {
     "edm4eic::TrackerHitData": "trackerHits",

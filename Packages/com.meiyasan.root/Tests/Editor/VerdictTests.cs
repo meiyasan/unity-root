@@ -12,9 +12,10 @@ namespace RootView.Tests
 {
     /// <summary>
     /// What a reconstruction made of an event, as its file holds it beside the hits: the class of
-    /// physics it took the event for and the collision of each hit (a classifier's verdict), read
-    /// through a layout of names; the caption saying it; the hits coloured by collision. And which
-    /// collisions Fire chooses among: those that fill the detector.
+    /// physics it took the event for and the collision of each hit (a classifier's verdict), and the
+    /// true collision of each hit when the file says it too, read through a layout of names; the
+    /// caption saying it; the hits coloured by collision. And which collisions Fire chooses among:
+    /// those that fill the detector.
     /// </summary>
     public sealed class VerdictTests
     {
@@ -115,6 +116,143 @@ namespace RootView.Tests
             Assert.AreEqual("upsilon", v.Class);
             Assert.AreEqual(0.9, v.Probability, 1e-12);
             CollectionAssert.AreEqual(new[] { 2, 2, 1, 0, 1, -1 }, new[] { v.SlotOf(e, 0), v.SlotOf(e, 1), v.SlotOf(e, 2), v.SlotOf(e, 3), v.SlotOf(e, 4), v.SlotOf(e, 5) });
+        }
+
+        private static ItemKey Tracker(long id) => new ItemKey(ItemKind.Hit, "TrackerHits", id);
+        private static ItemKey Calo(long id) => new ItemKey(ItemKind.Hit, "CaloHits", id);
+
+        // What the segmentation says of each hit of an event, in order; and the truth.
+        private static int[] Slots(Verdict v, Event e)
+        {
+            var slots = new int[e.Hits.Count];
+            for (int i = 0; i < slots.Length; i++) slots[i] = v.SlotOf(e, i);
+            return slots;
+        }
+
+        private static int[] TrueSlots(Verdict v, Event e)
+        {
+            var slots = new int[e.Hits.Count];
+            for (int i = 0; i < slots.Length; i++) slots[i] = v.TrueSlotOf(e, i);
+            return slots;
+        }
+
+        [Test]
+        public void AFieldMayNameOneNumberOfAColumn()
+        {
+            (string, int) At(string named) => (Verdict.FieldAt(named, out int place), place);
+            Assert.AreEqual(("weights", 1), At("weights[1]"));
+            Assert.AreEqual(("weights", 0), At(" weights [0] "));
+            Assert.AreEqual(("probability", 0), At("probability"), "a field named alone: its first number");
+            Assert.AreEqual(("a[b]", 0), At("a[b]"), "no number between the brackets: the name as it is");
+            Assert.AreEqual((string.Empty, 0), At(null));
+
+            // an event header's weights, read whole: [class, its probability, P(fake), collisions, accepted]
+            Event e = Scored(new EventValues(new List<ValueColumn>
+            {
+                new ValueColumn { Collection = "Label", Field = "weight", Values = new double[] { 1 } },
+                new ValueColumn { Collection = "Label", Field = "weights", Values = new[] { 5, 0.75, 0.125, 1, 1 } },
+            }));
+            var layout = new VerdictLayout { ClassCollection = "Label", ClassField = "weights[0]", ProbabilityField = "weights[1]", ClassNames = Layout().ClassNames };
+            Assert.AreEqual("Reconstructed as: DIS (p = 0.75)", Verdict.Of(e, layout).Line);
+            layout.ProbabilityField = "weights[9]";
+            Verdict v = Verdict.Of(e, layout);
+            Assert.AreEqual("DIS", v.Class);
+            Assert.IsTrue(double.IsNaN(v.Probability), "a number the column does not have: not known");
+            layout.ProbabilityField = "weight";
+            Assert.AreEqual(1.0, Verdict.Of(e, layout).Probability, 1e-12, "a field of its own, beside the member");
+            layout.ClassField = "weights";
+            Assert.AreEqual("DIS", Verdict.Of(e, layout).Class, "the column named alone: its first number");
+            layout.ClassField = "weights[9]";
+            Assert.IsNull(Verdict.Of(e, layout), "no number where the layout says: no class");
+        }
+
+        [Test]
+        public void ANumberBelowZeroIsAHitNotScoredAndOneTooLargeIsNoCollision()
+        {
+            // related to the hits: -1 the hit was not scored; 300 is no collision's; 2.4 is 2
+            Event e = Scored(new EventValues(new List<ValueColumn>
+            {
+                new ValueColumn
+                {
+                    Collection = "Segmentation", Field = "slot", Values = new[] { 1, -1, 0, 2.4, Verdict.LargestSlot + 45, double.NaN },
+                    Of = new[] { Tracker(0), Tracker(1), Tracker(2), Tracker(3), Calo(0), Calo(1) },
+                },
+            }));
+            Verdict v = Verdict.Of(e, Layout());
+            CollectionAssert.AreEqual(new[] { 1, -1, 0, 2, -1, -1 }, Slots(v, e), "a hit not held is -1, as one the segmentation leaves out");
+            Assert.AreEqual(3, v.Slots.Count);
+
+            // plain numbers, in the order of the hits: the same
+            var layout = new VerdictLayout { SegmentationCollection = "Segmentation", SlotField = "weights", SegmentationHits = new[] { "TrackerHits", "CaloHits" } };
+            e = Scored(new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Segmentation", Field = "weights", Values = new double[] { -1, -1, 1, 0, 2, Verdict.LargestSlot } } }));
+            v = Verdict.Of(e, layout);
+            CollectionAssert.AreEqual(new[] { -1, -1, 1, 0, 2, Verdict.LargestSlot }, Slots(v, e));
+
+            // nothing scored: no segmentation, so no verdict
+            e = Scored(new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Segmentation", Field = "weights", Values = new double[] { -1, -1, -1, -1, -1, -1 } } }));
+            Assert.IsNull(Verdict.Of(e, layout));
+        }
+
+        [Test]
+        public void TheTrueCollisionOfEachHitIsReadInTheFormsOfTheSegmentation()
+        {
+            // related to the hits: 0 none of the event's collisions, -1 not known
+            var columns = new List<ValueColumn>(Values().Columns)
+            {
+                new ValueColumn { Collection = "Truth", Field = "trueSlot", Values = new double[] { 2, 0, -1, 1 }, Of = new[] { Tracker(0), Tracker(1), Tracker(3), Calo(1) } },
+            };
+            Event e = Scored(new EventValues(columns));
+            VerdictLayout layout = Layout();
+            layout.TruthCollection = "Truth";
+            layout.TruthSlotField = "trueSlot";
+            Verdict v = Verdict.Of(e, layout);
+            Assert.IsTrue(v.HasTrueSlots);
+            CollectionAssert.AreEqual(new[] { 1, 2, 0, -1, -1, 3 }, Slots(v, e), "the segmentation, as without a truth");
+            CollectionAssert.AreEqual(new[] { 2, 0, -1, -1, -1, 1 }, TrueSlots(v, e), "a hit the truth does not hold, or holds as -1: not known");
+            CollectionAssert.AreEqual(new[] { "Scores", "Segmentation", "Truth" }, new List<string>(layout.Collections), "what the reader is asked for");
+            Assert.IsFalse(Verdict.Of(e, Layout()).HasTrueSlots, "a layout without a truth");
+
+            // plain numbers, in the order of the hits, as the segmentation's: its collections' hits found once for both
+            layout = new VerdictLayout
+            {
+                SegmentationCollection = "Segmentation", SlotField = "weights", SegmentationHits = new[] { "TrackerHits", "CaloHits" },
+                TruthCollection = "Truth", TruthSlotField = "weights",
+            };
+            e = Scored(new EventValues(new List<ValueColumn>
+            {
+                new ValueColumn { Collection = "Segmentation", Field = "weights", Values = new double[] { -1, 2, 2, 1, 0, 1 } },
+                new ValueColumn { Collection = "Truth", Field = "weights", Values = new double[] { 0, 1, 1, 2, 0 } }, // one number short
+            }));
+            v = Verdict.Of(e, layout);
+            CollectionAssert.AreEqual(new[] { -1, 2, 2, 1, 0, 1 }, Slots(v, e));
+            CollectionAssert.AreEqual(new[] { 0, 1, 1, 2, 0, -1 }, TrueSlots(v, e), "a hit beyond the numbers: not known");
+
+            // a truth alone is no verdict; and a truth in the segmentation's own collection is asked for once
+            e = Scored(new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Truth", Field = "weights", Values = new double[] { 1, 1, 1, 1, 1, 1 } } }));
+            Assert.IsNull(Verdict.Of(e, layout));
+            layout.TruthCollection = "Segmentation";
+            CollectionAssert.AreEqual(new[] { "Segmentation" }, new List<string>(layout.Collections));
+        }
+
+        [Test]
+        public void NumbersInTheOrderOfTheHitsFollowTheNamedCollectionsEachHitByItsNumber()
+        {
+            // tracker hits 0, 1, 2; none of the collection the event lacks; calorimeter hits 0, 1; then numbers of hits it does not have
+            var values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Segmentation", Field = "weights", Values = new double[] { 1, 2, 3, 0, 1, 2, 2 } } });
+            var b = new EventBuilder { Header = new EventHeader { Source = "builder.root", Values = values } };
+            // the hits as a file may hold them: the collections mixed, each one's hits out of order, and a collection not named
+            void Add(string collection, long id) => b.Add(new Hit { Stage = Stage.Reconstruction, Collection = collection, Id = id, Position = new Vec3(id, 0, 0), Energy = 1e-4, Particle = -1 });
+            Add("CaloHits", 1);
+            Add("TrackerHits", 2);
+            Add("TriggerHits", 0);
+            Add("TrackerHits", 0);
+            Add("CaloHits", 0);
+            Add("TrackerHits", 1);
+            Event e = b.Build();
+            var layout = new VerdictLayout { SegmentationCollection = "Segmentation", SlotField = "weights", SegmentationHits = new[] { "TrackerHits", "MissingHits", "CaloHits" } };
+            Verdict v = Verdict.Of(e, layout);
+            CollectionAssert.AreEqual(new[] { 1, 3, -1, 1, 0, 2 }, Slots(v, e), "a collection the event lacks counts as empty; a collection not named is not segmented");
+            Assert.AreEqual(5, v.Slots.Count, "the numbers beyond the hits are left over");
         }
 
         [Test]

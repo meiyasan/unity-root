@@ -5,7 +5,7 @@
 //        [--entries a,b,c]                                    ... only these entries
 //        [--bz TESLA]                                         field along z for EDM4hep tracks' curvature
 //        [--types FILE.json ...]                              how an experiment's own types are read
-//        [--values NAME,NAME]                                 the numbers of these collections, as they are
+//        [--values NAME,NAME]                                 the numbers of these collections, as they are (fields, vector members)
 //        [--source-step N]                                    generator status N*k + s: merged source k's particle of status s
 //        [--statuses]                                         each particle's generator status, as the file has it
 //
@@ -35,16 +35,24 @@
 //   trackSegments                                tracks: the points they hold
 //   associations (any *Association*, *Link*)     links between the two items related (truth first)
 //
-// Relations and vector members are (index, collection id) pairs in fields of their own
-// ("_SiBarrelHits_particle"). A collection's id is the 32-bit MurmurHash3 of its name (seed 0), as
+// Relations are (index, collection id) pairs in fields of their own ("_SiBarrelHits_particle"); vector
+// members hold the values themselves ("_EventHeader_weights"), each element's a range of them (its
+// weights_begin to weights_end). A collection's id is the 32-bit MurmurHash3 of its name (seed 0), as
 // podio has made it since 0.17; an id that is no name's hash (older podio) falls back on what files
 // of that time show: MCParticles' id is the one its own parent and daughter relations carry.
 //
 // The process of each event is taken from the event's parameters when one names it ("process",
 // "signal_process", "physics_class"…, or the number of "signal_process_id"). Collections asked for
 // with --values (the scores and labels a reconstruction adds, of types no table here knows) are kept
-// as numbers: each field of each element, with the item the element relates to (a hit, say), for
-// RootView to read as it is told.
+// as numbers, for RootView to read as it is told: each field of each element, with the item the
+// element relates to (a hit, say); and each vector member of numbers whole (field "weights" of
+// "_Scores_weights": every value of the event, the elements' ranges one after another), about no item.
+// A reconstruction that keeps its numbers in an EDM4hep EventHeader's weights gives them so.
+//
+// A time the file does not measure is given as not known (NaN), for RootView to place with the collision:
+// a track's and its points' when their error says that no detector timed them (more than 100 ns: EICrecon
+// gives such a track 0 ± 2000 ns), and a reconstructed particle's, which the file does not hold: it takes
+// its track's measured time, else its cluster's less the light's flight to it, else none.
 //
 // Units: EDM4hep's mm, GeV, ns in; RootView's cm, GeV, ns out.
 #include "Commands.h"
@@ -103,6 +111,41 @@ std::string ElementOf(const std::string &type)
    t = t.substr(7, t.size() - 8);
    while (!t.empty() && t.back() == ' ') t.pop_back();
    return t;
+}
+
+// Calls make(T()) with T the C++ type of a number by its name, as a TTree's class names spell it ("double",
+// "unsigned int", "Long64_t") or an RNTuple's fields ("std::int32_t"); false for a name that is no number's.
+template <typename Make>
+bool ForNumber(std::string type, Make &&make)
+{
+   if (type.rfind("std::", 0) == 0) type = type.substr(5);
+   if (type == "double") make(double());
+   else if (type == "float") make(float());
+   else if (type == "int") make(int());
+   else if (type == "int32_t") make(std::int32_t());
+   else if (type == "unsigned int") make((unsigned int)0);
+   else if (type == "uint32_t") make(std::uint32_t());
+   else if (type == "long") make(long());
+   else if (type == "unsigned long") make((unsigned long)0);
+   else if (type == "Long64_t" || type == "long long") make((long long)0);
+   else if (type == "ULong64_t" || type == "unsigned long long") make((unsigned long long)0);
+   else if (type == "int64_t") make(std::int64_t());
+   else if (type == "uint64_t") make(std::uint64_t());
+   else if (type == "short") make(short());
+   else if (type == "int16_t") make(std::int16_t());
+   else if (type == "unsigned short") make((unsigned short)0);
+   else if (type == "uint16_t") make(std::uint16_t());
+   else if (type == "char") make(char());
+   else if (type == "signed char" || type == "int8_t") make(std::int8_t());
+   else if (type == "unsigned char" || type == "uint8_t") make(std::uint8_t());
+   else if (type == "bool") make(bool());
+   else return false;
+   return true;
+}
+
+bool IsNumber(const std::string &type)
+{
+   return ForNumber(type, [](auto) {});
 }
 
 const char *KindName(Kind kind)
@@ -228,6 +271,11 @@ public:
    // The fields of numbers of a collection, by their TTree names ("Scores.pFake"; the collection's own
    // name for a collection of plain numbers).
    virtual std::vector<std::string> Fields(const std::string &name) const = 0;
+   // The vector members of numbers of a collection ("_Scores_weights": a vector of double, float, int…): the
+   // numbers its elements keep beyond their fields, each element's a range of the member (weights_begin, weights_end).
+   virtual std::vector<std::string> NumberMembers(const std::string &name) const = 0;
+   // Such a member by its name, for the event loaded: every value, in order (the elements' ranges one after another).
+   virtual Field Member(const std::string &name) = 0;
    // The event's parameters (podio's GenericParameters) of text, and of whole numbers as text, for the event loaded.
    virtual std::map<std::string, std::string> Parameters() = 0;
 };
@@ -270,6 +318,13 @@ public:
       // with every event before that, ROOT would settle on reading them without, for good.
       for (const char *values : {"GPStringValues", "GPIntValues", "GPFloatValues", "GPDoubleValues"})
          if (tree->GetBranch(values)) tree->SetBranchStatus(values, false);
+   }
+   ~TreeSource() override
+   {
+      // the members read through vectors of ours: ROOT left without their addresses before the vectors go
+      for (const auto &m : members)
+         if (m.second.read)
+            if (TBranch *b = tree->GetBranch(m.first.c_str())) b->ResetAddress();
    }
    const char *Layout() const override { return "TTree"; }
    long long Entries() const override { return tree->GetEntries(); }
@@ -367,8 +422,55 @@ public:
       field.leaf = f->second;
       return field;
    }
+   std::vector<std::string> NumberMembers(const std::string &name) const override
+   {
+      std::vector<std::string> found;
+      for (const std::string &r : Relations(name)) {
+         TBranch *b = tree->GetBranch(r.c_str());
+         if (b && IsNumber(ElementOf(b->GetClassName()))) found.push_back(r);
+      }
+      return found;
+   }
+   Field Member(const std::string &name) override
+   {
+      // A vector member is one branch, not split: its leaf gives none of its values. It is read into a vector
+      // of its own type instead, given to ROOT once and filled with each entry from then on.
+      auto f = members.find(name);
+      if (f == members.end()) f = members.emplace(name, Bind(name)).first;
+      Field field;
+      if (!f->second.read) return field;
+      f->second.read(f->second.values);
+      field.values = &f->second.values;
+      return field;
+   }
 
 private:
+   // A vector member read through a vector of ours: what copies its values out, as doubles; none if it cannot be read.
+   struct Bound {
+      std::shared_ptr<void> held;
+      std::function<void(std::vector<double> &)> read;
+      std::vector<double> values;
+   };
+
+   Bound Bind(const std::string &name)
+   {
+      Bound bound;
+      TBranch *branch = tree->GetBranch(name.c_str());
+      if (!branch) return bound;
+      ForNumber(ElementOf(branch->GetClassName()), [&](auto zero) {
+         using T = decltype(zero);
+         auto held = std::shared_ptr<std::vector<T> *>(new std::vector<T> *(new std::vector<T>()), [](std::vector<T> **v) {
+            delete *v;
+            delete v;
+         });
+         if (tree->SetBranchAddress(name.c_str(), held.get()) < 0) return;
+         branch->GetEntry(current); // the entry loaded, read before the address was given
+         bound.held = held;
+         bound.read = [v = held.get()](std::vector<double> &out) { out.assign((*v)->begin(), (*v)->end()); };
+      });
+      return bound;
+   }
+
    // ROOT has no reader of its own for a vector of vectors: one is made, in the temporary directory.
    static bool ValuesReadable()
    {
@@ -390,6 +492,7 @@ private:
 
    TTree *tree;
    std::map<std::string, TLeaf *> leaves;
+   std::map<std::string, Bound> members;
    long long current = 0;
    std::vector<std::string> *stringKeys = nullptr, *intKeys = nullptr;
    std::vector<std::vector<std::string>> *stringValues = nullptr;
@@ -488,6 +591,18 @@ public:
       f.longs = &c->second.longs;
       return f;
    }
+   std::vector<std::string> NumberMembers(const std::string &name) const override
+   {
+      // a vector of numbers: its items ("_0") are numbers, with no fields of their own
+      std::vector<std::string> found;
+      const auto &d = reader->GetDescriptor();
+      for (const std::string &r : Relations(name)) {
+         const auto item = d.FindFieldId(r + "._0");
+         if (item != ROOT::kInvalidDescriptorId && IsNumber(d.GetFieldDescriptor(item).GetTypeName())) found.push_back(r);
+      }
+      return found;
+   }
+   Field Member(const std::string &name) override { return Column(name); }
 
 private:
    struct Values {
@@ -518,29 +633,16 @@ private:
       auto f = readers.find(name);
       if (f != readers.end()) return f->second;
       Reader &made = readers[name];
-      // "Coll.a.b" -> collection "Coll", item field "Coll._0.a.b"
+      // "Coll.a.b" -> collection "Coll", item field "Coll._0.a.b"; a vector member of numbers ("_Coll_weights",
+      // no dot) -> itself, its items "_Coll_weights._0"
       const size_t dot = name.find('.');
-      if (dot == std::string::npos) return made;
-      const std::string collection = name.substr(0, dot), path = collection + "._0." + name.substr(dot + 1);
+      const std::string collection = name.substr(0, dot), path = dot == std::string::npos ? name + "._0" : collection + "._0." + name.substr(dot + 1);
       const auto &d = reader->GetDescriptor();
       if (d.FindFieldId(collection) == ROOT::kInvalidDescriptorId) return made;
       const auto id = d.FindFieldId(path);
       if (id == ROOT::kInvalidDescriptorId) return made;
-      std::string type = d.GetFieldDescriptor(id).GetTypeName();
-      if (type.rfind("std::", 0) == 0) type = type.substr(5);
       try {
-         if (type == "float") made.at = Typed<float>(*reader, path);
-         else if (type == "double") made.at = Typed<double>(*reader, path);
-         else if (type == "int32_t" || type == "int") made.at = Typed<std::int32_t>(*reader, path);
-         else if (type == "uint32_t" || type == "unsigned int") made.at = Typed<std::uint32_t>(*reader, path);
-         else if (type == "int64_t" || type == "long") made.at = Typed<std::int64_t>(*reader, path);
-         else if (type == "uint64_t" || type == "unsigned long") made.at = Typed<std::uint64_t>(*reader, path);
-         else if (type == "int16_t" || type == "short") made.at = Typed<std::int16_t>(*reader, path);
-         else if (type == "uint16_t" || type == "unsigned short") made.at = Typed<std::uint16_t>(*reader, path);
-         else if (type == "int8_t" || type == "char") made.at = Typed<std::int8_t>(*reader, path);
-         else if (type == "uint8_t" || type == "unsigned char") made.at = Typed<std::uint8_t>(*reader, path);
-         else if (type == "bool") made.at = Typed<bool>(*reader, path);
-         else return made;
+         if (!ForNumber(d.GetFieldDescriptor(id).GetTypeName(), [&](auto zero) { made.at = Typed<decltype(zero)>(*reader, path); })) return made;
          made.collection = std::make_unique<ROOT::RNTupleCollectionView>(reader->GetCollectionView(collection));
          made.ok = true;
       } catch (const std::exception &) {
@@ -604,12 +706,31 @@ struct ItemRef { uint8_t kind = 0; int32_t index = -1; };
 struct OutParticle { uint8_t stage, status, source; int32_t collection, pdg, parent; int64_t id; double charge, mass, time, v[3], p[3], e[3]; bool hasEnd; };
 struct OutPoint { uint8_t stage; int32_t collection; int64_t id; double pos[3], mom[3]; bool hasMom; double time, path; ItemRef owner; };
 struct OutHit { uint8_t stage; int32_t collection, particle; int64_t id; double pos[3], energy, time; uint64_t cell; };
-struct OutCluster { uint8_t stage; int32_t collection, size; int64_t id; double pos[3], energy, time; };
-struct OutTrack { uint8_t stage; int32_t collection; int64_t id; double qop, theta, phi, d0, z0, chi2; int32_t ndf, first, count; };
+// timed: whether the file measured its time (not written; a reconstructed particle's time is taken from it).
+struct OutCluster { uint8_t stage; int32_t collection, size; int64_t id; double pos[3], energy, time; bool timed = false; };
+// time: when it was made, as measured; NaN when the file does not say (not written; a reconstructed particle's time is taken from it).
+struct OutTrack { uint8_t stage; int32_t collection; int64_t id; double qop, theta, phi, d0, z0, chi2; int32_t ndf, first, count; double time = NAN; };
 struct OutLink { uint8_t stage; int32_t collection; int64_t id; ItemRef from, to; double weight; };
 
 constexpr double kCm = 0.1; // mm to cm
 constexpr double kGevPerTeslaMm = 0.299792458e-3; // pT (GeV) = this * B (T) * R (mm)
+constexpr double kLightCmPerNs = 29.9792458;
+
+// A time known to no better than this, ns, is no measurement: it cannot say when within a collision's frame
+// something happened. EICrecon gives a track that no detector timed 0 ± 2000 ns.
+constexpr double kUnmeasuredTimeError = 100.0;
+
+// A time as RootView is given it: the file's, or not known (NaN) when the file has none or its error says
+// that it was not measured. A time without an error beside it is taken as measured.
+double Measured(const Field &time, const Field &error, int i)
+{
+   if (!time.Exists()) return NAN;
+   const double t = time.At(i);
+   if (!std::isfinite(t)) return NAN;
+   if (!error.Exists()) return t;
+   const double e = error.At(i);
+   return std::isfinite(e) && e <= kUnmeasuredTimeError ? t : NAN;
+}
 
 // Where a collection's items went: which table, from which row, how many, of which stage.
 struct Placed { uint8_t kind; int base, count; uint8_t stage; };
@@ -969,11 +1090,12 @@ int CmdPodio(const Args &args)
          }
          case Kind::Clusters: {
             Field x = Leaf(n + ".position.x"), y = Leaf(n + ".position.y"), z = Leaf(n + ".position.z"), e = Leaf(n + ".energy"),
-                  t = Leaf(n + ".time"), size = Leaf(n + ".nhits"), hBegin = Leaf(n + ".hits_begin"), hEnd = Leaf(n + ".hits_end");
+                  t = Leaf(n + ".time"), tError = Leaf(n + ".timeError"), size = Leaf(n + ".nhits"), hBegin = Leaf(n + ".hits_begin"), hEnd = Leaf(n + ".hits_end");
             const int collection = collectionIndex(n), base = int(clusters.size());
             for (int i = 0; i < x.Size(); ++i) {
                const int32_t members = size.Exists() ? int32_t(size.At(i)) : int32_t(hEnd.Long(i) - hBegin.Long(i));
-               clusters.push_back({kReconstruction, collection, members, i, {x.At(i) * kCm, y.At(i) * kCm, z.At(i) * kCm}, e.At(i), t.At(i)});
+               clusters.push_back({kReconstruction, collection, members, i, {x.At(i) * kCm, y.At(i) * kCm, z.At(i) * kCm}, e.At(i), t.At(i),
+                                   !std::isnan(Measured(t, tError, i))});
             }
             placed[n] = {kItemCluster, base, int(clusters.size()) - base, kReconstruction};
             break;
@@ -992,6 +1114,7 @@ int CmdPodio(const Args &args)
                p.pdg = int32_t(pdg.At(i));
                p.charge = charge.At(i);
                p.mass = mass.At(i);
+               p.time = NAN; // the file holds none: its track's or cluster's, once they are read (below)
                p.v[0] = rx.At(i) * kCm; p.v[1] = ry.At(i) * kCm; p.v[2] = rz.At(i) * kCm;
                p.p[0] = px.At(i); p.p[1] = py.At(i); p.p[2] = pz.At(i);
                p.parent = -1;
@@ -1003,18 +1126,20 @@ int CmdPodio(const Args &args)
          case Kind::Tracks: {
             // edm4eic::Track: a position and momentum (at the vertex), a charge. Its one point is where
             // RootView starts following it through the field; its measurements, when the file keeps
-            // them, are in collections of their own.
+            // them, are in collections of their own. Its time, when no detector timed it (EICrecon's
+            // 0 ± 2000 ns), is not known.
             Field x = Leaf(n + ".position.x"), y = Leaf(n + ".position.y"), z = Leaf(n + ".position.z"),
                   px = Leaf(n + ".momentum.x"), py = Leaf(n + ".momentum.y"), pz = Leaf(n + ".momentum.z"),
-                  q = Leaf(n + ".charge"), chi2 = Leaf(n + ".chi2"), ndf = Leaf(n + ".ndf"), t = Leaf(n + ".time");
+                  q = Leaf(n + ".charge"), chi2 = Leaf(n + ".chi2"), ndf = Leaf(n + ".ndf"), t = Leaf(n + ".time"), tError = Leaf(n + ".timeError");
             const int collection = collectionIndex(n), base = int(tracks.size());
             for (int i = 0; i < x.Size(); ++i) {
                const double pos[3] = {x.At(i) * kCm, y.At(i) * kCm, z.At(i) * kCm}, mom[3] = {px.At(i), py.At(i), pz.At(i)};
                const double p = std::sqrt(mom[0] * mom[0] + mom[1] * mom[1] + mom[2] * mom[2]);
                const double phi = std::atan2(mom[1], mom[0]);
+               const double time = Measured(t, tError, i);
                OutTrack track{kReconstruction, collection, i, p > 0 ? q.At(i) / p : 0.0, p > 0 ? std::acos(std::max(-1.0, std::min(1.0, mom[2] / p))) : 0.0, phi,
-                              -pos[0] * std::sin(phi) + pos[1] * std::cos(phi), pos[2], chi2.At(i), int32_t(ndf.At(i)), int32_t(points.size()), 1};
-               OutPoint point{kReconstruction, collection, int64_t(i) << 32, {pos[0], pos[1], pos[2]}, {mom[0], mom[1], mom[2]}, p > 0, t.At(i), 0.0, {kItemTrack, int32_t(tracks.size())}};
+                              -pos[0] * std::sin(phi) + pos[1] * std::cos(phi), pos[2], chi2.At(i), int32_t(ndf.At(i)), int32_t(points.size()), 1, time};
+               OutPoint point{kReconstruction, collection, int64_t(i) << 32, {pos[0], pos[1], pos[2]}, {mom[0], mom[1], mom[2]}, p > 0, time, 0.0, {kItemTrack, int32_t(tracks.size())}};
                points.push_back(point);
                tracks.push_back(track);
             }
@@ -1022,19 +1147,21 @@ int CmdPodio(const Args &args)
             break;
          }
          case Kind::TrackSegments: {
-            // edm4eic::TrackSegment: the points of a track at surfaces it crossed, as the fit put them.
+            // edm4eic::TrackSegment: the points of a track at surfaces it crossed, as the fit put them. A
+            // point's time, when no detector timed the track (EICrecon's 0 ± 2000 ns, plus the flight), is
+            // not known; its path length from the track's start is.
             const std::string member = "_" + n + "_points";
             Field pBegin = Leaf(n + ".points_begin"), pEnd = Leaf(n + ".points_end"),
                   x =Leaf(member + ".position.x"), y = Leaf(member + ".position.y"), z = Leaf(member + ".position.z"),
                   px = Leaf(member + ".momentum.x"), py = Leaf(member + ".momentum.y"), pz = Leaf(member + ".momentum.z"),
-                  t = Leaf(member + ".time"), s = Leaf(member + ".pathlength");
+                  t = Leaf(member + ".time"), tError = Leaf(member + ".timeError"), s = Leaf(member + ".pathlength");
             const int collection = collectionIndex(n), base = int(tracks.size());
             for (int i = 0; i < pBegin.Size(); ++i) {
                const int begin = int(pBegin.Long(i)), end = std::min(int(pEnd.Long(i)), x.Size());
                OutTrack track{kReconstruction, collection, i, 0, 0, 0, 0, 0, 0, 0, end > begin ? int32_t(points.size()) : -1, std::max(0, end - begin)};
                for (int k = begin; k < end; ++k)
                   points.push_back({kReconstruction, collection, (int64_t(i) << 32) | uint32_t(k - begin), {x.At(k) * kCm, y.At(k) * kCm, z.At(k) * kCm},
-                                    {px.At(k), py.At(k), pz.At(k)}, true, t.At(k), s.At(k) * kCm, {kItemTrack, int32_t(tracks.size())}});
+                                    {px.At(k), py.At(k), pz.At(k)}, true, Measured(t, tError, k), s.At(k) * kCm, {kItemTrack, int32_t(tracks.size())}});
                if (end > begin) {
                   const double mx = px.At(begin), my = py.At(begin), mz = pz.At(begin), p = std::sqrt(mx * mx + my * my + mz * mz);
                   track.theta = p > 0 ? std::acos(mz / p) : 0;
@@ -1156,6 +1283,37 @@ int CmdPodio(const Args &args)
          }
       }
 
+      // A reconstructed particle's time, which the file does not hold: its track's, when a detector timed it;
+      // else its cluster's, less the light's flight from where the particle starts to the cluster (the
+      // earliest, of several); else not known, for RootView to place with the collision.
+      for (const Collection &c : collections) {
+         if (c.kind != Kind::RecoParticles) continue;
+         auto at = placed.find(c.name);
+         if (at == placed.end()) continue;
+         const std::string toTracks = relationNamed(c.name, {"tracks"}), toClusters = relationNamed(c.name, {"clusters"});
+         Field tBegin = Leaf(c.name + ".tracks_begin"), tEnd = Leaf(c.name + ".tracks_end"),
+               cBegin = Leaf(c.name + ".clusters_begin"), cEnd = Leaf(c.name + ".clusters_end");
+         for (int i = 0; i < at->second.count; ++i) {
+            OutParticle &p = particles[size_t(at->second.base + i)];
+            double time = NAN;
+            if (!toTracks.empty())
+               for (int k = int(tBegin.Long(i)); k < int(tEnd.Long(i)) && std::isnan(time); ++k) {
+                  const ItemRef r = resolve(toTracks, k);
+                  if (r.kind == kItemTrack && r.index >= 0) time = tracks[size_t(r.index)].time;
+               }
+            if (std::isnan(time) && !toClusters.empty())
+               for (int k = int(cBegin.Long(i)); k < int(cEnd.Long(i)); ++k) {
+                  const ItemRef r = resolve(toClusters, k);
+                  if (r.kind != kItemCluster || r.index < 0 || !clusters[size_t(r.index)].timed) continue;
+                  const OutCluster &cluster = clusters[size_t(r.index)];
+                  const double dx = cluster.pos[0] - p.v[0], dy = cluster.pos[1] - p.v[1], dz = cluster.pos[2] - p.v[2];
+                  const double left = cluster.time - std::sqrt(dx * dx + dy * dy + dz * dz) / kLightCmPerNs;
+                  if (std::isnan(time) || left < time) time = left;
+               }
+            p.time = time;
+         }
+      }
+
       // An item that is not drawn (a raw hit) stands for the drawn items whose one-to-one relation
       // points to it (a reconstructed hit's rawHit): an association with it links those instead.
       // Worked out once an association needs it.
@@ -1223,12 +1381,12 @@ int CmdPodio(const Args &args)
          }
       }
 
-      // ---- the numbers asked for: each field of each element, and what the element relates to ----
+      // ---- the numbers asked for: each field of each element, and what the element relates to; each vector
+      // member of numbers whole ----
       struct OutValues { std::string collection, field; std::vector<double> values; std::vector<ItemRef> of; };
       std::vector<OutValues> values;
       for (const std::string &n : valued) {
-         // the relation each element has one of, the first that leads somewhere here (a hit, best)
-         std::string relation;
+         const size_t from = values.size();
          int size = -1;
          for (const std::string &f : source->Fields(n)) {
             OutValues column{n, f == n ? std::string() : f.substr(n.size() + 1), {}, {}};
@@ -1237,19 +1395,28 @@ int CmdPodio(const Args &args)
             if (size < 0) size = int(column.values.size());
             values.push_back(std::move(column));
          }
-         if (size <= 0) continue;
+         // the relation each element has one of, the first that leads somewhere here (a hit, best)
          std::string best;
-         for (const std::string &r : source->Relations(n)) {
-            if (Leaf(r + ".index").Size() != size) continue;
-            ItemRef first = resolve(r, 0);
-            if (first.index < 0) continue;
-            if (best.empty() || first.kind == kItemHit) best = r;
-            if (first.kind == kItemHit) break;
+         if (size > 0)
+            for (const std::string &r : source->Relations(n)) {
+               if (Leaf(r + ".index").Size() != size) continue;
+               ItemRef first = resolve(r, 0);
+               if (first.index < 0) continue;
+               if (best.empty() || first.kind == kItemHit) best = r;
+               if (first.kind == kItemHit) break;
+            }
+         if (!best.empty())
+            for (size_t k = from; k < values.size(); ++k)
+               if (int(values[k].values.size()) == size)
+                  for (int i = 0; i < size; ++i) values[k].of.push_back(resolve(best, i));
+         // a vector member of numbers ("_<name>_weights"): every value, the elements' ranges one after another
+         // (a one-element collection's: that element's), about no item
+         for (const std::string &m : source->NumberMembers(n)) {
+            OutValues column{n, m.substr(n.size() + 2), {}, {}};
+            Field member = source->Member(m);
+            for (int i = 0; i < member.Size(); ++i) column.values.push_back(member.At(i));
+            values.push_back(std::move(column));
          }
-         if (best.empty()) continue;
-         for (OutValues &column : values)
-            if (column.collection == n && int(column.values.size()) == size)
-               for (int i = 0; i < size; ++i) column.of.push_back(resolve(best, i));
       }
       for (OutStatuses &raw : rawStatuses) {
          OutValues column{raw.collection, "generatorStatus", std::move(raw.values), {}};

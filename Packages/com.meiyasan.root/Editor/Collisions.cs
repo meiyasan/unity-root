@@ -14,8 +14,8 @@ namespace RootView.EditorTools
     /// made it — the particles leaving the interaction point and the beams arriving there, nothing
     /// that a time frame laid over it — then simulated here as the gun's particles are.
     ///
-    /// Two Fires do not give the same picture: with a seed (the simulation's, Geant4 Viewer >
-    /// Simulation) the collision is that seed's — which of the file's, and how far it is turned about
+    /// Two Fires do not give the same picture: with a seed (the simulation's, ROOT > Viewer >
+    /// Geant4) the collision is that seed's — which of the file's, and how far it is turned about
     /// the beam axis — and Geant4 moves the seed on after each run, so the next Fire takes the next;
     /// with the seed at 0 both are drawn afresh each time. The collisions chosen among are those
     /// that fill the detector, with tracks leaving it sideways (<see cref="Choice"/>), not those
@@ -129,6 +129,7 @@ namespace RootView.EditorTools
         /// <summary>
         /// How far a collision fills the detector: its charged primaries leaving at a wide angle
         /// (|η| &lt; <see cref="WideEta"/>, pT at least <see cref="WidePt"/>), and the sum of their pT.
+        /// Background merged into the event is none of its primaries.
         /// </summary>
         public static (int Tracks, double Pt) Wide(Physics.Event e)
         {
@@ -137,7 +138,7 @@ namespace RootView.EditorTools
             double sum = 0;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || p.Charge[i] == 0) continue;
+                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || p.IsBackground(i) || p.Charge[i] == 0) continue;
                 Vec3 m = p.Momentum[i];
                 double pt = Math.Sqrt(m.X * m.X + m.Y * m.Y);
                 if (pt < WidePt || Math.Abs(m.Eta) >= WideEta) continue;
