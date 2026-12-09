@@ -67,6 +67,15 @@ namespace RootView.Rendering
         /// </summary>
         public bool TowersOfEveryParticle;
 
+        /// <summary>
+        /// The towers of an event its reconstruction separated into collisions (<see cref="Verdict"/>) are coloured as its
+        /// hits are (<see cref="HitLayer.SlotColour"/>): each cell's hits of one collision make a tower in that collision's
+        /// colour, those it rejected a grey one. With this on (the clean collision), in an event shown by what was measured
+        /// (<see cref="OutreachDisplay.MeasuredOnly"/>) the reconstructed hits it did not score make none, and what it
+        /// rejected is fainter (<see cref="HitLayer.CleanSegmentation"/>).
+        /// </summary>
+        public bool CleanSegmentation;
+
         /// <summary>A small glowing point where the collision happens (<see cref="InteractionPoint"/>): a flash when the clock reaches it, dying away in about <see cref="VertexSeconds"/>.</summary>
         public bool ShowVertex;
         public Color VertexColour = new Color(1f, 0.9f, 0.6f, 1f);
@@ -391,6 +400,7 @@ namespace RootView.Rendering
             public Vec3 Weighted;
             public int Collection;
             public long Eta, Phi;
+            public int Slot;
             public List<int> Hits;
         }
 
@@ -404,6 +414,8 @@ namespace RootView.Rendering
             /// <summary>The cell: η from <see cref="EtaLow"/> to <see cref="EtaHigh"/>, φ (degrees) from <see cref="PhiLow"/> to <see cref="PhiHigh"/>.</summary>
             public double EtaLow, EtaHigh, PhiLow, PhiHigh;
             public int Collection;
+            /// <summary>The collision its hits were put in by the event's reconstruction (3 the third and later), 0 rejected; -1 none (no segmentation, or hits it does not hold).</summary>
+            public int Slot = -1;
             public List<int> Hits;
         }
 
@@ -430,6 +442,11 @@ namespace RootView.Rendering
             // The hits the filter lets through: the stage shown, the collections on. A reconstructed
             // view's towers are the reconstructed hits', not the simulation's.
             EventFilter filter = EventFilter.Current;
+            // the collisions the reconstruction separated its hits into, when its file says: a tower for each collision of a cell
+            Verdict verdict = Verdict.Of(current);
+            if (verdict != null && !verdict.HasSegmentation) verdict = null;
+            // the clean collision of what was measured: what was not scored makes no tower, what was rejected a quiet one
+            bool cleanFrame = CleanSegmentation && verdict != null && OutreachDisplay.MeasuredOnly(current);
             var cells = new Dictionary<long, Cell>();
             for (int i = 0; i < hits.Count; i++)
             {
@@ -439,12 +456,15 @@ namespace RootView.Rendering
                                           : !filter.PassesHit(current, i)) continue;
                 double energy = hits.Energy[i];
                 if (!(energy > 0)) continue;
+                bool segmented = verdict != null && hits.Stage[i] == Stage.Reconstruction;
+                int slot = segmented ? Math.Min(verdict.SlotOf(current, i), 3) : -1;
+                if (segmented && slot < 0 && cleanFrame) continue; // not scored: not of the collisions
                 Vec3 from = hits.Position[i] - vertex;
                 long eta = (long)Math.Floor(from.Eta / CellEta);
                 long phi = (long)Math.Floor((Math.Atan2(from.Y, from.X) + Math.PI) / (2 * Math.PI) * CellsPhi);
-                long key = ((collection * 100003L) + eta) * 1009L + phi;
+                long key = (((collection * 100003L) + eta) * 1009L + phi) * 5L + slot + 1;
                 cells.TryGetValue(key, out Cell cell);
-                if (cell.Hits == null) { cell.Hits = new List<int>(); cell.Collection = collection; cell.Eta = eta; cell.Phi = phi; }
+                if (cell.Hits == null) { cell.Hits = new List<int>(); cell.Collection = collection; cell.Eta = eta; cell.Phi = phi; cell.Slot = slot; }
                 cell.Hits.Add(i);
                 if (cell.Energy == 0) cell.Time = hits.Time[i];
                 cell.Energy += energy;
@@ -480,17 +500,30 @@ namespace RootView.Rendering
                         length = Mathf.Max(0.03f, (float)(inside / 100));
                     }
                 }
-                Box(start, outward, width, length, TowerColour, (float)cell.Time);
+                Box(start, outward, width, length, TowerColourOf(cell.Slot, cleanFrame), (float)cell.Time);
                 double phiStep = 360.0 / CellsPhi;
                 TowerRecords.Add(new TowerRecord
                 {
                     Start = start, Axis = outward, Width = width, Length = length, Energy = cell.Energy, Time = cell.Time,
                     EtaLow = cell.Eta * CellEta, EtaHigh = (cell.Eta + 1) * CellEta, PhiLow = cell.Phi * phiStep - 180, PhiHigh = (cell.Phi + 1) * phiStep - 180,
-                    Collection = cell.Collection, Hits = cell.Hits,
+                    Collection = cell.Collection, Slot = cell.Slot, Hits = cell.Hits,
                 });
                 Towers++;
                 TowerGeV += cell.Energy;
             }
+        }
+
+        /// <summary>
+        /// The colour of a tower by the collision its hits were put in (<see cref="TowerRecord.Slot"/>): the collision's, at
+        /// the towers' opacity; grey for what was rejected, fainter when <paramref name="quiet"/> (the clean collision of what
+        /// was measured, <see cref="CleanSegmentation"/>); for none, <see cref="TowerColour"/>.
+        /// </summary>
+        public Color TowerColourOf(int slot, bool quiet)
+        {
+            if (slot < 0) return TowerColour;
+            Color by = HitLayer.SlotColour(slot);
+            if (slot >= 1) return new Color(by.r, by.g, by.b, TowerColour.a);
+            return new Color(by.r, by.g, by.b, quiet ? by.a * HitLayer.NoiseOpacity : by.a);
         }
 
         private void Box(Vector3 start, Vector3 axis, float width, float length, Color colour, float appears)

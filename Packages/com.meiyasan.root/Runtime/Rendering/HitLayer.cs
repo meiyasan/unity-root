@@ -42,9 +42,28 @@ namespace RootView.Rendering
         /// <summary>The colour of a hit the segmentation rejected.</summary>
         public static Color UnsegmentedGrey = new Color(0.5f, 0.5f, 0.5f, 0.6f);
 
+        /// <summary>
+        /// The detector's own noise among the reconstructed hits, in the plain look: its marks this much of the
+        /// size of the others, and this much of their opacity, and drawn under them. Thousands of them, as
+        /// large and as solid as the hits that are judged, were one blob over those.
+        /// </summary>
+        public static float NoiseSize = 0.6f, NoiseOpacity = 0.4f;
+
         /// <summary>A hit's colour by its collision: 1, 2, 3 and later in their colours; 0 (rejected) grey (-1, not segmented, is not drawn by it).</summary>
         public static Color SlotColour(int slot) => slot >= 1 ? SlotColours[Mathf.Min(slot, SlotColours.Length) - 1] : UnsegmentedGrey;
 
+        /// <summary>
+        /// While set (the outreach look's clean collision), the reconstructed hits of an event shown by what was measured
+        /// (<see cref="OutreachDisplay.MeasuredOnly"/>: nothing simulated) that its reconstruction separated into collisions
+        /// (<see cref="Verdict"/>) are drawn as that separation has them: one it did not score is left out (counted with
+        /// what the filter left out), one it rejected is drawn smaller and fainter (<see cref="NoiseSize"/>,
+        /// <see cref="NoiseOpacity"/>), under the rest. Only under the outreach look; an event with simulated hits is drawn
+        /// as it was.
+        /// </summary>
+        public static bool CleanSegmentation;
+
+        /// <summary>The largest energy among the hits last built, GeV: the top of the palette where they are coloured by energy (0: none).</summary>
+        public double EnergyHigh { get; private set; }
         /// <summary>How many hits lie in no part of the detector: left out, or drawn grey if what is outside is asked for (EventDrawing).</summary>
         public int InNoPart { get; private set; }
         /// <summary>How many hits lie in a part of the detector that holds no sensitive detector: passive material (drawn or not, as <see cref="EventDrawing.PassiveMaterial"/> says).</summary>
@@ -55,9 +74,41 @@ namespace RootView.Rendering
         public static string[] SkipCollections = new string[0];
         private static readonly int TimeId = Shader.PropertyToID("_RVHitTime"), FlareId = Shader.PropertyToID("_RVHitFlare");
         private static readonly int HiddenOpacityId = Shader.PropertyToID("_RVHiddenOpacity");
+        internal static readonly int DecodeId = Shader.PropertyToID("_RVDecodeSRGB");
+        // Whether the marks last built carry the plain look's colours — the style's, the stages', the palette's:
+        // sRGB numbers, as their chips show them, which the shader decodes. The outreach look's are used as they
+        // are. Noted as the marks are built, so that what the shader is told is always of the mesh it draws.
+        private bool plainColours;
+        // Whether the marks last built could carry the segmented hits' judgement (SegmentationQuality), and whether
+        // they do: what the legend's colours of it stand for.
+        private bool segmentationJudgeable, segmentationJudged;
         private static readonly List<HitLayer> active = new List<HitLayer>();
 
         public static IReadOnlyList<HitLayer> All => active;
+
+        /// <summary>
+        /// Whether a hit layer last drew an event's segmented hits green, orange or red by whether each was put in the
+        /// right collision (<see cref="SegmentationQuality"/>). With <paramref name="orCould"/>, also where it would
+        /// have with <see cref="StageColours.JudgeSegmentation"/> on: in the plain look, with the stages told apart, the
+        /// hits coloured by their particle, and a segmentation the truth can judge. The legend names these colours only then.
+        /// </summary>
+        public static bool JudgesSegmentation(Physics.Event e, bool orCould = false)
+        {
+            foreach (HitLayer layer in active)
+                if (layer != null && ReferenceEquals(layer.current, e) && (layer.segmentationJudged || (orCould && layer.segmentationJudgeable))) return true;
+            return false;
+        }
+
+        /// <summary>Whether any hit layer last drew its event's segmented hits by whether each was put in the right collision.</summary>
+        public static bool AnyJudgesSegmentation
+        {
+            get
+            {
+                foreach (HitLayer layer in active)
+                    if (layer != null && layer.segmentationJudged) return true;
+                return false;
+            }
+        }
 
         [Tooltip("Diameter of a hit's mark, in pixels.")]
         [SerializeField, Range(2f, 24f)] private float size = 7f;
@@ -162,6 +213,7 @@ namespace RootView.Rendering
             if (material == null) return;
             material.SetFloat(TimeId, allHits ? 1e30f : (float)clock);
             material.SetFloat(HiddenOpacityId, hiddenOpacity);
+            material.SetFloat(DecodeId, plainColours ? 1f : 0f);
             // The flare lasts a fiftieth of the event: seen at any playing speed.
             material.SetFloat(FlareId, allHits ? 1e-6f : Mathf.Max(1e-6f, (float)(current.TimeMax - current.TimeMin) / 50f));
         }
@@ -177,6 +229,7 @@ namespace RootView.Rendering
             for (int i = transform.childCount - 1; i >= 0; i--)
                 if (transform.GetChild(i).name == DrawnName) DestroyGenerated(transform.GetChild(i).gameObject);
             Hits = Filtered = Reached = 0;
+            segmentationJudgeable = segmentationJudged = false;
             times.Clear();
         }
 
@@ -195,6 +248,7 @@ namespace RootView.Rendering
         {
             Hits = Filtered = 0;
             times.Clear();
+            segmentationJudgeable = segmentationJudged = false;
             HitTable table = current.Hits;
             if (table.Count == 0 || !EventDrawing.ShowHits)
             {
@@ -224,7 +278,13 @@ namespace RootView.Rendering
             var when = new List<Vector2>();
             var colours = new List<Color>();
             var indices = new List<int>();
+            var quietIndices = new List<int>(); // the noise's marks, drawn first: under the others
             ParticleStyleTable look = TrackLayer.StyleOverride ?? ParticleStyleTable.Current;
+            bool lookOn = TrackLayer.StyleOverride != null; // the outreach look stands in: its picture is drawn as it was
+            plainColours = !lookOn && ColourOverride.a <= 0f;
+            // The hits' colour chosen for them — their collection, their energy — is theirs in the plain look:
+            // not overruled by the stage's or the collision's.
+            bool ownColour = colourBy != HitColour.Particle && !lookOn;
             EventFilter filter = EventFilter.Current;
             var skipped = new bool[current.Collections.Count];
             for (int c = 0; c < skipped.Length; c++)
@@ -248,9 +308,18 @@ namespace RootView.Rendering
             for (int part = 0; part < partCount; part++) measures[part] = EventDrawing.PartMeasures == null || EventDrawing.PartMeasures(part);
             bool displaced = placedFor != 0;
             look.ColourRange(current, out Quantity byQuantity, out double colourLow, out double colourHigh);
+            // (the largest energy among the hits that can be drawn: one left out by its collection or by the
+            // filter does not set the scale of those that are seen)
             double most = 0;
             if (colourBy == HitColour.Energy)
-                for (int i = 0; i < table.Count; i++) most = System.Math.Max(most, table.Energy[i]);
+                for (int i = 0; i < table.Count; i++)
+                {
+                    int of = table.Collection[i];
+                    if (of >= 0 && of < skipped.Length && skipped[of]) continue;
+                    if (filtering && !filter.PassesHit(current, i)) continue;
+                    most = System.Math.Max(most, table.Energy[i]);
+                }
+            EnergyHigh = most;
 
             // The stages told apart (StageColours): the reconstruction held against the simulation once per event.
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
@@ -263,6 +332,23 @@ namespace RootView.Rendering
             // ones are by the reconstruction's segmentation.
             Truth truth = Truth.Of(current);
             if (truth != null && !truth.HasProcess) truth = null;
+            // In the plain look the ground truth's collisions colour the simulated hits only where they tell
+            // something apart: an event of several collisions. (One collision: every hit the one colour, over
+            // the style's and the stage's, saying nothing.)
+            bool truthSlots = truth != null && (lookOn || truth.Processes.Count >= 2);
+            // In the plain look, with the stages told apart and the hits coloured by their particle, the segmentation
+            // held against the true collisions: a segmented hit green, orange or red by whether it was put in the right
+            // collision, in place of its collision's colour; what it rejected smaller and fainter, under the rest. Green,
+            // orange and red are then its own: the simulated hits keep the stage's colour, not their collision's. (The
+            // outreach look keeps one colour per collision: the public's picture; a colour chosen for the hits stays theirs.)
+            SegmentationQuality judgeable = verdict != null && quality != null && plainColours && !ownColour ? SegmentationQuality.Of(current) : null;
+            SegmentationQuality segmented = StageColours.JudgeSegmentation ? judgeable : null;
+            segmentationJudgeable = judgeable != null;
+            segmentationJudged = segmented != null;
+            // What was simulated in the one colour of its stage, where the reconstruction is held against it.
+            bool keySimulation = StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle && byQuantity == null;
+            // The outreach look's clean collision of a segmented reconstruction measured alone (CleanSegmentation).
+            bool cleanFrame = CleanSegmentation && lookOn && verdict != null && OutreachDisplay.MeasuredOnly(current);
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -291,20 +377,45 @@ namespace RootView.Rendering
                 // the collision a reconstructed hit was put in (rejected: grey); a hit the segmentation does not hold keeps its colour
                 int slot = table.Stage[i] == Stage.Reconstruction ? (verdict != null ? verdict.SlotOf(current, i) : -1)
                     : truth != null ? truth.SlotOfHit(current, i) : -1;
+                // The outreach look's clean collision of a segmented reconstruction: what the segmentation did not score is
+                // not of its collisions (most of a time frame's silicon hits are of none), what it rejected is drawn quietly.
+                bool cleanSegmented = cleanFrame && table.Stage[i] == Stage.Reconstruction;
+                if (cleanSegmented && slot < 0)
+                {
+                    Filtered++;
+                    continue;
+                }
+                // Drawn by its collision's judgement (its colour, its switch): a reconstructed hit the segmentation holds;
+                // and one it does not hold where nothing else judges it (no simulated hits to hold it against): not judged,
+                // rather than in the reconstruction's plain colour, which is the right collision's green.
+                bool judged = segmented != null && table.Stage[i] == Stage.Reconstruction && (slot >= 0 || segmented.NotScoredNotJudged);
                 bool missed = false;
                 if (quality != null)
                 {
                     // a colour of the legend switched off: what was reconstructed that well, or what was missed
-                    if (table.Stage[i] == Stage.Reconstruction && quality.HitsCompared && !StageColours.Shows(quality.OfHit(i))) continue;
+                    // (a hit drawn by its collision's judgement: by the colour it is drawn in, that judgement's)
+                    if (judged && !StageColours.Shows(segmented.OfHit(i))) continue;
+                    if (!judged && table.Stage[i] == Stage.Reconstruction && quality.HitsCompared && !StageColours.Shows(quality.OfHit(i))) continue;
                     if (!StageColours.ShowMissed && quality.HitMissed(i)) continue;
                     // a simulated hit of what was merged into the event from another source (background)
                     bool background = owned && table.Stage[i] != Stage.Reconstruction && particles.IsBackground(particle);
                     if (background && !StageColours.ShowBackground) continue;
-                    colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null, quality.HitsCompared, background);
+                    if (!ownColour) colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null, quality.HitsCompared, background, keySimulation);
                     missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
                 }
-                // the collision before how well the hit was reconstructed
-                if (slot >= 0) colour = SlotColour(slot);
+                // The collision before how well the hit was reconstructed. In the plain look, of the ground
+                // truth's: only a hit of a collision (what is of none — the background, the unknown — keeps its
+                // sand or its stage's colour), only in an event of several, and not while the segmentation is judged.
+                bool fromTruth = table.Stage[i] != Stage.Reconstruction;
+                // Judged (the plain look): whether it was put in the right collision.
+                if (judged) colour = StageColours.Of(segmented.OfHit(i));
+                else if (slot >= 0 && !ownColour && (lookOn || !fromTruth || (slot > 0 && truthSlots && segmented == null)))
+                    colour = SlotColour(slot);
+                // the detector's own noise, and what the segmentation rejected while it is judged: there, and out of
+                // the way of what is judged
+                bool quiet = (!lookOn && quality != null && table.Stage[i] == Stage.Reconstruction
+                              && (judged ? slot == 0 : slot < 0 && quality.OfHit(i) == Reconstructed.Noise))
+                             || (cleanSegmented && slot == 0);
                 int inPart = placing ? ExplodedPlaces.PartOfHit(current, detector, i) : -1;
                 bool inNoPart = placing && inPart < 0;
                 if (placing && inPart >= 0 && inPart < partCount && !measures[inPart])
@@ -323,6 +434,11 @@ namespace RootView.Rendering
                     InNoPart++;
                 }
                 float mark = size;
+                if (quiet)
+                {
+                    mark *= NoiseSize;
+                    colour.a *= NoiseOpacity;
+                }
                 if (picked >= 0)
                 {
                     if (particle == picked) mark = size * 1.7f;
@@ -338,8 +454,9 @@ namespace RootView.Rendering
                     when.Add(new Vector2((float)table.Time[i], missed ? -mark : mark)); // a size below zero: drawn open
                     colours.Add(colour);
                 }
-                indices.Add(first); indices.Add(first + 1); indices.Add(first + 2);
-                indices.Add(first + 1); indices.Add(first + 3); indices.Add(first + 2);
+                List<int> into = quiet ? quietIndices : indices;
+                into.Add(first); into.Add(first + 1); into.Add(first + 2);
+                into.Add(first + 1); into.Add(first + 3); into.Add(first + 2);
                 times.Add(table.Time[i]);
                 Hits++;
             }
@@ -351,6 +468,11 @@ namespace RootView.Rendering
             mesh.SetUVs(0, corners);
             mesh.SetUVs(1, when);
             mesh.SetColors(colours);
+            if (quietIndices.Count > 0)
+            {
+                quietIndices.AddRange(indices);
+                indices = quietIndices;
+            }
             mesh.SetTriangles(indices, 0, true);
             // A mark has no size until the shader gives it one: room for one at the edge of the view.
             Bounds local = mesh.bounds;

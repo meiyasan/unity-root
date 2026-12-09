@@ -22,6 +22,7 @@ Shader "RootView/Track"
         _RVTrackTime ("Clock (ns)", Float) = 1000000000000
         _RVHiddenOpacity ("Opacity where hidden", Range(0, 1)) = 0.35
         _RVTrackGlow ("Glow instead of a dark rim", Range(0, 1)) = 0
+        _RVDecodeSRGB ("Colours are sRGB numbers, to decode (the plain look)", Float) = 0
     }
 
     SubShader
@@ -30,6 +31,7 @@ Shader "RootView/Track"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Colours.hlsl"
 
         float _RVTrackPixel;       // how many world units one pixel covers at the tracks, for this camera
         float _RVPictureScale;     // a picture drawn larger than the view it is of: how many of its pixels make one of the view's (0 or 1: none)
@@ -39,12 +41,14 @@ Shader "RootView/Track"
         float _RVDashLeastUnit;    // ROOT's unit on screen at its least, pixels (RootLineStyles.LeastUnitPixels)
 
         float _RVGlassSolid; // the detector's Opacity above its half: 0 as see-through as the rest makes it, 1 solid (set for all by the detector)
+        float4 _RVGlass;     // x: 1 while the outreach look is on (the detector as glass)
 
         CBUFFER_START(UnityPerMaterial)
             float _RVTrackTime;
             float _RVHiddenOpacity;
             float _RVTrackTail; // ns of track kept behind the clock, fading; 0: all of it
             float _RVTrackGlow; // 1: a soft halo of the line's own colour instead of the dark rim (the outreach look)
+            float _RVDecodeSRGB; // 1: the lines' colours are sRGB numbers, as their chips show them (the plain look); 0: used as they are (the outreach look)
         CBUFFER_END
 
         struct Attributes
@@ -83,18 +87,22 @@ Shader "RootView/Track"
             here.xy += acrossDirection * (input.side.x * reach * max(_RVPictureScale, 1.0)) * 2.0 / _ScreenParams.xy * here.w;
             output.positionCS = here;
             output.color = input.color;
+            // The plain look's colours are those of their chips in the windows, sRGB numbers: decoded, or they
+            // come out pale. (The outreach look's are used as they are: its picture was set by eye that way.)
+            if (_RVDecodeSRGB > 0.5) output.color.rgb = (half3)RVFromSRGB(input.color.rgb);
             output.along = float3(input.side.y, input.when.x, input.style.x);
             output.across = float2(input.side.x * reach, halfWidth);
             return output;
         }
 
-        half4 Shade(Varyings input, float opacity)
+        // solid: how far the line is drawn as what it has seen over black, nothing through it (the detector's
+        // Opacity above its half).
+        half4 Shade(Varyings input, float opacity, float solid)
         {
             if (input.along.y > _RVTrackTime) discard; // the particle has not got here yet
             // As solid as the detector is made (its Opacity): in the colour the line has seen over
             // black (its own opacity, and the hidden part's), and no halo, so the line ends at its soft
             // edge. Its tail still fades.
-            float solid = saturate(_RVGlassSolid);
             float through = input.color.a * opacity;
             opacity = 1.0;
             // A tail: what the particle passed longer ago is fainter, and beyond the tail's length gone.
@@ -149,7 +157,7 @@ Shader "RootView/Track"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings input) : SV_Target { return Shade(input, 1.0); }
+            half4 Frag(Varyings input) : SV_Target { return Shade(input, 1.0, saturate(_RVGlassSolid)); }
             ENDHLSL
         }
 
@@ -165,7 +173,9 @@ Shader "RootView/Track"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings input) : SV_Target { return Shade(input, _RVHiddenOpacity); }
+            // Behind a part of the plain detector a line is fainter, down to nothing: the solid rule is the glass's
+            // (through glass nothing is behind anything), and made a faint line a dark, opaque one here.
+            half4 Frag(Varyings input) : SV_Target { return Shade(input, _RVHiddenOpacity, _RVGlass.x > 0.5 ? saturate(_RVGlassSolid) : 0.0); }
             ENDHLSL
         }
     }

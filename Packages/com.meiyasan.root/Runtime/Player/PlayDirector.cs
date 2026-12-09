@@ -152,7 +152,10 @@ namespace RootView.Player
             }
             PlayControls.Camera = Kiosk ? PlayControls.CameraMode.Orbit : PlayControls.CameraMode.Walk;
             // Smoothed edges in the game, as in the Scene view: URP's own SMAA, which needs the camera's
-            // post-processing; switched on for that alone, the scene's volumes are kept out of it.
+            // post-processing; switched on for that alone, the volumes placed in the scene are kept out of it.
+            // (The project's own default profile still applies with it — its tonemapping, bloom, vignette —
+            // as it does in the Scene view while its effects are on: the same colours come out a little
+            // greyer there than in a view without post-processing.)
             var cameraData = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(Camera);
             if (cameraData != null && EdgeSmoothing.On && !Kiosk)
             {

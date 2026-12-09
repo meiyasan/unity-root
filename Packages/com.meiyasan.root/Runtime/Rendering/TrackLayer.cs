@@ -35,6 +35,11 @@ namespace RootView.Rendering
         /// Call <see cref="ParticleStyleTable.NotifyChanged"/> after setting it.
         /// </summary>
         public static ParticleStyleTable StyleOverride;
+
+        // Whether the lines last built carry the plain look's colours: sRGB numbers, as their chips show them, which
+        // the shader decodes; the outreach look's are used as they are (HitLayer.plainColours).
+        private bool plainColours;
+
         /// <summary>Lines glow in their own colour instead of having a dark rim; and show as strongly behind the detector as in front.</summary>
         public static bool Glow;
         /// <summary>The colour the incoming beams are drawn in while <see cref="StyleOverride"/> is set; clear: as their rule says.</summary>
@@ -171,12 +176,14 @@ namespace RootView.Rendering
             material.SetFloat(TimeId, wholeTracks ? 1e30f : (float)clock);
             material.SetFloat(HiddenOpacityId, Glow ? 1f : hiddenOpacity);
             material.SetFloat(GlowId, Glow ? 1f : 0f);
+            material.SetFloat(HitLayer.DecodeId, plainColours ? 1f : 0f);
             material.SetFloat(TailId, wholeTracks ? 0f : tail * (float)(current.TimeMax - current.TimeMin));
             if (markerMaterial != null)
             {
                 markerMaterial.SetFloat(MarkerTimeId, wholeTracks ? 1e30f : (float)clock);
                 markerMaterial.SetFloat(MarkerFlareId, 1e-6f);
                 markerMaterial.SetFloat(HiddenOpacityId, Glow ? 1f : hiddenOpacity);
+                markerMaterial.SetFloat(HitLayer.DecodeId, plainColours ? 1f : 0f);
             }
         }
 
@@ -264,6 +271,7 @@ namespace RootView.Rendering
             var colours = new List<Color>();
             var indices = new List<int>();
             ParticleStyleTable look = StyleOverride ?? ParticleStyleTable.Current;
+            plainColours = StyleOverride == null;
             EventFilter filter = EventFilter.Current;
             bool filtering = !filter.IsOpen;
             ParticleTable particles = current.Particles;
@@ -274,6 +282,8 @@ namespace RootView.Rendering
             look.ColourRange(current, out Quantity colourBy, out double colourLow, out double colourHigh);
             // The stages told apart (StageColours): the reconstruction held against the simulation once per event.
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
+            // What was simulated in the one colour of its stage, where the reconstruction is held against it.
+            bool keySimulation = StageColours.KeySimulation(quality) && colourBy == null;
             var run = new List<int>();
             var placed = new List<Physics.Vec3>();
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
@@ -325,13 +335,15 @@ namespace RootView.Rendering
                         Color colour = owner.Kind == ItemKind.Particle ? look.ColourOf(current, owner.Index, rule, colourBy, colourLow, colourHigh) : rule.Colour;
                         if (quality != null)
                         {
-                            // generated white, simulated as the style has it, reconstructed by how it stands against the
-                            // simulation (a track not judged: a quiet colour of its own); what was merged into the event from
+                            // generated white, simulated as the style has it (in the simulation's one colour where the
+                            // reconstruction is held against it), reconstructed by how it stands against the simulation
+                            // (a track not judged: a quiet colour of its own); what was merged into the event from
                             // another source in the background's colour
                             colour = StageColours.Over(colour, table.Stage[start], owner.Kind == ItemKind.Track ? quality.OfTrack(owner.Index) : Reconstructed.Unknown, quality.HasSimulation && colourBy == null, quality.TracksLinked,
-                                owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index));
-                            // a particle that left hits and has no track: its path dashed
-                            if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index)) lineStyle = StageColours.MissedLineStyle;
+                                owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index), keySimulation);
+                            // a particle that left hits and has no track: its path dashed (dotted where every
+                            // simulated path is the one colour, and a neutral's is the dashed one)
+                            if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index)) lineStyle = keySimulation ? StageColours.MissedKeyLineStyle : StageColours.MissedLineStyle;
                         }
                         // The incoming beams are what an event begins with: drawn heavy, so that they are
                         // seen along a beam pipe that lies exactly where they do.

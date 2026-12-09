@@ -195,7 +195,8 @@ namespace RootView.Rendering
 
         /// <summary>
         /// One look per kind of particle, in the manner of Geant4's drawByParticleID. Geant4 sets no
-        /// colours for that model by itself; these are RootView's choice, and a table one edits.
+        /// colours for that model by itself; these are RootView's choice, and a table one edits. (None is
+        /// the white of what was generated: a simulated proton is told from a generated path.)
         /// </summary>
         public static ParticleStyleTable ByParticle() => new ParticleStyleTable
         {
@@ -210,8 +211,8 @@ namespace RootView.Rendering
                 new StyleRule { Name = "pi-", Pdg = -211, Colour = new Color(0.65f, 0.3f, 0.9f), Width = 2f },
                 new StyleRule { Name = "K+", Pdg = 321, Colour = new Color(0.2f, 0.85f, 0.85f), Width = 2f },
                 new StyleRule { Name = "K-", Pdg = -321, Colour = new Color(0.15f, 0.6f, 0.7f), Width = 2f },
-                new StyleRule { Name = "proton", Pdg = 2212, Colour = new Color(0.95f, 0.95f, 0.95f), Width = 2.5f },
-                new StyleRule { Name = "antiproton", Pdg = -2212, Colour = new Color(0.6f, 0.6f, 0.6f), Width = 2.5f },
+                new StyleRule { Name = "proton", Pdg = 2212, Colour = new Color(1f, 0.7f, 0.8f), Width = 2.5f },
+                new StyleRule { Name = "antiproton", Pdg = -2212, Colour = new Color(0.75f, 0.45f, 0.55f), Width = 2.5f },
                 new StyleRule { Name = "gamma", Pdg = 22, Colour = new Color(0.35f, 0.95f, 0.4f), Width = 1.5f, LineStyle = 2 },
                 new StyleRule { Name = "neutron", Pdg = 2112, Colour = new Color(0.7f, 0.9f, 0.3f), Width = 1.5f, LineStyle = 3 },
             },

@@ -70,14 +70,15 @@ namespace RootView.Rendering
         [SerializeField] private ColourSource colourSource = ColourSource.Auto;
 
         // (m_Opacity: "Opacity" in the Inspector, and not the number saved under "opacity" while 0 meant as it is made.)
-        [Tooltip("How much of the detector shows against what is behind it. 0: none of it, only what happens in it. 0.5: as it is made (solid, or the glass of the outreach look). 1: nothing shows through it or through its tracks, hits, towers and jets, the picture otherwise the same; for a picture saved without its background, which then looks the same on any background put behind it.")]
-        [SerializeField, Range(0f, 1f)] private float m_Opacity = 0.5f;
+        // These three are the plain detector's: the outreach look has its own (OutreachLook), which stand in while it is on.
+        [Tooltip("How much of the detector shows against what is behind it. 0: none of it, only what happens in it. 0.5: as it is made. 1: nothing shows through it or through its tracks and hits, the picture otherwise the same; for a picture saved without its background, which then looks the same on any background put behind it. (The outreach look has its own.)")]
+        [SerializeField, Range(0f, 1f)] private float m_Opacity = OpacityAsMade;
 
-        [Tooltip("How light the detector is: 1 as its colours and its lighting make it, more for a lighter detector (as on a pale background, or the outreach look's dark glass made paler), less for a darker one.")]
-        [SerializeField, Range(0f, 4f)] private float m_Luminosity = 1f;
+        [Tooltip("How light the detector is: 1 as its colours and its lighting make it, more for a lighter detector (as on a pale background), less for a darker one. (The outreach look has its own.)")]
+        [SerializeField, Range(0f, 4f)] private float m_Luminosity = LuminosityAsMade;
 
-        [Tooltip("How much colour the detector has: 1 as it is, 0 grey, more for stronger colours.")]
-        [SerializeField, Range(0f, 2f)] private float m_Saturation = 1f;
+        [Tooltip("How much colour the detector has: 1 as it is, 0 grey, more for stronger colours. (The outreach look has its own.)")]
+        [SerializeField, Range(0f, 2f)] private float m_Saturation = SaturationAsMade;
 
         // RootView's own colours for when the file has none: twelve hues that stay apart from each
         // other under shading and for common colour-vision deficiencies. sRGB, 0xRRGGBB.
@@ -171,8 +172,9 @@ namespace RootView.Rendering
         }
 
         /// <summary>
-        /// How much of the detector shows against what is behind it: 0 none of it, 0.5 as it is made (solid, or
-        /// the outreach look's glass), 1 nothing shows through it nor through what is drawn with it.
+        /// How much of the detector shows against what is behind it: 0 none of it, 0.5 as it is made, 1 nothing
+        /// shows through it nor through what is drawn with it. The detector's own, for the plain look: the
+        /// outreach look has its own, which stands in while it is on (<see cref="OpacityDrawn"/>).
         /// </summary>
         public float Opacity
         {
@@ -192,6 +194,58 @@ namespace RootView.Rendering
         {
             get => m_Saturation;
             set { m_Saturation = Mathf.Clamp(value, 0f, 2f); SetOpacityGlobals(); }
+        }
+
+        /// <summary>The detector's own opacity, luminosity and saturation as it is made: what a new detector has.</summary>
+        public const float OpacityAsMade = 0.5f, LuminosityAsMade = 1f, SaturationAsMade = 1f;
+
+        // A look of its own (the outreach look) stands its three numbers in for the detector's while it is on:
+        // the detector's own, set for the plain look, are left as they are and are back when the look goes.
+        // (Not kept: the look stands them in again whenever it is applied.)
+        private bool lookStandsIn;
+        private float lookOpacity, lookLuminosity, lookSaturation;
+
+        /// <summary>The opacity, luminosity and saturation drawn with now: the look's while one stands in, else the detector's own.</summary>
+        public float OpacityDrawn => lookStandsIn ? lookOpacity : m_Opacity;
+        public float LuminosityDrawn => lookStandsIn ? lookLuminosity : m_Luminosity;
+        public float SaturationDrawn => lookStandsIn ? lookSaturation : m_Saturation;
+
+        /// <summary>A look's own opacity, luminosity and saturation drawn with in place of the detector's, until <see cref="TakeLookBack"/>.</summary>
+        public void StandInLook(float opacity, float luminosity, float saturation)
+        {
+            opacity = Mathf.Clamp01(opacity);
+            luminosity = Mathf.Clamp(luminosity, 0f, 4f);
+            saturation = Mathf.Clamp(saturation, 0f, 2f);
+            if (lookStandsIn && Mathf.Approximately(opacity, lookOpacity) && Mathf.Approximately(luminosity, lookLuminosity) && Mathf.Approximately(saturation, lookSaturation)) return;
+            lookStandsIn = true;
+            lookOpacity = opacity;
+            lookLuminosity = luminosity;
+            lookSaturation = saturation;
+            ApplyOpacity();
+        }
+
+        /// <summary>The detector's own opacity, luminosity and saturation drawn with again.</summary>
+        public void TakeLookBack()
+        {
+            if (!lookStandsIn) return;
+            lookStandsIn = false;
+            ApplyOpacity();
+        }
+
+        /// <summary>Whether a look's own opacity, luminosity and saturation stand in for the detector's now.</summary>
+        public bool LookStandsIn => lookStandsIn;
+
+        /// <summary>Whether the detector's own opacity, luminosity and saturation are as it is made.</summary>
+        public bool GradeIsAsMade =>
+            Mathf.Approximately(m_Opacity, OpacityAsMade) && Mathf.Approximately(m_Luminosity, LuminosityAsMade) && Mathf.Approximately(m_Saturation, SaturationAsMade);
+
+        /// <summary>The detector's own opacity, luminosity and saturation as it is made again.</summary>
+        public void GradeAsMade()
+        {
+            m_Opacity = OpacityAsMade;
+            m_Luminosity = LuminosityAsMade;
+            m_Saturation = SaturationAsMade;
+            ApplyOpacity();
         }
 
         private static readonly int GlassSolidId = Shader.PropertyToID("_RVGlassSolid"), GlassClearId = Shader.PropertyToID("_RVGlassClear"), GradeId = Shader.PropertyToID("_RVGlassGrade");
@@ -214,10 +268,10 @@ namespace RootView.Rendering
         // The shaders' numbers: its lightness and colour, and for the glass, the tracks, hits, towers and jets, and the grid behind the detector.
         private void SetOpacityGlobals()
         {
-            Shader.SetGlobalFloat(GlassSolidId, SolidAt(m_Opacity));
-            Shader.SetGlobalFloat(GlassClearId, ClearAt(m_Opacity));
+            Shader.SetGlobalFloat(GlassSolidId, SolidAt(OpacityDrawn));
+            Shader.SetGlobalFloat(GlassClearId, ClearAt(OpacityDrawn));
             // (Each from 1, so that a shader no detector has spoken to leaves the colours as they are.)
-            Shader.SetGlobalVector(GradeId, new Vector4(m_Luminosity - 1f, m_Saturation - 1f, 0f, 0f));
+            Shader.SetGlobalVector(GradeId, new Vector4(LuminosityDrawn - 1f, SaturationDrawn - 1f, 0f, 0f));
         }
 
         /// <summary>Brings what is drawn in line with <see cref="Opacity"/>: the parts' materials, and the glass.</summary>
@@ -230,7 +284,7 @@ namespace RootView.Rendering
                 if (material == null) continue;
                 bool own = !material.HasProperty("_Surface");
                 Color colour = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor") : material.color;
-                byte alpha = AlphaAt(one.Value, m_Opacity);
+                byte alpha = AlphaAt(one.Value, OpacityDrawn);
                 colour.a = alpha / 255f;
                 if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", colour); else material.color = colour;
                 Surface(material, own, alpha);
@@ -1217,7 +1271,7 @@ namespace RootView.Rendering
             // See-through as the file makes it, more or less so by the detector's Opacity: where it is,
             // alpha blended, no depth write, drawn after everything opaque.
             fileAlphas[material] = colour.a;
-            colour.a = AlphaAt(colour.a, m_Opacity);
+            colour.a = AlphaAt(colour.a, OpacityDrawn);
             if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", colour); else material.color = colour;
             if (colour.a < 255) Surface(material, own, colour.a);
             materials.Add(material);

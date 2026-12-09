@@ -36,6 +36,34 @@ namespace RootView.Player
 
         private float azimuth = 40f, elevation = float.NaN, distance;
         private bool switched, started, dragging, pressedHere;
+
+        /// <summary>The look was switched on by an outreach scene's camera (the editor keeps it, and puts its icons away, as for a switch by hand).</summary>
+        public static event System.Action<OutreachDisplay> SwitchedLookOn;
+
+        // Whether this scene's look was switched on already. In the editor, for as long as it is open: the
+        // component is made anew at every script reload and at every start and end of play, and switched the
+        // look back on each time — a look turned off by hand did not stay off. (A build switches it on as it loads.)
+        private bool Switched
+        {
+            get
+            {
+#if UNITY_EDITOR
+                if (!switched) switched = UnityEditor.SessionState.GetBool(SwitchedKey, false);
+#endif
+                return switched;
+            }
+            set
+            {
+                switched = value;
+#if UNITY_EDITOR
+                UnityEditor.SessionState.SetBool(SwitchedKey, value);
+#endif
+            }
+        }
+
+#if UNITY_EDITOR
+        private string SwitchedKey => "RootView.OutreachCamera.LookSwitched:" + gameObject.scene.path + ":" + name;
+#endif
         private Vector2 pressedAt;
         private PlayControls.CameraMode lastMode = PlayControls.CameraMode.Orbit; // (begun in Orbit: from the fitting distance, not the camera's place)
 
@@ -72,15 +100,16 @@ namespace RootView.Player
             DetectorRenderer detector = Detector;
             if (detector == null) return;
             // The look is switched on once for an outreach scene; turned off by hand, it stays off.
-            if (!switched && !AddedInPlay)
+            if (!AddedInPlay && !Switched)
             {
                 OutreachDisplay display = detector.GetComponent<OutreachDisplay>();
                 if (display == null) return; // the editor adds it, with the user's look, in a moment
-                switched = true;
+                Switched = true;
                 if (!display.Look.On)
                 {
                     display.Look.On = true;
                     display.Apply();
+                    SwitchedLookOn?.Invoke(display);
                 }
             }
             if (!Application.isPlaying) return;

@@ -8,6 +8,7 @@ Shader "RootView/Hit"
         _RVHitTime ("Clock (ns)", Float) = 1000000000000
         _RVHitFlare ("Flare lasts (ns)", Float) = 1
         _RVHiddenOpacity ("Opacity behind the detector", Range(0, 1)) = 0.35
+        _RVDecodeSRGB ("Colours are sRGB numbers, to decode (the plain look)", Float) = 0
     }
     SubShader
     {
@@ -15,15 +16,18 @@ Shader "RootView/Hit"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Colours.hlsl"
 
         float _RVPictureScale; // a picture drawn larger than the view it is of: how many of its pixels make one of the view's (0 or 1: none)
 
         float _RVGlassSolid; // the detector's Opacity above its half: 0 as see-through as the rest makes it, 1 solid (set for all by the detector)
+        float4 _RVGlass;     // x: 1 while the outreach look is on (the detector as glass)
 
         CBUFFER_START(UnityPerMaterial)
             float _RVHitTime;
             float _RVHitFlare;
             float _RVHiddenOpacity;
+            float _RVDecodeSRGB; // 1: the marks' colours are sRGB numbers, as their chips show them (the plain look); 0: used as they are (the outreach look)
         CBUFFER_END
 
         struct Attributes
@@ -56,12 +60,17 @@ Shader "RootView/Hit"
             here.xy += input.corner * reach * max(_RVPictureScale, 1.0) * 2.0 / _ScreenParams.xy * here.w; // sizes are in the view's pixels
             output.positionCS = here;
             output.color = input.color;
+            // The plain look's colours are those of their chips in the windows, sRGB numbers: decoded, or they
+            // come out pale. (The outreach look's are used as they are: its picture was set by eye that way.)
+            if (_RVDecodeSRGB > 0.5) output.color.rgb = (half3)RVFromSRGB(input.color.rgb);
             output.mark = float3(input.corner * reach, radius);
             output.when = float2(input.when.x, flare);
             return output;
         }
 
-        half4 Shade(Varyings input, float opacity)
+        // solid: how far the mark is drawn as what it has seen over black, nothing through it (the detector's
+        // Opacity above its half).
+        half4 Shade(Varyings input, float opacity, float solid)
         {
             if (input.when.x > _RVHitTime) discard; // not yet
             float cover = saturate((input.mark.z + 0.5 - length(input.mark.xy)) * max(_RVPictureScale, 1.0));
@@ -70,7 +79,7 @@ Shader "RootView/Hit"
             half3 colour = lerp(input.color.rgb, half3(1, 1, 1), 0.6 * input.when.y);
             // As solid as the detector is made (its Opacity); its round edge stays soft.
             // (In the colour it has seen over black: the same picture, nothing through it.)
-            float solid = saturate(_RVGlassSolid), through = input.color.a * opacity;
+            float through = input.color.a * opacity;
             return half4(colour * lerp(1.0, through, solid), lerp(through, 1.0, solid) * cover);
         }
         ENDHLSL
@@ -86,7 +95,7 @@ Shader "RootView/Hit"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings input) : SV_Target { return Shade(input, 1.0); }
+            half4 Frag(Varyings input) : SV_Target { return Shade(input, 1.0, saturate(_RVGlassSolid)); }
             ENDHLSL
         }
 
@@ -101,7 +110,9 @@ Shader "RootView/Hit"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(Varyings input) : SV_Target { return Shade(input, _RVHiddenOpacity); }
+            // Behind a part of the plain detector a mark is fainter, down to nothing: the solid rule is the glass's
+            // (through glass nothing is behind anything), and made a faint mark a dark, opaque one here.
+            half4 Frag(Varyings input) : SV_Target { return Shade(input, _RVHiddenOpacity, _RVGlass.x > 0.5 ? saturate(_RVGlassSolid) : 0.0); }
             ENDHLSL
         }
     }

@@ -17,6 +17,9 @@ Shader "RootView/PlotBox"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Cutaway.hlsl"
+        #include "Colours.hlsl"
+
+        float4 _RVGlass; // x: 1 while the outreach look is on (the detector as glass)
 
         CBUFFER_START(UnityPerMaterial)
             float _RVPlotCut;
@@ -45,6 +48,9 @@ Shader "RootView/PlotBox"
             output.positionCS = TransformWorldToHClip(output.positionWS);
             output.normalWS = TransformObjectToWorldNormal(input.normalOS);
             output.color = input.color;
+            // The palette's colours are sRGB numbers, as its bar shows them: decoded, or the plot comes out
+            // pale. (Under the outreach look they are used as they are: its picture was set by eye that way.)
+            if (_RVGlass.x < 0.5) output.color.rgb = (half3)RVFromSRGB(input.color.rgb);
             return output;
         }
 

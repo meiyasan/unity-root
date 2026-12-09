@@ -250,5 +250,164 @@ namespace RootView.Tests
             }
             Assert.IsNull(TrackLayer.StyleOverride, "and nothing left behind");
         }
+
+        // The detectors of the scene the tests run in, drawn again with their own numbers: a test's detector set the shaders'.
+        private static void DetectorsAsTheyWere()
+        {
+            foreach (DetectorRenderer one in DetectorRenderer.All)
+                if (one != null) one.ApplyOpacity();
+        }
+
+        [Test]
+        public void TheLookHasItsOwnOpacityLuminosityAndSaturationAndThePlainDetectorKeepsItsOwn()
+        {
+            var host = new GameObject("outreach grade test") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var detector = host.AddComponent<DetectorRenderer>();
+                detector.Opacity = 0.8f;
+                detector.Luminosity = 1.2f;
+                var display = host.AddComponent<OutreachDisplay>();
+                display.Set(new OutreachLook { On = true, OwnGrade = true, Opacity = 0.9f, Luminosity = 2.5f, Saturation = 1.75f });
+                Assert.AreEqual(0.9f, detector.OpacityDrawn, 1e-6f, "on: drawn with the look's own");
+                Assert.AreEqual(2.5f, detector.LuminosityDrawn, 1e-6f);
+                Assert.AreEqual(1.75f, detector.SaturationDrawn, 1e-6f);
+                Assert.AreEqual(0.8f, Shader.GetGlobalFloat("_RVGlassSolid"), 1e-5f, "the shaders have the look's");
+                Assert.AreEqual(1.5f, Shader.GetGlobalVector("_RVGlassGrade").x, 1e-5f);
+                Assert.AreEqual(0.75f, Shader.GetGlobalVector("_RVGlassGrade").y, 1e-5f);
+                Assert.AreEqual(0.8f, detector.Opacity, 1e-6f, "the detector's own are left as they are");
+                Assert.AreEqual(1.2f, detector.Luminosity, 1e-6f);
+
+                display.Look.On = false;
+                display.Apply();
+                Assert.AreEqual(0.8f, detector.OpacityDrawn, 1e-6f, "off: drawn with the detector's own again");
+                Assert.AreEqual(0.6f, Shader.GetGlobalFloat("_RVGlassSolid"), 1e-5f);
+                Assert.AreEqual(0.2f, Shader.GetGlobalVector("_RVGlassGrade").x, 1e-5f);
+                Assert.AreEqual(0f, Shader.GetGlobalVector("_RVGlassGrade").y, 1e-5f, "and none of the look's colour on the plain detector");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                DetectorsAsTheyWere();
+            }
+        }
+
+        // A detector and its outreach display as a scene kept before the look had its own numbers gives them back:
+        // the detector's, set for the glass, and a look with none of its own.
+        private static OutreachDisplay KeptBefore(GameObject host, bool on, float opacity, float luminosity, float saturation, out DetectorRenderer detector)
+        {
+            host.SetActive(false);
+            detector = host.AddComponent<DetectorRenderer>();
+            detector.Opacity = opacity;
+            detector.Luminosity = luminosity;
+            detector.Saturation = saturation;
+            var display = host.AddComponent<OutreachDisplay>();
+            display.Look.OwnGrade = false;
+            display.Look.On = on;
+            // read back, as from its scene: one made here and now would have its numbers as its own
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(display), display);
+            Assert.IsFalse(display.Look.OwnGrade, "as it was kept");
+            host.SetActive(true);
+            return display;
+        }
+
+        [Test]
+        public void ALookKeptBeforeItHadItsOwnTakesTheDetectorsOnce()
+        {
+            var host = new GameObject("outreach grade test") { hideFlags = HideFlags.HideAndDontSave };
+            var off = new GameObject("outreach grade test, off") { hideFlags = HideFlags.HideAndDontSave };
+            var made = new GameObject("outreach grade test, as made") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                // kept with the look on: the detector's numbers had been set for its glass
+                OutreachDisplay display = KeptBefore(host, true, 0.971f, 2.47f, 1.75f, out DetectorRenderer detector);
+                Assert.IsTrue(display.Look.OwnGrade);
+                Assert.AreEqual(0.971f, display.Look.Opacity, 1e-6f, "the look keeps the picture it gave");
+                Assert.AreEqual(2.47f, display.Look.Luminosity, 1e-6f);
+                Assert.AreEqual(1.75f, display.Look.Saturation, 1e-6f);
+                Assert.AreEqual(0.971f, detector.OpacityDrawn, 1e-6f);
+                Assert.AreEqual(2.47f, detector.LuminosityDrawn, 1e-6f);
+                Assert.IsTrue(detector.GradeIsAsMade, "and the plain detector is as it is made again");
+                Assert.AreEqual(DetectorRenderer.OpacityAsMade, detector.Opacity, 1e-6f);
+
+                // once: what is set from then on is each look's own
+                detector.Luminosity = 1.3f;
+                display.Apply();
+                Assert.AreEqual(2.47f, display.Look.Luminosity, 1e-6f);
+                Assert.AreEqual(1.3f, detector.Luminosity, 1e-6f);
+
+                // kept with the look off: the numbers had been set for the glass all the same (the rows that set
+                // them worked only while it was on), and the plain detector was drawn with them
+                OutreachDisplay other = KeptBefore(off, false, 0.9f, 2f, 1.5f, out DetectorRenderer second);
+                Assert.AreEqual(0.9f, other.Look.Opacity, 1e-6f);
+                Assert.AreEqual(2f, other.Look.Luminosity, 1e-6f);
+                Assert.AreEqual(1.5f, other.Look.Saturation, 1e-6f);
+                Assert.IsTrue(second.GradeIsAsMade, "the plain detector as it is made, whether the look was on or off");
+                Assert.AreEqual(DetectorRenderer.OpacityAsMade, second.OpacityDrawn, 1e-6f, "off: drawn with the detector's own");
+
+                // a detector as it is made: the look takes that, and nothing is changed
+                OutreachDisplay third = KeptBefore(made, true, DetectorRenderer.OpacityAsMade, DetectorRenderer.LuminosityAsMade, DetectorRenderer.SaturationAsMade, out DetectorRenderer plain);
+                Assert.IsTrue(third.Look.OwnGrade);
+                Assert.AreEqual(DetectorRenderer.OpacityAsMade, third.Look.Opacity, 1e-6f);
+                Assert.IsTrue(plain.GradeIsAsMade);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                UnityEngine.Object.DestroyImmediate(off);
+                UnityEngine.Object.DestroyImmediate(made);
+                DetectorsAsTheyWere();
+            }
+        }
+
+        [Test]
+        public void ALookKeptBeforeInPlaceOfOneWithItsOwnKeepsThePicture()
+        {
+            var host = new GameObject("outreach grade test") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var detector = host.AddComponent<DetectorRenderer>();
+                var display = host.AddComponent<OutreachDisplay>();
+                display.Set(new OutreachLook { On = true, OwnGrade = true, Opacity = 0.9f, Luminosity = 2.5f, Saturation = 1.75f });
+                // as the look kept for the user before it had its own gives it: the detector's are no longer the glass's
+                display.Set(new OutreachLook { On = true });
+                Assert.IsTrue(display.Look.OwnGrade);
+                Assert.AreEqual(0.9f, display.Look.Opacity, 1e-6f);
+                Assert.AreEqual(2.5f, display.Look.Luminosity, 1e-6f);
+                Assert.AreEqual(1.75f, display.Look.Saturation, 1e-6f);
+                Assert.AreEqual(0.9f, detector.OpacityDrawn, 1e-6f);
+                Assert.IsTrue(detector.GradeIsAsMade);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                DetectorsAsTheyWere();
+            }
+        }
+
+        [Test]
+        public void ADisplayNewlyPutOnADetectorLeavesTheDetectorsNumbersAlone()
+        {
+            var host = new GameObject("outreach grade test") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var detector = host.AddComponent<DetectorRenderer>();
+                detector.Opacity = 0.3f; // set by the user for the plain look
+                var display = host.AddComponent<OutreachDisplay>();
+                Assert.IsTrue(display.Look.OwnGrade, "a new look's numbers are its own from the start");
+                display.Look.On = true;
+                display.Apply();
+                Assert.AreEqual(0.3f, detector.Opacity, 1e-6f, "the plain detector's stay");
+                Assert.AreEqual(DetectorRenderer.OpacityAsMade, detector.OpacityDrawn, 1e-6f, "and the look draws with its own");
+                display.Look.On = false;
+                display.Apply();
+                Assert.AreEqual(0.3f, detector.OpacityDrawn, 1e-6f);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+                DetectorsAsTheyWere();
+            }
+        }
     }
 }
