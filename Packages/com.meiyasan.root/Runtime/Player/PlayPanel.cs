@@ -190,13 +190,13 @@ namespace RootView.Player
             double span = current.TimeMax - current.TimeMin;
             using (new GUILayout.HorizontalScope())
             {
-                GUI.enabled = kept > 1;
+                GUI.enabled = EventPlayer.InItsList.Of > 1; // stepping stays within the list of the event shown
                 if (GUILayout.Button("|◀", GUILayout.Width(32))) EventPlayer.Previous();
                 GUI.enabled = span > 0;
                 if (GUILayout.Button("◀", GUILayout.Width(26))) PlayControls.StepClock(-1);
                 if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(58))) PlayControls.PlayOrPause();
                 if (GUILayout.Button("▶", GUILayout.Width(26))) PlayControls.StepClock(1);
-                GUI.enabled = kept > 1;
+                GUI.enabled = EventPlayer.InItsList.Of > 1; // stepping stays within the list of the event shown
                 if (GUILayout.Button("▶|", GUILayout.Width(32))) EventPlayer.Next();
                 GUI.enabled = span > 0;
                 float clock = (float)EventQueue.Clock;
@@ -208,7 +208,8 @@ namespace RootView.Player
             }
             using (new GUILayout.HorizontalScope())
             {
-                GUILayout.Label(EventPlayer.Index >= 0 ? "event " + PlayControls.EventText : PlayControls.EventText, small, GUILayout.Width(88));
+                var counter = new GUIContent(EventPlayer.Index >= 0 ? "event " + PlayControls.EventText : PlayControls.EventText);
+                GUILayout.Label(counter, small, GUILayout.Width(Mathf.Max(88f, small.CalcSize(counter).x))); // on one line, as long as it is
                 GUILayout.Space(6);
                 // at the end: stop, again, or the next event
                 EndChoice(240);
@@ -409,8 +410,8 @@ namespace RootView.Player
         }
 
         // The event's collections, grouped by the detector part their items lie in: each shown or
-        // hidden, a part's line switching all of its own, "only" keeping it alone — as the Event
-        // Display's Filter tab has them.
+        // hidden, a part's line switching all of its own, "only" keeping it alone — as the Viewer's
+        // Filter section has them.
         private void Collections()
         {
             Physics.Event current = EventQueue.Current;
@@ -488,7 +489,7 @@ namespace RootView.Player
             if (!Header(ref openPlots, "Plots", count == 0 ? "none" : ShowPlots ? count + " shown" : count + " hidden")) return;
             if (count == 0)
             {
-                GUILayout.Label("No plots yet. Make one here, or in the editor (" + Where.Plot + "): they are drawn down the right side and fill as the event plays.", small);
+                GUILayout.Label("No plots yet. Make one here, or in the editor (" + Where.ViewerPlots + "): they are drawn down the right side and fill as the event plays.", small);
                 PlotMaker();
                 return;
             }
@@ -507,14 +508,14 @@ namespace RootView.Player
         }
 
         // The outreach display, in little: on or off, the caption, towers and jets. Its full settings
-        // are in the editor (ROOT > Event Display > Outreach); they are what is used here.
+        // are in the editor (ROOT > Viewer > Outreach); they are what is used here.
         private void OutreachSection(PlayDirector director)
         {
             OutreachDisplay display = director.Detector != null ? director.Detector.GetComponent<OutreachDisplay>() : null;
             if (!Header(ref openOutreach, "Outreach display", display == null ? "none" : display.On ? "on" : "off")) return;
             if (display == null)
             {
-                GUILayout.Label("Not set up: switch it on once in the editor (" + Where.EventDisplayOutreach + ").", small);
+                GUILayout.Label("Not set up: switch it on once in the editor (" + Where.ViewerOutreach + ").", small);
                 return;
             }
             OutreachLook look = display.Look;
@@ -549,11 +550,9 @@ namespace RootView.Player
             {
                 // How much of the detector shows against what is behind it: 0 none, 0.5 as glass and faces make it, 1 nothing shows through.
                 GUILayout.Label("solid", small, GUILayout.Width(40));
-                DetectorRenderer shown = display.GetComponent<DetectorRenderer>();
-                float was = shown != null ? shown.Opacity : 0.5f;
-                float clear = GUILayout.HorizontalSlider(was, 0f, 1f, GUILayout.Width(150));
+                float clear = GUILayout.HorizontalSlider(look.Opacity, 0f, 1f, GUILayout.Width(150));
                 GUILayout.Label(clear.ToString("F2"), small, GUILayout.Width(36));
-                if (shown != null && !Mathf.Approximately(clear, was)) shown.Opacity = clear;
+                if (!Mathf.Approximately(clear, look.Opacity)) { look.Opacity = clear; changed = true; }
             }
             GUI.enabled = true;
             GUILayout.Label("Tab hides this panel, the bar and the plots and leaves the picture with its caption.", small);
@@ -599,28 +598,29 @@ namespace RootView.Player
             return painter;
         }
 
-        // The event player and the filter, as the editor's Event Display has them, in little: which
+        // The event player and the filter, as the editor's Viewer has them, in little: which
         // event, play and pause, where in time, and which charges and momenta are shown.
         private void Events(PlayDirector director)
         {
             Physics.Event current = EventQueue.Current;
             int kept = EventPlayer.Events.Count;
-            if (!Header(ref openEvents, "Events", kept == 0 ? "none" : EventPlayer.Index < 0 ? $"none of {kept}" : $"{EventPlayer.Index + 1} of {kept}")) return;
+            if (!Header(ref openEvents, "Events", EventPlayer.Counter)) return;
             if (kept == 0)
             {
-                GUILayout.Label("None yet. Read an event file or fire the gun in the editor (" + Where.EventSources + "): those events are played here.", small);
+                GUILayout.Label("None yet. Read an event file or fire the gun in the editor (" + Where.ReadOrFire + "): those events are played here.", small);
                 return;
             }
             using (new GUILayout.HorizontalScope())
             {
-                GUI.enabled = kept > 1;
+                GUI.enabled = EventPlayer.InItsList.Of > 1; // stepping stays within the list of the event shown
                 if (GUILayout.Button("◀", GUILayout.Width(30))) EventPlayer.Previous();
                 GUI.enabled = current.TimeMax > current.TimeMin;
                 if (GUILayout.Button(EventPlayer.Playing ? "Pause" : "Play", GUILayout.Width(60))) PlayControls.PlayOrPause();
-                GUI.enabled = kept > 1;
+                GUI.enabled = EventPlayer.InItsList.Of > 1; // stepping stays within the list of the event shown
                 if (GUILayout.Button("▶", GUILayout.Width(30))) EventPlayer.Next();
                 GUI.enabled = true;
-                GUILayout.Label(PlayControls.EventText, label, GUILayout.Width(64));
+                var counter = new GUIContent(PlayControls.EventText);
+                GUILayout.Label(counter, label, GUILayout.Width(Mathf.Max(64f, label.CalcSize(counter).x))); // on one line, as long as it is
             }
             EndChoice(330);
             using (new GUILayout.HorizontalScope())

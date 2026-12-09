@@ -357,11 +357,7 @@ namespace RootView.Player.Hud
         private float OutreachFaces { get => Outreach != null ? Outreach.Look.FaceOpacity : 0f; set => SetOutreach(l => l.FaceOpacity = value); }
 
         [Hud("Solid", Section = "Outreach display", Min = 0f, Max = 1f), Tooltip("How much of the detector shows against what is behind it: 0 none, 1 nothing shows through")]
-        private float OutreachSolid
-        {
-            get => Detector != null ? Detector.Opacity : 0.5f;
-            set { if (Detector != null) Detector.Opacity = value; }
-        }
+        private float OutreachSolid { get => Outreach != null ? Outreach.Look.Opacity : 0.5f; set => SetOutreach(l => l.Opacity = value); }
 
         // ---- building the panel ----------------------------------------------------------------------------
 
@@ -577,7 +573,7 @@ namespace RootView.Player.Hud
             SectionReadouts();
 
             int kept = PlayControls.Kept;
-            eventsNote.text = kept == 0 ? "None yet. Read an event file or fire the gun in the editor (" + Where.EventSources + "): those events are played here." : "Event " + PlayControls.EventText + ".";
+            eventsNote.text = kept == 0 ? "None yet. Read an event file or fire the gun in the editor (" + Where.ReadOrFire + "): those events are played here." : "Event " + PlayControls.EventText + ".";
 
             FieldVolume field = Field;
             bool there = field != null && field.Field != null;
@@ -591,7 +587,7 @@ namespace RootView.Player.Hud
             }
 
             OutreachDisplay outreach = Outreach;
-            outreachNote.text = outreach == null ? "Not set up: switch it on once in the editor (" + Where.EventDisplayOutreach + ")." : "Its full settings are in the editor (" + Where.EventDisplayOutreach + ").";
+            outreachNote.text = outreach == null ? "Not set up: switch it on once in the editor (" + Where.ViewerOutreach + ")." : "Its full settings are in the editor (" + Where.ViewerOutreach + ").";
             foreach (string member in new[] { "OutreachOn", "OutreachCaption", "OutreachTowers", "OutreachJets", "OutreachNeutrals", "OutreachGlass", "OutreachFaces", "OutreachSolid" })
             {
                 Show(member, outreach != null);
@@ -896,7 +892,7 @@ namespace RootView.Player.Hud
                 }
                 if (PlotBook.Count == 0)
                 {
-                    var none = new Label("No plots yet. Make one here, or in the editor (" + Where.Plot + "): they fill as the event plays.");
+                    var none = new Label("No plots yet. Make one here, or in the editor (" + Where.ViewerPlots + "): they fill as the event plays.");
                     none.AddToClassList("rv-note");
                     plots.Add(none);
                     return;

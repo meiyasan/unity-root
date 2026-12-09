@@ -16,7 +16,7 @@ namespace RootView.EditorTools
     ///
     /// It plays the events read from a file or fired by the gun: tracks grow as their particles
     /// travel, hits flare as they happen, plots fill. Everything here is the one
-    /// <see cref="EventPlayer"/>, so Event Display's player and this bar always agree.
+    /// <see cref="EventPlayer"/>, so the Viewer's player and this bar always agree.
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class EventPlayerOverlay : Overlay
@@ -28,7 +28,7 @@ namespace RootView.EditorTools
         {
             // The other panels' root: never wider than the view it is in, the rows wrapping to the width they get
             // (680 took a third of a 2,000-pixel view: "why so large").
-            VisualElement root = OverlayRows.Root(this, WidestPx, out VisualElement controls, out Label nothing, "No event yet: read an event file or fire the particle gun (" + Where.EventSources + ").");
+            VisualElement root = OverlayRows.Root(this, WidestPx, out VisualElement controls, out Label nothing, "No event yet: read an event file or fire the particle gun (" + Where.ReadOrFire + ").");
 
             // ---- the buttons, the clock, the time ----
             // wrapping: in a narrow view the clock and the time go to a line of their own rather than past the edge
@@ -98,7 +98,7 @@ namespace RootView.EditorTools
             keepTime.RegisterValueChangedCallback(e => EventPlayer.KeepTime = e.newValue);
             playRow.Add(keepTime);
             // The slow-down, in steps of ten: the coarse factor; the slider is the fine one.
-            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value in " + Where.EventDisplayStyle + ".";
+            const string slowTip = "Slow-down: how long one nanosecond of the event takes to play at 1×, in steps of ten. Every event plays in proportion to its own length; type an exact value in " + Where.PlayingOptions + ".";
             var slowDowns = new List<string>();
             foreach (double perNs in EventPlayer.SlowDownsPerNs) slowDowns.Add(EventPlayer.SlowDownText(perNs));
             var slow = new DropdownField(slowDowns, EventPlayer.SlowDownIndex) { tooltip = slowTip };
@@ -124,7 +124,7 @@ namespace RootView.EditorTools
 
             rows.EvenSpacing();
 
-            // Kept in step with the player: it is also driven from Event Display, and by itself while playing.
+            // Kept in step with the player: it is also driven from the Viewer, and by itself while playing.
             root.schedule.Execute(() =>
             {
                 OverlayRows.Fit(this, root, WidestPx);
@@ -140,13 +140,15 @@ namespace RootView.EditorTools
                 play.SetEnabled(playable);
                 back.SetEnabled(playable);
                 forward.SetEnabled(playable);
-                previous.SetEnabled(kept > 1);
-                next.SetEnabled(kept > 1);
+                // another event of the shown one's list to go to (stepping stays within it)
+                bool another = EventPlayer.InItsList.Of > 1;
+                previous.SetEnabled(another);
+                next.SetEnabled(another);
                 clock.SetEnabled(playable);
                 clock.SetValueWithoutNotify((float)EventPlayer.Progress);
                 // The time since the event began, and how long it lasts: the same reading whichever event is shown.
                 time.text = $"{EventQueue.Clock - current.TimeMin:F1} / {span:F1} ns";
-                which.text = (EventPlayer.Index >= 0 ? $"{EventPlayer.Index + 1} of {kept}:  " : $"none of {kept}:  ") + EventPlayer.Describe(current);
+                which.text = EventPlayer.Counter + ":  " + EventPlayer.Describe(current);
                 slow.SetValueWithoutNotify(slowDowns[EventPlayer.SlowDownIndex]);
                 atEnd.SetValueWithoutNotify(EventPlayer.EndActionNames[(int)EventPlayer.AtTheEnd]);
                 keepTime.SetValueWithoutNotify(EventPlayer.KeepTime);

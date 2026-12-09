@@ -255,6 +255,12 @@ namespace RootView.Physics
         public static double ClockAt(Event e, double progress)
         {
             progress = Math.Min(1, Math.Max(0, progress));
+            if (!(e.TimeMax > e.TimeMin)) return e.TimeMin + progress * (e.TimeMax - e.TimeMin);
+            // The ends are the event's own times, not a rounding off them (-15 + (0.1 - -15) is not 0.1):
+            // an event played through stops at its TimeMax, where its stragglers are drawn and from
+            // where the next one gone to starts at its beginning.
+            if (progress >= 1) return e.TimeMax;
+            if (progress <= 0) return e.TimeMin;
             double linear = e.TimeMin + progress * (e.TimeMax - e.TimeMin);
             double w = Math.Min(1, Math.Max(0, Pace));
             if (w <= 0) return linear;
@@ -262,7 +268,8 @@ namespace RootView.Physics
             double place = progress * (a.Length - 1);
             int k = Math.Min(a.Length - 2, (int)place);
             double byActivity = a[k] + (a[k + 1] - a[k]) * (place - k);
-            return (1 - w) * linear + w * byActivity;
+            // within the clock's run: items outside it (stragglers, a time window) do not take it further
+            return Math.Min(e.TimeMax, Math.Max(e.TimeMin, (1 - w) * linear + w * byActivity));
         }
 
         /// <summary>How far through the event shown a time is, 0 to 1, at the pace set: the inverse of <see cref="ClockAt"/>.</summary>
@@ -286,7 +293,8 @@ namespace RootView.Physics
         /// Going to another event by hand (before, after, picked from the list) keeps the time the
         /// clock was at, counted from the event's beginning, so that two events are compared at the
         /// same moment. Off: each starts at its beginning. Playing one after another always starts
-        /// each at its beginning.
+        /// each at its beginning, and so does going to another once the one shown has played through
+        /// to its end (it plays on from there).
         /// </summary>
         public static bool KeepTime = true;
 
@@ -363,13 +371,49 @@ namespace RootView.Physics
             Version++;
         }
 
-        /// <summary>Shows one of the kept events: at the same time into it as the one shown was, with <see cref="KeepTime"/>; else from its beginning.</summary>
-        public static bool Show(int index) => Show(index, KeepTime);
+        /// <summary>
+        /// Shows one of the kept events, gone to by hand (picked, before, after): at the same time into it as the one
+        /// shown was, with <see cref="KeepTime"/>; else from its beginning. Once the event shown has played through
+        /// to its end, the one gone to starts at its beginning and plays on: the end of an event played is no moment
+        /// to compare another at.
+        /// </summary>
+        public static bool Show(int index)
+        {
+            Event shown = EventQueue.Current;
+            bool playOn = playedThrough && !AtEnd && !shown.IsEmpty && EventQueue.Clock >= shown.TimeMax;
+            if (!Show(index, KeepTime && !playOn)) return false;
+            if (playOn) Play();
+            return true;
+        }
+
+        // The event shown played through to its end and stopped there (not sent there by hand, nor by End): the
+        // next one gone to by hand starts at its beginning, playing. Let go of as the clock is moved or another
+        // event is shown.
+        private static bool playedThrough;
+
+        /// <summary>Whether the event shown has played through to its end and stopped there (see <see cref="Show(int)"/>): kept with the session.</summary>
+        public static bool PlayedThrough => playedThrough;
+
+        /// <summary>
+        /// Gives <see cref="PlayedThrough"/> back as it was kept (a script reload, the tests), once the events and the
+        /// clock are back: the event shown stood whole at its end, played through, and stands there again. Giving the
+        /// clock back alone would make that end a time sought by hand, kept for the next event gone to.
+        /// </summary>
+        public static void RestorePlayedThrough(bool value)
+        {
+            playedThrough = false;
+            Event shown = EventQueue.Current;
+            if (!value || shown.IsEmpty || Index < 0) return;
+            EventQueue.SetClock(shown.TimeMax);
+            playedThrough = true;
+        }
 
         /// <summary>Shows one of the kept events, at the time the one shown was at (<paramref name="keepTime"/>) or from its beginning.</summary>
         public static bool Show(int index, bool keepTime)
         {
             if (index < 0 || index >= events.Count) return false;
+            playedThrough = false;
+            holdLeft = -1; // a hold at the end is the event's own: the next one held at its end waits the whole hold
             Event was = EventQueue.Current;
             double into = keepTime && !was.IsEmpty ? EventQueue.Clock - was.TimeMin : double.NaN;
             ShowFromStart(index);
@@ -404,12 +448,10 @@ namespace RootView.Physics
         }
 
         /// <summary>The next event; from the last, round to the first. False only with no other event to go to.</summary>
-        public static bool Next() => Next(KeepTime);
-
-        private static bool Next(bool keepTime)
+        public static bool Next()
         {
             int next = Beside(+1);
-            return next >= 0 && Show(next, keepTime);
+            return next >= 0 && Show(next);
         }
 
         /// <summary>
@@ -421,6 +463,28 @@ namespace RootView.Physics
 
         private static bool With(int index, int other) =>
             SameList == null || index < 0 || index >= events.Count || SameList(events[index], events[other]);
+
+        /// <summary>
+        /// The word for the list an event is of ("read", "fired"), said after its counter so that every
+        /// counter tells which list it counts. Null: the lists are not named (a build).
+        /// </summary>
+        public static Func<Event, string> ListWord;
+
+        /// <summary>
+        /// Which event is shown, of how many of its list, in the words every counter uses: "3 of 8 fired",
+        /// "3 of 8" where the lists are not named, "none of 8" with none shown, "none" with none kept.
+        /// </summary>
+        public static string Counter
+        {
+            get
+            {
+                if (events.Count == 0) return "none";
+                if (Index < 0 || Index >= events.Count) return $"none of {events.Count}";
+                (int at, int of) = InItsList;
+                string word = ListWord?.Invoke(events[Index]);
+                return $"{at + 1} of {of}" + (string.IsNullOrEmpty(word) ? string.Empty : " " + word);
+            }
+        }
 
         /// <summary>Which of its list the event shown is, counted from 0, and how many that list holds.</summary>
         public static (int At, int Of) InItsList
@@ -500,7 +564,7 @@ namespace RootView.Physics
                     Playing = false;
                     EventQueue.Clear();
                 }
-                else Show(Math.Min(index, events.Count - 1));
+                else Show(Math.Min(index, events.Count - 1), KeepTime);
             }
         }
 
@@ -525,7 +589,7 @@ namespace RootView.Physics
                 EventQueue.Clear();
             }
             else if (shown != null && !those.Contains(shown)) Index = events.IndexOf(shown);
-            else Show(Math.Min(Math.Max(at, 0), events.Count - 1));
+            else Show(Math.Min(Math.Max(at, 0), events.Count - 1), KeepTime);
         }
 
         /// <summary>Forgets every event and shows nothing.</summary>
@@ -535,6 +599,7 @@ namespace RootView.Physics
             Version++;
             Index = -1;
             Playing = false;
+            playedThrough = false;
             EventQueue.Clear();
         }
 
@@ -552,6 +617,7 @@ namespace RootView.Physics
         public static void Play()
         {
             AtEnd = false;
+            playedThrough = false;
             Event current = EventQueue.Current;
             if (current.TimeMax <= current.TimeMin) return;
             // At the end already: from the beginning (or, running backwards, from the end).
@@ -577,6 +643,7 @@ namespace RootView.Physics
         public static void Seek(double timeNs)
         {
             AtEnd = false;
+            playedThrough = false;
             Event current = EventQueue.Current;
             EventQueue.SetClock(Math.Min(Math.Max(timeNs, current.TimeMin), current.TimeMax));
         }
@@ -585,6 +652,7 @@ namespace RootView.Physics
         public static void SeekProgress(double progress)
         {
             AtEnd = false;
+            playedThrough = false;
             SetProgress(EventQueue.Current, progress);
         }
 
@@ -599,6 +667,7 @@ namespace RootView.Physics
         public static void Restart()
         {
             AtEnd = false;
+            playedThrough = false;
             EventQueue.SetClock(EventQueue.Current.TimeMin);
         }
 
@@ -610,6 +679,7 @@ namespace RootView.Physics
         {
             TakenOver?.Invoke();
             Playing = false;
+            playedThrough = false;
             AtEnd = true;
             EventQueue.SetClock(EventQueue.Current.TimeMax);
         }
@@ -665,11 +735,17 @@ namespace RootView.Physics
                 // Nothing to play in this one: on to the next if events follow one another.
                 if (!Loop && Continuous && NextRound()) return true;
                 Playing = false;
+                playedThrough = true;
                 return true;
             }
             // Evenly through the event at the pace set: a whole event in DurationOf seconds at speed 1.
             double progress = Progress + seconds / DurationOf(current) * Speed;
             if (Speed > 0) progress = SkipFrom(current, progress); // forwards, nothing waited through
+            // Paced by items outside the clock's run (stragglers, or past a time window), the clock reaches the
+            // event's end before play does, and the event stands whole there: it has played through then, not
+            // seconds later (the hold, the next event, Next by hand from its beginning start there).
+            if (Speed > 0 && progress < 1 && ClockAt(current, progress) >= current.TimeMax) progress = 1;
+            if (Speed < 0 && progress > 0 && ClockAt(current, progress) <= current.TimeMin) progress = 0;
             if (progress >= 1 || progress <= 0)
             {
                 bool forwards = Speed >= 0;
@@ -680,7 +756,12 @@ namespace RootView.Physics
                     {
                         if (holdLeft < 0) holdLeft = HoldSeconds;
                         holdLeft -= seconds;
-                        if (holdLeft > 0) { SetProgress(current, forwards ? 1 : 0); return true; }
+                        if (holdLeft > 0)
+                        {
+                            SetProgress(current, forwards ? 1 : 0);
+                            playedThrough = forwards; // held whole at its end: gone from by hand, the next starts at its beginning
+                            return true;
+                        }
                         holdLeft = -1;
                     }
                     if (!Loop && Continuous && events.Count > 1 && NextRound()) return true; // in turn, each from its beginning
@@ -689,6 +770,7 @@ namespace RootView.Physics
                     {
                         progress = forwards ? 1 : 0;
                         Playing = false;
+                        playedThrough = forwards; // the next event gone to starts at its beginning, playing
                     }
                 }
             }

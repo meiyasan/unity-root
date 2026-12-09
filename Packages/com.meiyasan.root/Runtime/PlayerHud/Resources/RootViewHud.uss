@@ -153,7 +153,9 @@
 .rv-transport { flex-direction: row; align-items: center; }
 .rv-bar-gap { width: 1px; height: 22px; margin: 0 6px; background-color: rgba(255, 255, 255, 0.16); }
 .rv-bar-event {
-    width: 66px;
+    min-width: 66px;            /* as wide as its counter ("12 of 35 fired"), on one line */
+    flex-shrink: 0;
+    white-space: nowrap;
     -unity-text-align: middle-center;
     color: var(--ink);
     font-size: 13px;

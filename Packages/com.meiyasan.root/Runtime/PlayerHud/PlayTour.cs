@@ -38,7 +38,7 @@ namespace RootView.Player.Hud
             new TourStep("Play a collision", "Play", "P      play or pause\n]  [   the event after, before",
                 "The bar at the foot plays the collision shown: its particles fly out as the clock runs. Drag the clock to any time.",
                 "Stop at the end, Loop or Next: what happens when the event is over. Stop leaves it whole.",
-                "] shows the next collision. More are fired in the editor (" + Where.EventDisplayEvent + "): each Fire adds one to those played here."),
+                "] shows the next collision. More are fired in the editor (" + Where.ReadOrFire + "): each Fire adds one to those played here."),
         };
 
         protected override void OnEnable()

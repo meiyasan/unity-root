@@ -361,8 +361,10 @@ namespace RootView.Player.Hud
             DisplayStyle shown = kept > 0 && !current.IsEmpty ? DisplayStyle.Flex : DisplayStyle.None;
             if (transport.style.display != shown) transport.style.display = shown;
             if (shown == DisplayStyle.None) return;
-            previousEvent.SetEnabled(kept > 1);
-            nextEvent.SetEnabled(kept > 1);
+            // another event of the shown one's list to go to (stepping stays within it)
+            bool another = EventPlayer.InItsList.Of > 1;
+            previousEvent.SetEnabled(another);
+            nextEvent.SetEnabled(another);
             string which = PlayControls.EventText;
             if (eventLabel.text != which) eventLabel.text = which;
             bool playable = PlayControls.Playable;

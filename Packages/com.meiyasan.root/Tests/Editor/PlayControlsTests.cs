@@ -58,7 +58,8 @@ namespace RootView.Tests
                     Assert.That(EventQueue.Clock, Is.EqualTo(first.TimeMax).Within(1e-9), "still at its end");
                     Assert.That(EventPlayer.Index, Is.EqualTo(0));
                     Assert.That(PlayControls.TimeText, Is.EqualTo($"{first.TimeMax - first.TimeMin:F2} / {first.TimeMax - first.TimeMin:F2} ns"));
-                    Assert.That(PlayControls.EventText, Is.EqualTo("1 of 2"));
+                    // both from a ParticleGun ("Particle gun"): the list of the fired, as the editor tells the lists apart
+                    Assert.That(PlayControls.EventText, Is.EqualTo("1 of 2 fired"));
 
                     // Played again from there, it starts from the beginning.
                     PlayControls.PlayOrPause();

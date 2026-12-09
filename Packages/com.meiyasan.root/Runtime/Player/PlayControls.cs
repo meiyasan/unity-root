@@ -140,16 +140,8 @@ namespace RootView.Player
             }
         }
 
-        /// <summary>Which event is shown, of how many: "10 of 17", "none of 17", "none".</summary>
-        public static string EventText
-        {
-            get
-            {
-                int kept = Kept;
-                if (kept == 0) return "none";
-                return EventPlayer.Index < 0 ? $"none of {kept}" : $"{EventPlayer.Index + 1} of {kept}";
-            }
-        }
+        /// <summary>Which event is shown, of how many of its list: "10 of 17 fired", "none of 17", "none" (<see cref="EventPlayer.Counter"/>).</summary>
+        public static string EventText => EventPlayer.Counter;
 
         /// <summary>Where the clock is in the event shown, from its beginning, and how long it lasts: "42.79 / 65.01 ns".</summary>
         public static string TimeText

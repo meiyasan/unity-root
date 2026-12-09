@@ -533,6 +533,197 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void AnEventPlayedThroughSendsTheOneGoneToFromItsBeginningPlaying()
+        {
+            using (new KeptSession())
+            {
+                EventPlayer.Listen();
+                var gun = new ParticleGun();
+                EventQueue.Attach(gun);
+                try
+                {
+                    Event first = gun.Fire(new List<Shot> { new Shot { Pdg = 211, Charge = 1, Mass = 0.13957, Momentum = Shot.Direction(1, 1.2, 0) } }, new UniformField(new Vec3(0, 0, 1.7)), Short);
+                    Event second = gun.Fire(new List<Shot> { new Shot { Pdg = 2212, Charge = 1, Mass = 0.938272, Momentum = Shot.Direction(0.4, 1.2, 0) } }, new UniformField(new Vec3(0, 0, 1.7)), Short);
+                    EventPlayer.KeepTime = true;
+                    EventPlayer.AtTheEnd = EventPlayer.EndAction.Stop;
+
+                    // played through to its end, where it stops
+                    EventPlayer.Show(0, false);
+                    EventPlayer.Seek(first.TimeMax - 1e-6);
+                    EventPlayer.Play();
+                    EventPlayer.Advance(1.0);
+                    Assert.That(EventPlayer.Playing, Is.False, "stopped at its end");
+                    Assert.That(EventQueue.Clock, Is.EqualTo(first.TimeMax).Within(1e-9));
+                    Assert.That(EventPlayer.Next());
+                    Assert.That(EventPlayer.Index, Is.EqualTo(1));
+                    Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMin).Within(1e-9), "the next event from its beginning, not at the time the first ended");
+                    Assert.That(EventPlayer.Playing, "and playing on");
+
+                    // the same going back, and by a pick from the list
+                    EventPlayer.Seek(second.TimeMax - 1e-6);
+                    EventPlayer.Play();
+                    EventPlayer.Advance(1.0);
+                    Assert.That(EventPlayer.Playing, Is.False);
+                    Assert.That(EventPlayer.Show(0));
+                    Assert.That(EventQueue.Clock, Is.EqualTo(first.TimeMin).Within(1e-9), "picked: from its beginning");
+                    Assert.That(EventPlayer.Playing, "playing on");
+                    EventPlayer.Pause();
+
+                    // the end reached by hand is a time like any other: kept, paused
+                    EventPlayer.Seek(first.TimeMax);
+                    Assert.That(EventPlayer.Next());
+                    Assert.That(EventQueue.Clock - second.TimeMin, Is.EqualTo(first.TimeMax - first.TimeMin).Within(1e-9), "a time sought by hand is kept");
+                    Assert.That(EventPlayer.Playing, Is.False);
+
+                    // played through, then moved by hand: the time is kept again
+                    EventPlayer.Show(0, false);
+                    EventPlayer.Seek(first.TimeMax - 1e-6);
+                    EventPlayer.Play();
+                    EventPlayer.Advance(1.0);
+                    EventPlayer.Seek(first.TimeMin + 1);
+                    Assert.That(EventPlayer.Next());
+                    Assert.That(EventQueue.Clock - second.TimeMin, Is.EqualTo(1).Within(1e-9), "moved after its end: the time kept");
+                    Assert.That(EventPlayer.Playing, Is.False);
+
+                    // after End every event gone to is shown whole, as before
+                    EventPlayer.Show(0, false);
+                    EventPlayer.Seek(first.TimeMax - 1e-6);
+                    EventPlayer.Play();
+                    EventPlayer.Advance(1.0);
+                    EventPlayer.End();
+                    Assert.That(EventPlayer.Next());
+                    Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMax).Within(1e-9), "after End: at its end, whole");
+                    Assert.That(EventPlayer.Playing, Is.False);
+                }
+                finally
+                {
+                    EventQueue.Detach(gun);
+                }
+            }
+        }
+
+        [Test]
+        public void AnEventPlaysThroughToItsVeryEndWhereverItsTimesBegin()
+        {
+            using (new KeptSession())
+            {
+                EventPlayer.Listen();
+                EventPlayer.KeepTime = true;
+                EventPlayer.AtTheEnd = EventPlayer.EndAction.Stop;
+                // A beam 15 ns ahead of its vertex, a frame's collisions 0.6 and 1.5 µs in: in doubles
+                // TimeMin + (TimeMax - TimeMin) is not always TimeMax (-15 + 15.1 is 0.09999999999999964).
+                foreach ((double from, double to) in new[] { (-15.0, 0.1), (1499.0, 1557.7), (613.8, 633.1) })
+                {
+                    EventPlayer.Clear();
+                    EventQueue.Push(Between(from, to));
+                    EventQueue.Push(Between(from + 3, to + 7));
+                    Event first = EventPlayer.Events[0], second = EventPlayer.Events[1];
+                    foreach (double evenOrByActivity in new[] { 0.0, 1.0 })
+                    {
+                        EventPlayer.Pace = evenOrByActivity;
+                        Assert.That(EventPlayer.ClockAt(first, 1), Is.EqualTo(first.TimeMax), "its end, exactly");
+                        Assert.That(EventPlayer.ClockAt(first, 0), Is.EqualTo(first.TimeMin), "its beginning, exactly");
+
+                        EventPlayer.Show(0, false);
+                        EventPlayer.Play();
+                        for (int i = 0; i < 1000 && EventPlayer.Playing; i++) EventPlayer.Advance(0.05);
+                        Assert.That(EventPlayer.Playing, Is.False, "stopped at its end");
+                        Assert.That(EventQueue.Clock, Is.EqualTo(first.TimeMax), "at its very end, not a rounding short of it");
+                        Assert.That(EventPlayer.Next());
+                        Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMin), "the next one from its beginning (" + from + " to " + to + " ns)");
+                        Assert.That(EventPlayer.Playing, "playing on");
+                        EventPlayer.Pause();
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void AnEventPlayedThroughIsStillPlayedThroughOnceTheSessionIsBack()
+        {
+            using (new KeptSession())
+            {
+                EventPlayer.Listen();
+                EventPlayer.KeepTime = true;
+                EventPlayer.AtTheEnd = EventPlayer.EndAction.Stop;
+                EventQueue.Push(Between(-15, 0.1));
+                EventQueue.Push(Between(-12, 7.1));
+                Event second = EventPlayer.Events[1];
+                EventPlayer.Show(0, false);
+                EventPlayer.Play();
+                for (int i = 0; i < 1000 && EventPlayer.Playing; i++) EventPlayer.Advance(0.05);
+                Assert.That(EventPlayer.PlayedThrough);
+
+                // What a script reload does: the events and the clock given back, then what was kept of the play.
+                bool kept = EventPlayer.PlayedThrough;
+                double clock = EventQueue.Clock;
+                var events = new List<Event>(EventPlayer.Events);
+                int index = EventPlayer.Index;
+                EventPlayer.Clear();
+                EventPlayer.Restore(events, index);
+                EventPlayer.Seek(clock);
+                Assert.That(EventPlayer.PlayedThrough, Is.False, "the clock given back alone is a time sought by hand");
+                EventPlayer.RestorePlayedThrough(kept);
+                Assert.That(EventPlayer.PlayedThrough);
+                Assert.That(EventQueue.Clock, Is.EqualTo(events[0].TimeMax), "at its end, whole");
+                Assert.That(EventPlayer.Next());
+                Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMin), "the next one from its beginning, as before the reload");
+                Assert.That(EventPlayer.Playing, "playing on");
+
+                // nothing to give back: the clock stays where it was given
+                EventPlayer.Pause();
+                EventPlayer.Seek(second.TimeMin + 1);
+                EventPlayer.RestorePlayedThrough(false);
+                Assert.That(EventPlayer.PlayedThrough, Is.False);
+                Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMin + 1));
+            }
+        }
+
+        [Test]
+        public void PacedByActivityAnEventEndsOnceItStandsWholeAtItsEnd()
+        {
+            using (new KeptSession())
+            {
+                EventPlayer.Listen();
+                EventPlayer.KeepTime = true;
+                EventPlayer.AtTheEnd = EventPlayer.EndAction.Stop;
+                EventPlayer.Pace = 1; // by activity, as attract mode plays
+                // A time window that ends before the event's last items (the clock's run 0 to 50 ns, items until 100 ns):
+                // paced by those items, the clock reaches 50 ns, the event whole, while play still goes on towards them.
+                EventFilter.Own = new EventFilter { TimeWindow = true, TimeAtImpact = false, TimeCentre = 25, TimeHalfWidth = 25 };
+                EventQueue.Push(Between(0, 100));
+                EventQueue.Push(Between(10, 120));
+                Event first = EventPlayer.Events[0], second = EventPlayer.Events[1];
+                Assert.That(first.TimeMax, Is.EqualTo(50), "the clock's run held to the window");
+                EventPlayer.Show(0, false);
+                EventPlayer.Play();
+                for (int i = 0; i < 1000 && EventPlayer.Playing && EventQueue.Clock < first.TimeMax; i++) EventPlayer.Advance(0.05);
+                Assert.That(EventQueue.Clock, Is.EqualTo(first.TimeMax));
+                Assert.That(EventPlayer.Playing, Is.False, "ended as it stood whole at its end, not seconds later");
+                Assert.That(EventPlayer.PlayedThrough);
+                Assert.That(EventPlayer.Next());
+                Assert.That(EventQueue.Clock, Is.EqualTo(second.TimeMin), "the next one from its beginning");
+                Assert.That(EventPlayer.Playing, "playing on");
+            }
+        }
+
+        // An event whose items lie between two times, ns.
+        private static Event Between(double from, double to)
+        {
+            var b = new EventBuilder();
+            b.Header.Source = "test";
+            int pion = b.Add(new Particle
+            {
+                Stage = Stage.Generator, Collection = "MCParticles", Id = 1, Pdg = 211, Charge = 1, Mass = 0.13957,
+                Status = ParticleStatus.Primary, Momentum = new Vec3(3, 4, 0), Time = from, Parent = -1,
+            });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "VertexBarrelHits", Id = 10, Position = new Vec3(3, 4, 12), Energy = 1e-4, Time = from, Particle = pion });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "EcalBarrelHits", Id = 11, Position = new Vec3(-60, 80, 0), Energy = 0.25, Time = 0.5 * (from + to), Particle = pion });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "EcalBarrelHits", Id = 12, Position = new Vec3(-60, 80, 10), Energy = 0.25, Time = to, Particle = pion });
+            return b.Build();
+        }
+
+        [Test]
         public void TheClockMovesByTheTimeItIsToldHasPassed()
         {
             using (new KeptSession())
