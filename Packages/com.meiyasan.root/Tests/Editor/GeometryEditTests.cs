@@ -50,7 +50,7 @@ namespace RootView.Tests
         {
             Toolchain.Refresh();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built");
-            Assume.That(Toolchain.BridgeCapabilities.Has("geometryExport") && Toolchain.BridgeCapabilities.Has("geometryEdits") && Toolchain.BridgeCapabilities.Has("materialList"),
+            Assume.That(Toolchain.BridgeHas("geometryExport") && Toolchain.BridgeHas("geometryEdits") && Toolchain.BridgeHas("materialList"),
                 "the bridge was built before it could export and edit a geometry, or this ROOT has no GDML: rebuild it");
             directory = Path.Combine(Path.GetTempPath(), "rootview-edit-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);

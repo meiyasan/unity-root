@@ -15,6 +15,12 @@ namespace RootView.Tests
     /// </summary>
     public sealed class PodioTests
     {
+        // The bridge as it is now, not a failure kept from earlier in the editor's session (a timeout that has passed);
+        // asked again too at the start of each test that asks what it can do, so that a failure in one test is not
+        // kept for the next.
+        [OneTimeSetUp]
+        public void AskTheBridgeAgain() => Toolchain.AskBridgeAgain();
+
         [Test]
         public void APathEndsWhereTheParticleEndsAndANeutralOneIsStraight()
         {
@@ -229,11 +235,12 @@ namespace RootView.Tests
         [Test]
         public void ALinkToARawHitLinksTheReconstructedHitThatStandsForIt()
         {
+            Toolchain.AskBridgeAgain();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             var files = new List<string> { TreeSample };
-            if (Toolchain.BridgeCapabilities?.Features.Contains("rntuple") ?? false) files.Add(NTupleSample);
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
                 List<Event> events = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply);
@@ -258,12 +265,13 @@ namespace RootView.Tests
         [Test]
         public void TheParticlesOfSourcesMergedIntoAnEventAreToldApartByTheirStatus()
         {
+            Toolchain.AskBridgeAgain();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
-            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("podioSources") ?? false, "this bridge does not tell merged sources apart");
+            Assume.That(Toolchain.BridgeHas("podioSources"), "this bridge does not tell merged sources apart");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             var files = new List<string> { TreeSample };
-            if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
                 Event e = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--source-step", "1000")[1];
@@ -288,12 +296,13 @@ namespace RootView.Tests
         [Test]
         public void TheParticlesStatusesAreGivenAsTheFileHasThemForAnExperimentToDecode()
         {
+            Toolchain.AskBridgeAgain();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
-            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("podioStatuses") ?? false, "this bridge does not give the statuses");
+            Assume.That(Toolchain.BridgeHas("podioStatuses"), "this bridge does not give the statuses");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             var files = new List<string> { TreeSample };
-            if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
                 Event e = ReadAll(file, out _, "--statuses")[1];
@@ -320,8 +329,9 @@ namespace RootView.Tests
         [Test]
         public void AnRNTupleFileIsReadAsTheSameTTreeFile()
         {
+            Toolchain.AskBridgeAgain();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
-            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("rntuple") ?? false, "this ROOT has no RNTuple");
+            Assume.That(Toolchain.BridgeHas("rntuple"), "this ROOT has no RNTuple");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             List<Event> tree = ReadAll(TreeSample, out Newtonsoft.Json.Linq.JObject treeReply, "--bz", "2");
@@ -357,12 +367,13 @@ namespace RootView.Tests
         [Test]
         public void ASelectionKeepsTheEventsRDataFrameKeeps()
         {
+            Toolchain.AskBridgeAgain();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
-            Assume.That(Toolchain.BridgeCapabilities?.Features.Contains("dataframe") ?? false, "this ROOT has no RDataFrame");
+            Assume.That(Toolchain.BridgeHas("dataframe"), "this ROOT has no RDataFrame");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             var files = new List<string> { TreeSample };
-            if (Toolchain.BridgeCapabilities.Features.Contains("rntuple")) files.Add(NTupleSample);
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
                 BridgeResult counted = Toolchain.RunBridge("podio", file, "--where", "MCParticles.PDG.size() == 7");

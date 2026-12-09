@@ -165,9 +165,9 @@ namespace RootView.EditorTools
         public ExportResult Export(string source, string output, IEnumerable<string> alsoRemove = null)
         {
             var done = new ExportResult { Path = output };
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("geometryExport"))
+            if (!Toolchain.BridgeHas("geometryExport"))
             {
-                done.Problem = "The bridge to ROOT is not built, was built before it could export, or this ROOT has no GDML: " + Where.BuildBridge + ".";
+                done.Problem = "The bridge to ROOT is not built, does not answer, was built before it could export, or this ROOT has no GDML: " + Where.BuildBridge + ".";
                 return done;
             }
             string edits = BridgeFile(alsoRemove);
@@ -214,9 +214,9 @@ namespace RootView.EditorTools
             problem = null;
             if (materialLists.TryGetValue(source, out List<MaterialInfo> kept)) return kept;
             var list = new List<MaterialInfo>();
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("materialList"))
+            if (!Toolchain.BridgeHas("materialList"))
             {
-                problem = "The bridge to ROOT is not built, or was built before it could list materials: " + Where.BuildBridge + ".";
+                problem = "The bridge to ROOT is not built, does not answer, or was built before it could list materials: " + Where.BuildBridge + ".";
                 return list;
             }
             if (!File.Exists(source))

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -19,6 +20,8 @@ namespace RootView.Tests
     {
         private static void NeedBridge()
         {
+            // Each test sees the bridge as it is: a query that failed once in an earlier test is not kept for this one.
+            Toolchain.AskBridgeAgain();
             Tool root = Toolchain.Get("root");
             Assume.That(root != null && root.Found, "ROOT (root-config) is not installed on this machine");
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built: ROOT > Toolchain > Build Bridge");
@@ -26,6 +29,52 @@ namespace RootView.Tests
 
         [OneTimeSetUp]
         public void Discover() => Toolchain.Refresh();
+
+        /// <summary>
+        /// A bridge built again — here, or in a terminal — is counted once, and only between the editor's events: a
+        /// window reads the count in its layout and again as it draws, and a count that moved in between would draw a
+        /// row it had not laid out. No bridge is needed: the file the watch last saw is set to another.
+        /// </summary>
+        [Test]
+        public void ABridgeBuiltAgainIsCountedOnceAndNeverWhileTheCountIsRead()
+        {
+            object building = typeof(Toolchain).Assembly.GetType("RootView.EditorTools.BridgeBuild")?.GetProperty("Running", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            Assume.That(!(building is true), "a bridge is being built here: it is counted as its build ends, not by the watch");
+            Toolchain.AskBridgeAgain();
+            int forgotten = Toolchain.BridgeChanges;
+            Watch();
+            Assert.That(Toolchain.BridgeChanges, Is.EqualTo(forgotten), "counted as it was forgotten: the look that follows notes the file as it is");
+
+            // the file last seen is another, as when the bridge was built again in a terminal
+            SetWatch("bridgeSeen", "an older build");
+            SetWatch("bridgeLookedAt", double.NegativeInfinity);
+            SetWatch("bridgeChangesRead", double.NegativeInfinity);
+            Watch();
+            Assert.That(Toolchain.BridgeChanges, Is.EqualTo(forgotten), "not looked at while nothing reads the count");
+            Assert.That(Toolchain.BridgeChanges, Is.EqualTo(forgotten), "reading the count looks at nothing");
+            Watch();
+            Assert.That(Toolchain.BridgeChanges, Is.EqualTo(forgotten + 1), "looked at between events once the count is read: a new file, counted");
+            SetWatch("bridgeLookedAt", double.NegativeInfinity);
+            Watch();
+            Assert.That(Toolchain.BridgeChanges, Is.EqualTo(forgotten + 1), "the same file is not counted again");
+        }
+
+        // The watch over the bridge's file, run as the editor's update runs it, and what it keeps (not public).
+        private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Static;
+
+        private static void Watch()
+        {
+            MethodInfo watch = typeof(Toolchain).GetMethod("WatchBridge", Hidden);
+            if (watch == null) throw new MissingMemberException(nameof(Toolchain), "WatchBridge"); // moved or renamed: said, not passed over
+            watch.Invoke(null, null);
+        }
+
+        private static void SetWatch(string field, object value)
+        {
+            FieldInfo kept = typeof(Toolchain).GetField(field, Hidden);
+            if (kept == null) throw new MissingMemberException(nameof(Toolchain), field);
+            kept.SetValue(null, value);
+        }
 
         [Test]
         public void EveryToolIsEitherFoundWithAPathOrReportedMissing()
@@ -98,7 +147,7 @@ namespace RootView.Tests
         public void TheParticleTableComesFromRoot()
         {
             NeedBridge();
-            Assume.That(Toolchain.BridgeCapabilities.Has("pdg"), "this ROOT has no particle database");
+            Assume.That(Toolchain.BridgeHas("pdg"), "this ROOT has no particle database");
             BridgeResult pdg = Toolchain.RunBridge("pdg");
             Assert.That(pdg.Ok, pdg.Error);
             JToken proton = pdg.Json["particles"].First(p => p.Value<int>("pdg") == 2212);
@@ -112,7 +161,7 @@ namespace RootView.Tests
         public void AGeometryWrittenHereIsLoadedCountedAndMeshed()
         {
             NeedBridge();
-            Assume.That(Toolchain.BridgeCapabilities.Has("gdml"), "this ROOT cannot read GDML");
+            Assume.That(Toolchain.BridgeHas("gdml"), "this ROOT cannot read GDML");
 
             // World box holding a tube with a box cut through it: a primitive, and a boolean when
             // the bridge can do them. Volumes in closed form: tube pi r^2 h = pi * 25 * 20.
@@ -156,7 +205,7 @@ namespace RootView.Tests
                 Assert.That(counts.Value<int>("uniqueShapes"), Is.EqualTo(3));
                 Assert.That(counts.Value<int>("rootCountNodes"), Is.EqualTo(4), "the same count by ROOT's own method");
 
-                bool booleans = Toolchain.BridgeCapabilities.Has("csg");
+                bool booleans = Toolchain.BridgeHas("csg");
                 Assert.That(meshes.Value<int>("meshed"), Is.EqualTo(booleans ? 3 : 2));
                 Assert.That(meshes.Value<int>("closed"), Is.EqualTo(meshes.Value<int>("meshed")));
 

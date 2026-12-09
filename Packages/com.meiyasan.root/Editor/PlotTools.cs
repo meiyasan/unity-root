@@ -455,9 +455,9 @@ namespace RootView.EditorTools
                 check.Problem = plot.Problem;
                 return check;
             }
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("histCheck"))
+            if (!Toolchain.BridgeHas("histCheck"))
             {
-                check.Problem = "The bridge to ROOT is not built, or was built before it could do this: " + Where.BuildBridge + ".";
+                check.Problem = "The bridge to ROOT is not built, does not answer, or was built before it could do this: " + Where.BuildBridge + ".";
                 return check;
             }
             plot.Selection(out double[] xs, out double[] ys, out double[] zs, out double[] ws);
@@ -473,7 +473,7 @@ namespace RootView.EditorTools
         {
             problem = null;
             if (plot.Problem != null) { problem = plot.Problem; return null; }
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("histCheck")) { problem = "The bridge to ROOT is not built: " + Where.BuildBridge + "."; return null; }
+            if (!Toolchain.BridgeHas("histCheck")) { problem = "The bridge to ROOT is not built, does not answer, or was built before it could do this: " + Where.BuildBridge + "."; return null; }
             plot.Selection(out double[] xs, out double[] ys, out double[] zs, out double[] ws);
             HistogramDef d = plot.Definition;
             IHistogram h = plot.Histogram;
@@ -534,7 +534,7 @@ namespace RootView.EditorTools
             var fit = new FitResult { Formula = formula };
             if (plot.Problem != null) { fit.Problem = plot.Problem; return fit; }
             if (plot.Definition.Dimensions != 1) { fit.Problem = "Only a one-dimensional histogram is fitted so far."; return fit; }
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Has("histFit")) { fit.Problem = "The bridge to ROOT is not built, or was built before it could fit: " + Where.BuildBridge + "."; return fit; }
+            if (!Toolchain.BridgeHas("histFit")) { fit.Problem = "The bridge to ROOT is not built, does not answer, or was built before it could fit: " + Where.BuildBridge + "."; return fit; }
             plot.Selection(out double[] xs, out double[] ys, out double[] zs, out double[] ws);
             var number = System.Globalization.CultureInfo.InvariantCulture;
             var more = new List<string> { "--fit", formula, "--fit-method", likelihood ? "likelihood" : "chi2" };

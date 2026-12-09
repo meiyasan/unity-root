@@ -177,6 +177,13 @@ namespace RootView.EditorTools
                 pending.Error = $"The geometry file the bundle was made from is no longer at {source}.";
                 return pending;
             }
+            if (!Toolchain.BridgeSupports("raycast"))
+            {
+                pending.Error = Toolchain.BridgePath == null
+                    ? "ROOT was not found, so there is no bridge: " + Where.ReportToConsole + "."
+                    : "The bridge to ROOT is not built, does not answer, or was built before it could cast rays: " + Where.BuildBridge + ".";
+                return pending;
+            }
             string F(double x) => x.ToString("R", CultureInfo.InvariantCulture);
             string V(Vec3 v) => F(v.X) + "," + F(v.Y) + "," + F(v.Z);
             var arguments = new List<string>
@@ -196,8 +203,8 @@ namespace RootView.EditorTools
                 pending.Error = "A camera cut is compared only while the detector's view has its camera cut on.";
                 return pending;
             }
-            if ((wedge && !Toolchain.BridgeCapabilities.Has("raycastSection")) || (plane && !Toolchain.BridgeCapabilities.Has("raycastSlab")) ||
-                (view.CutDepthCm.HasValue && !Toolchain.BridgeCapabilities.Has("raycastCutDepth")))
+            if ((wedge && !Toolchain.BridgeHas("raycastSection")) || (plane && !Toolchain.BridgeHas("raycastSlab")) ||
+                (view.CutDepthCm.HasValue && !Toolchain.BridgeHas("raycastCutDepth")))
             {
                 pending.Error = "The built bridge cannot make these cuts in its ray cast; rebuild it (" + Where.BuildBridge + ").";
                 return pending;
@@ -224,7 +231,7 @@ namespace RootView.EditorTools
             }
             if (sectionView != null && sectionView.isActiveAndEnabled && DetectorCut.All.Count > 0)
             {
-                if (!Toolchain.BridgeCapabilities.Has("raycastSpheres"))
+                if (!Toolchain.BridgeHas("raycastSpheres"))
                 {
                     pending.Error = "The built bridge cannot cut spheres in its ray cast; rebuild it (" + Where.BuildBridge + ").";
                     return pending;

@@ -13,6 +13,10 @@ namespace RootView.Tests
     /// </summary>
     public sealed class PlotTests
     {
+        // The bridge as it is now, not a failure kept from earlier in the editor's session (a timeout that has passed).
+        [OneTimeSetUp]
+        public void AskTheBridgeAgain() => Toolchain.AskBridgeAgain();
+
         private static Event WithHits()
         {
             var gun = new ParticleGun { Surfaces = ScoringSurface.Example() };
@@ -213,8 +217,9 @@ namespace RootView.Tests
         [Test]
         public void AThreeDimensionalHistogramIsBinForBinRootsWithValuesAtItsEdges()
         {
+            Toolchain.AskBridgeAgain(); // the bridge as it is now, not a failure kept from an earlier test (a timeout)
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built");
-            Assume.That(Toolchain.BridgeCapabilities.Has("histCheck"), "the bridge was built before it could book a histogram: rebuild it");
+            Assume.That(Toolchain.BridgeHas("histCheck"), "the bridge was built before it could book a histogram: rebuild it");
             // Hit positions as a detector gives them: many exactly on a symmetry plane (0), and some a
             // rounding error to either side of it — where the division alone picks the wrong bin.
             var definition = new HistogramDef { Kind = ItemKind.Hit, X = "x", Y = "y", Z = "z", XBins = new Binning(24, -300, 300), YBins = new Binning(24, -300, 300), ZBins = new Binning(24, -400, 800) };
@@ -294,7 +299,7 @@ namespace RootView.Tests
         {
             Toolchain.Refresh();
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built");
-            Assume.That(Toolchain.BridgeCapabilities.Has("histCheck"), "the bridge was built before it could book a histogram: rebuild it");
+            Assume.That(Toolchain.BridgeHas("histCheck"), "the bridge was built before it could book a histogram: rebuild it");
 
             // Awkward values on purpose: exact edges, the ends of the axis, beyond them, NaN.
             var xs = new List<double> { 0, 0.25, 0.5, 0.75, 1, -0.1, 1.1, double.NaN, 0.24999999999999997, 0.1 + 0.2, 1 - 1e-16, 0.9999999999999999, -0.0 };

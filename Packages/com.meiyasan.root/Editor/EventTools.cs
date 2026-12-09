@@ -27,6 +27,32 @@ namespace RootView.EditorTools
     public static class EventTools
     {
         private static List<ParticleInfo> particles;
+        // what the bridge was when the table was asked of it; how many times it was asked
+        private static int particlesAt, particlesRead;
+        private static string particlesFailure;
+
+        /// <summary>
+        /// Why the bridge gave no particle table when asked for one (this ROOT has none, or the bridge did not answer
+        /// in time); null if it gave one, or was not asked (not built, or built before it could give one).
+        /// </summary>
+        public static string ParticlesFailure
+        {
+            get
+            {
+                _ = Particles; // asked again first if the bridge changed
+                return particlesFailure;
+            }
+        }
+
+        /// <summary>Changes whenever the particle table is asked of the bridge again: names made from it are made again.</summary>
+        public static int ParticlesRead
+        {
+            get
+            {
+                _ = Particles; // asked again first if the bridge changed
+                return particlesRead;
+            }
+        }
         private static readonly ParticleGun gun = new ParticleGun();
 
         static EventTools()
@@ -65,6 +91,7 @@ namespace RootView.EditorTools
             public long GenerationEntry;
             public bool Replace; // a Fire's events take the place of those kept
             public int Simulate = 2; // the simulation of what Fire generates — 0: none; 1: the event file's own; 2: run here
+            public bool ScoreSurfaces = true; // with no simulation, the gun's scoring surfaces make its hits (on: as before the choice was given)
         }
 
         /// <summary>The gun's aim and Fire's settings in use.</summary>
@@ -72,15 +99,22 @@ namespace RootView.EditorTools
 
         // ---- what ROOT knows -----------------------------------------------------------------
 
-        /// <summary>The particle table, from the bridge; empty if the bridge is not built.</summary>
+        /// <summary>
+        /// The particle table, from the bridge; empty if the bridge is not built (or did not answer). Asked again once
+        /// the bridge may have changed (see <see cref="Toolchain.BridgeChanges"/>).
+        /// </summary>
         public static IReadOnlyList<ParticleInfo> Particles
         {
             get
             {
-                if (particles != null) return particles;
+                if (particles != null && particlesAt == Toolchain.BridgeChanges) return particles;
                 particles = new List<ParticleInfo>();
-                if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Supports("pdg")) return particles;
+                particlesAt = Toolchain.BridgeChanges;
+                particlesRead++;
+                particlesFailure = null;
+                if (!Toolchain.BridgeSupports("pdg")) return particles;
                 BridgeResult result = Toolchain.RunBridge("pdg");
+                if (!result.Ok) particlesFailure = string.IsNullOrEmpty(result.Error) ? "it did not answer" : result.Error;
                 if (result.Ok && result.Json["particles"] is JArray rows)
                     foreach (JToken row in rows)
                         particles.Add(new ParticleInfo
@@ -131,7 +165,7 @@ namespace RootView.EditorTools
                 RootLineStyles.Publish(lines[0]);
                 return RootLineStyles.Source;
             }
-            if (!Toolchain.BridgeIsBuilt || !Toolchain.BridgeCapabilities.Supports("style"))
+            if (!Toolchain.BridgeSupports("style")) // not built, or it will not run
             {
                 RootLineStyles.Publish(null);
                 return RootLineStyles.Source;
@@ -298,6 +332,7 @@ namespace RootView.EditorTools
             public int Index = -1;
             public double Clock;
             public bool Playing, Loop = true, Continuous, KeepTime = true, SkipQuiet = true;
+            public bool PlayedThrough; // the event shown stood at its end, played through: the next gone to starts at its beginning
             public double Duration = 4, Speed = 1, Pace = 1, SecondsPerMicrosecond;
             public bool WholeTracks, OutsideDetector, HideTracks, HideHits, HidePassive;
             public float HiddenOpacity = 0.35f;
@@ -331,7 +366,7 @@ namespace RootView.EditorTools
                 }
                 var session = new Session
                 {
-                    Style = ParticleStyleTable.Current, Filter = EventFilter.Own, Index = EventPlayer.Index, Clock = EventQueue.Clock,
+                    Style = ParticleStyleTable.Current, Filter = EventFilter.Own, Index = EventPlayer.Index, Clock = EventQueue.Clock, PlayedThrough = EventPlayer.PlayedThrough,
                     Playing = EventPlayer.Playing, Loop = EventPlayer.Loop, Continuous = EventPlayer.Continuous, KeepTime = EventPlayer.KeepTime, SkipQuiet = EventPlayer.SkipQuiet,
                     Duration = EventPlayer.Duration, Speed = EventPlayer.Speed, Pace = EventPlayer.Pace, SecondsPerMicrosecond = EventPlayer.SecondsPerMicrosecond,
                     Surfaces = gun.Surfaces, Beams = gun.Beams, Fire = FireSettings, OutsideDetector = EventDrawing.OutsideDetector, HideTracks = !EventDrawing.ShowTracks, HideHits = !EventDrawing.ShowHits, HidePassive = !EventDrawing.PassiveMaterial,
@@ -389,24 +424,69 @@ namespace RootView.EditorTools
                 restored = session;
                 if (EventPlayer.Events.Count == 0 && System.IO.File.Exists(SessionEventsPath))
                 {
-                    List<Physics.Event> kept = EventIO.Load(SessionEventsPath);
+                    List<Physics.Event> kept;
+                    try
+                    {
+                        kept = EventIO.Load(SessionEventsPath);
+                    }
+                    catch (Exception unread)
+                    {
+                        // Said once in an editor's session while the file stays as it is: left as it was (for a newer
+                        // RootView to read), it is read again at every script reload, and a warning at each would say
+                        // nothing new. (session.json is written again at each reload: not part of what is compared.)
+                        string said = unread.Message + "|" + WrittenAt(SessionEventsPath);
+                        if (SessionState.GetString(UnreadKey, string.Empty) != said)
+                        {
+                            SessionState.SetString(UnreadKey, said);
+                            Debug.LogWarning("RootView: the events kept from last time could not be read and were left out. " + unread.Message);
+                        }
+                        return;
+                    }
+                    SessionState.EraseString(UnreadKey); // read: a failure that comes back later is said again
                     if (kept.Count > 0)
                     {
-                        EnsureLineStyles();
+                        // the dashes the events are drawn with; without them, drawn plain, and the events kept all the same
+                        try
+                        {
+                            EnsureLineStyles();
+                        }
+                        catch (Exception failure)
+                        {
+                            Debug.LogWarning("RootView: ROOT's line styles could not be read; lines are drawn plain. " + failure.Message);
+                        }
                         EventPlayer.Restore(kept, session.Index);
                         if (session.Index >= 0)
                         {
                             EventPlayer.Seek(session.Clock);
+                            EventPlayer.RestorePlayedThrough(session.PlayedThrough); // not a time sought by hand
                             if (session.Playing) Play();
                         }
                         else EventQueue.Clear(); // they were kept, but none was being shown
                     }
                 }
-                savedVersion = EventPlayer.Version;
             }
             catch (Exception failure)
             {
                 Debug.LogWarning("RootView: the events kept from last time could not be read and were left out. " + failure.Message);
+            }
+            finally
+            {
+                // The file holds what is kept now — or, unread, is left as it was: written again only once the events change.
+                savedVersion = EventPlayer.Version;
+            }
+        }
+
+        private const string UnreadKey = "RootView.Session.Unread";
+
+        private static long WrittenAt(string path)
+        {
+            try
+            {
+                return System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0;
+            }
+            catch (Exception)
+            {
+                return 0;
             }
         }
     }

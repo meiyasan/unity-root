@@ -112,7 +112,7 @@ namespace RootView.EditorTools
             if ((tool == null || !tool.Found) && IsRequired(key) && UnityEditor.EditorApplication.timeSinceStartup - lastRetry > RetrySeconds)
             {
                 lastRetry = UnityEditor.EditorApplication.timeSinceStartup;
-                Refresh();
+                Refresh(false);
                 tools.TryGetValue(key, out tool);
             }
             return tool;
@@ -128,6 +128,10 @@ namespace RootView.EditorTools
                 if (spec.Key == key) return spec.Required;
             return false;
         }
+
+        // The ROOT found, where and which (null if none is): the bridge is the one for it.
+        private static string RootFound() =>
+            tools != null && tools.TryGetValue("root", out Tool root) && root != null && root.Found ? root.Path + "|" + root.Version : null;
 
         // What was discovered is kept for the editor's session: the scripts are reloaded at every compile
         // and at every play, and looking for eight tools through a login shell each time is a second or
@@ -155,16 +159,22 @@ namespace RootView.EditorTools
         }
 
         /// <summary>Looks for everything again. Call after installing or switching a tool.</summary>
-        public static void Refresh()
+        public static void Refresh() => Refresh(true);
+
+        // Asked for (a menu, a tool chosen), the bridge is asked again too. Not asked for (a tool RootView cannot do
+        // without, missing and looked for again at most every half minute: ROOT as a window is drawn, cmake as a
+        // build is made ready), only if ROOT is found somewhere else: the bridge is the found ROOT's, and finding
+        // anything else changes nothing it said.
+        private static void Refresh(bool asked)
         {
+            string rootWas = RootFound();
             loginShellPathAsked = false;
             loginShellPath = null;
-            bridgeCapabilities = null;
-            bridgeCapabilitiesFor = null;
             ToolchainSettings settings = ToolchainSettings.Load();
             var found = new Dictionary<string, Tool>();
             foreach (Spec spec in Specs) found[spec.Key] = Discover(spec, settings);
             tools = found;
+            if (asked || RootFound() != rootWas) ForgetBridge();
             try { UnityEditor.SessionState.SetString(DiscoveredKey, JsonConvert.SerializeObject(found)); }
             catch (JsonException) { }
         }
@@ -195,15 +205,12 @@ namespace RootView.EditorTools
         /// Where the bridge for the discovered ROOT lives. One bridge per ROOT version, side by
         /// side, so switching ROOT can never run a binary built against another one.
         /// </summary>
-        public static string BridgePath
-        {
-            get
-            {
-                Tool root = Get("root");
-                if (root == null || !root.Found || string.IsNullOrEmpty(root.Version)) return null;
-                return System.IO.Path.Combine(VarDirectory, "install", "root-" + root.Version, "bin", "root-bridge");
-            }
-        }
+        public static string BridgePath => BridgePathFor(Get("root"));
+
+        // Where the bridge for a ROOT lives; null without one found, or without its version.
+        private static string BridgePathFor(Tool root) =>
+            root == null || !root.Found || string.IsNullOrEmpty(root.Version) ? null
+            : System.IO.Path.Combine(VarDirectory, "install", "root-" + root.Version, "bin", "root-bridge");
 
         public static bool BridgeIsBuilt => BridgePath != null && File.Exists(BridgePath);
 
@@ -235,22 +242,125 @@ namespace RootView.EditorTools
 
         private static Capabilities bridgeCapabilities;
         private static string bridgeCapabilitiesFor;
+        private static int bridgeCapabilitiesAt = -1;
+        // Moved by ForgetBridge alone: the memo of what the bridge can do asks again then. (A new file it sees by its
+        // own key, where and when written: the watch counting that file too does not have it asked a second time.)
+        private static int bridgeForgotten;
+        private static int bridgeChanges;
+        // The watch over the bridge's file: the file as last seen (null: not looked at yet, or it could not be looked
+        // at), when it was looked at, and when the counter was last read.
+        private static string bridgeSeen;
+        private static double bridgeLookedAt = double.NegativeInfinity, bridgeChangesRead = double.NegativeInfinity;
 
-        /// <summary>What the built bridge reports about itself, or null if there is none or it will not run.</summary>
+        // How long the bridge's file is still looked at after the counter was last read, seconds: while nothing
+        // reads it, nothing is looked at.
+        private const double BridgeWatchedFor = 10;
+
+        /// <summary>
+        /// Changes whenever the bridge may have changed — built (here, or in a terminal: while something reads this,
+        /// its file is looked at every two seconds, between the editor's events), asked again
+        /// (<see cref="AskBridgeAgain"/>), ROOT looked for again on request or found somewhere else: what was asked of
+        /// it (the particle table; ROOT's palettes, while none were found) is asked again. Reading it looks at
+        /// nothing: the count moves between the editor's events, or when ROOT is looked for.
+        /// </summary>
+        public static int BridgeChanges
+        {
+            get
+            {
+                bridgeChangesRead = UnityEditor.EditorApplication.timeSinceStartup;
+                return bridgeChanges;
+            }
+        }
+
+        // Between the editor's events (BridgeWatch): the bridge's file looked at every two seconds while something
+        // reads the counter, and at once after the bridge was forgotten. Once it moved, the windows draw again with
+        // what the bridge says now. Not while a bridge is being built here: the bridge to ROOT is counted as its
+        // build ends (ForgetBridge), not a moment before by its new file as well.
+        internal static void WatchBridge()
+        {
+            double now = UnityEditor.EditorApplication.timeSinceStartup;
+            if (now - bridgeChangesRead > BridgeWatchedFor || now - bridgeLookedAt < 2.0 || BridgeBuild.Running) return;
+            bridgeLookedAt = now;
+            if (LookAtBridge()) UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+
+        // The bridge's file looked at once; true if it is not the one last seen, and the counter moved. The first
+        // look after a reload notes the file as it is; after the bridge was forgotten, the file it was forgotten
+        // with is the one compared: a new bridge is counted once.
+        // Nothing is looked for here (no login shell is asked): the ROOT found last is the one, and before anything
+        // was found, nothing is noted.
+        private static bool LookAtBridge()
+        {
+            string seen = BridgeFileNow();
+            if (seen == null) return false; // the tools not looked for yet, or the file could not be looked at: at the next look
+            bool changed = bridgeSeen != null && seen != bridgeSeen;
+            if (changed) bridgeChanges++;
+            bridgeSeen = seen;
+            return changed;
+        }
+
+        // The bridge's file as it is now ("path|time", "none" when ROOT or its bridge is not found), or null before
+        // the tools were looked for, or when it cannot be looked at.
+        private static string BridgeFileNow()
+        {
+            if (tools == null) return null;
+            tools.TryGetValue("root", out Tool root);
+            string path = BridgePathFor(root);
+            try
+            {
+                return path != null && File.Exists(path) ? path + "|" + File.GetLastWriteTimeUtc(path).Ticks : "none";
+            }
+            catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// What the bridge said is asked again at the next use — what it can do, the particle table, ROOT's palettes
+        /// if none were found — without looking for the tools again (see <see cref="Refresh()"/>): after a failure
+        /// that may have passed.
+        /// </summary>
+        public static void AskBridgeAgain() => ForgetBridge();
+
+        private static void ForgetBridge()
+        {
+            bridgeForgotten++;
+            bridgeChanges++;
+            // Counted here: the file as it is now is the one asked again, and a later look counts only a newer one.
+            // (When it cannot be looked at, the next look notes it as it is then.)
+            bridgeSeen = BridgeFileNow();
+            bridgeLookedAt = double.NegativeInfinity;
+        }
+
+        /// <summary>
+        /// What the built bridge reports about itself, or null if there is none or it will not run. Asked once — a
+        /// bridge that does not answer too, or it would be started again at every drawing of a window — and again
+        /// once it may have changed: its file written again (built here or elsewhere), asked again
+        /// (<see cref="AskBridgeAgain"/>), or ROOT looked for again on request or found somewhere else.
+        /// </summary>
         public static Capabilities BridgeCapabilities
         {
             get
             {
                 string path = BridgePath;
                 if (path == null || !File.Exists(path)) return null;
-                if (bridgeCapabilities != null && bridgeCapabilitiesFor == path) return bridgeCapabilities;
+                string asked = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+                if (bridgeCapabilitiesFor == asked && bridgeCapabilitiesAt == bridgeForgotten) return bridgeCapabilities;
                 bridgeCapabilities = Capabilities.Query(path, out BridgeResult failure);
-                bridgeCapabilitiesFor = path;
+                bridgeCapabilitiesFor = asked;
+                bridgeCapabilitiesAt = bridgeForgotten;
                 if (bridgeCapabilities == null && failure != null)
-                    Debug.LogWarning($"RootView: the bridge at {path} did not answer: {failure.Error}\n{failure.Stderr}");
+                    Debug.LogWarning($"RootView: the bridge at {path} did not answer: {failure.Error}\n{failure.Stderr}\nAsked again after {Where.ReportToConsole} or {Where.BuildBridge}.");
                 return bridgeCapabilities;
             }
         }
+
+        /// <summary>Whether the bridge is built, answers, and runs a command.</summary>
+        public static bool BridgeSupports(string command) => BridgeCapabilities?.Supports(command) ?? false;
+
+        /// <summary>Whether the bridge is built, answers, and has a feature (a library of ROOT's, a way of drawing).</summary>
+        public static bool BridgeHas(string feature) => BridgeCapabilities?.Has(feature) ?? false;
 
         /// <summary>Runs a bridge command with the discovered bridge.</summary>
         public static BridgeResult RunBridge(params string[] arguments)
@@ -288,7 +398,7 @@ namespace RootView.EditorTools
             if (start == null) return problem;
             (bool ok, string log) = BridgeBuild.Run(start);
             succeeded = ok;
-            bridgeCapabilities = null;
+            ForgetBridge();
             return log;
         }
 
@@ -302,7 +412,11 @@ namespace RootView.EditorTools
             if (BridgeBuild.Running) { problem = "A bridge is already being built (" + BridgeBuild.What + ")."; return false; }
             ProcessStartInfo start = PrepareBuild(false, out problem);
             if (start == null) return false;
-            return BridgeBuild.Start("the bridge to ROOT", start, (ok, log) => { bridgeCapabilities = null; then?.Invoke(ok, log); });
+            return BridgeBuild.Start("the bridge to ROOT", start, (ok, log) =>
+            {
+                ForgetBridge();
+                then?.Invoke(ok, log);
+            });
         }
 
         // What the build runs, made on the editor's thread (it asks Unity where the package is).
@@ -555,15 +669,17 @@ namespace RootView.EditorTools
             return text.ToString();
         }
 
+        /// <summary>What was looked for, and where, written to the Console.</summary>
         [MenuItem("ROOT/Toolchain/Report To Console", priority = 20)]
-        private static void ReportMenu()
+        internal static void ReportToConsole()
         {
             Refresh();
             Debug.Log(Report());
         }
 
+        /// <summary>Builds the bridge to ROOT in the background; how it went is said in the Console.</summary>
         [MenuItem("ROOT/Toolchain/Build Bridge", priority = 21)]
-        private static void BuildBridgeMenu()
+        internal static void BuildBridgeAsked()
         {
             Refresh();
             if (!BuildBridgeInBackground((ok, log) =>
@@ -576,6 +692,22 @@ namespace RootView.EditorTools
 
         [MenuItem("ROOT/Toolchain/Build Bridge", true)]
         private static bool BuildBridgeMenuValidate() => !BridgeBuild.Running;
+    }
+
+    /// <summary>
+    /// The bridge's file looked at between the editor's events, while something reads
+    /// <see cref="Toolchain.BridgeChanges"/>: a bridge built again in a terminal is asked again, and the windows that
+    /// showed what it said before draw again.
+    /// </summary>
+    [InitializeOnLoad]
+    internal static class BridgeWatch
+    {
+        static BridgeWatch()
+        {
+            if (AssetDatabase.IsAssetImportWorkerProcess() || UnityEngine.Application.isBatchMode) return;
+            EditorApplication.update -= Toolchain.WatchBridge;
+            EditorApplication.update += Toolchain.WatchBridge;
+        }
     }
 
     /// <summary>

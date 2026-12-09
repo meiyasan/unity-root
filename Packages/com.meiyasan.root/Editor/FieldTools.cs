@@ -444,17 +444,23 @@ namespace RootView.EditorTools
 
         private const string PalettesKey = "RootView.Palettes";
         private static List<(string Name, Color[] Colours)> palettes;
+        private static int palettesAt = -1; // the bridge they were asked of (none found: asked again once it changes)
         private static string defaultPalette = string.Empty, paletteRoot = string.Empty;
 
-        /// <summary>ROOT's palettes, by name, as the installed ROOT has them (asked once per session of the editor); its default first.</summary>
+        /// <summary>
+        /// ROOT's palettes, by name, as the installed ROOT has them (asked once per session of the editor); its default
+        /// first. None while the bridge is not built or does not answer: asked again once it may have changed
+        /// (<see cref="Toolchain.BridgeChanges"/>).
+        /// </summary>
         public static List<(string Name, Color[] Colours)> Palettes
         {
             get
             {
-                if (palettes != null) return palettes;
+                if (palettes != null && (palettes.Count > 0 || palettesAt == Toolchain.BridgeChanges)) return palettes;
                 palettes = new List<(string, Color[])>();
+                palettesAt = Toolchain.BridgeChanges;
                 string kept = SessionState.GetString(PalettesKey, string.Empty);
-                if (kept.Length == 0 && Toolchain.BridgeIsBuilt && Toolchain.BridgeCapabilities.Supports("style"))
+                if (kept.Length == 0 && Toolchain.BridgeSupports("style"))
                 {
                     BridgeResult result = Toolchain.RunBridge("style");
                     if (result.Ok)

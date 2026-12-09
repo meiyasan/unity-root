@@ -66,8 +66,8 @@ namespace RootView.Tests
             Tool root = Toolchain.Get("root");
             Assume.That(root != null && root.Found, "ROOT (root-config) is not installed on this machine");
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built: ROOT > Toolchain > Build Bridge");
-            Assume.That(Toolchain.BridgeCapabilities.Has("gdml"), "this ROOT cannot read GDML");
-            Assume.That(Toolchain.BridgeCapabilities.Has("raycastSection"), "the built bridge cannot cut a section in its ray cast; rebuild it");
+            Assume.That(Toolchain.BridgeHas("gdml"), "this ROOT cannot read GDML");
+            Assume.That(Toolchain.BridgeHas("raycastSection"), "the built bridge cannot cut a section in its ray cast; rebuild it");
 
             directory = Path.Combine(Path.GetTempPath(), "rootview-section-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -199,7 +199,7 @@ namespace RootView.Tests
                 section.Sectional = opening > 0;
                 section.CameraCut = !double.IsNaN(cutDepth);
                 Assume.That(DetectorView.CanFillCutFaces, "this GPU cannot make the images filled cut faces are decided from");
-                Assume.That(Toolchain.BridgeCapabilities.Has("raycastSpheres"), "the built bridge cannot cut spheres in its ray cast; rebuild it");
+                Assume.That(Toolchain.BridgeHas("raycastSpheres"), "the built bridge cannot cut spheres in its ray cast; rebuild it");
                 for (int i = 0; i + 3 < spheres.Length; i += 4)
                 {
                     var holder = new UnityEngine.GameObject("RootView test cut") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
@@ -307,7 +307,7 @@ namespace RootView.Tests
         [TestCaseSource(nameof(PlaneCases))]
         public void APlaneAcrossAnAxisCutsWhereRootSaysItDoes(string name, Vec3 direction, Vec3 up, SectionAxes axes, double offsetCm, bool flip, bool follow)
         {
-            Assume.That(Toolchain.BridgeCapabilities.Has("raycastSlab"), "the built bridge cannot cut a plane across an axis in its ray cast; rebuild it");
+            Assume.That(Toolchain.BridgeHas("raycastSlab"), "the built bridge cannot cut a plane across an axis in its ray cast; rebuild it");
             var host = new UnityEngine.GameObject("RootView test detector") { hideFlags = UnityEngine.HideFlags.HideAndDontSave };
             var others = new System.Collections.Generic.List<DetectorCut>(DetectorCut.All);
             foreach (DetectorCut other in others) other.enabled = false;

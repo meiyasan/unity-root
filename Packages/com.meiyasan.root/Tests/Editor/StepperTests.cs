@@ -146,7 +146,7 @@ namespace RootView.Tests
         {
             RootView.EditorTools.Toolchain.Refresh();
             Assume.That(RootView.EditorTools.Toolchain.BridgeIsBuilt, "the bridge has not been built");
-            Assume.That(RootView.EditorTools.Toolchain.BridgeCapabilities.Has("propagateEve"), "this ROOT has no ROOTEve library, or the bridge was built before it was used: rebuild it");
+            Assume.That(RootView.EditorTools.Toolchain.BridgeHas("propagateEve"), "this ROOT has no ROOTEve library, or the bridge was built before it was used: rebuild it");
             var number = System.Globalization.CultureInfo.InvariantCulture;
             string V(Vec3 v) => string.Format(number, "{0:R},{1:R},{2:R}", v.X, v.Y, v.Z);
 

@@ -59,8 +59,8 @@ namespace RootView.Tests
             Tool root = Toolchain.Get("root");
             Assume.That(root != null && root.Found, "ROOT (root-config) is not installed on this machine");
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge has not been built: ROOT > Toolchain > Build Bridge");
-            Assume.That(Toolchain.BridgeCapabilities.Supports("convert"), "the built bridge predates convert; rebuild it");
-            Assume.That(Toolchain.BridgeCapabilities.Has("gdml"), "this ROOT cannot read GDML");
+            Assume.That(Toolchain.BridgeSupports("convert"), "the built bridge predates convert; rebuild it");
+            Assume.That(Toolchain.BridgeHas("gdml"), "this ROOT cannot read GDML");
 
             directory = Path.Combine(Path.GetTempPath(), "rootview-bundle-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -276,7 +276,7 @@ namespace RootView.Tests
         [TestCaseSource(nameof(Views))]
         public void WhatIsDrawnMatchesRootsOwnRayCast(string name, Physics.Vec3 direction, Physics.Vec3 up)
         {
-            Assume.That(Toolchain.BridgeCapabilities.Supports("raycast"), "the built bridge predates raycast; rebuild it");
+            Assume.That(Toolchain.BridgeSupports("raycast"), "the built bridge predates raycast; rebuild it");
             // Level 1 and level 3 select different solids; both must agree with ROOT.
             foreach (int visLevel in new[] { 1, 3 })
             {
