@@ -13,8 +13,9 @@ namespace RootView.EditorTools
     /// used before and further maps, a probe that reads the field at a point of the detector's frame or where
     /// the Scene view is looking, and how the field is drawn, down to the colour scale's range and the
     /// strength below which nothing is drawn.
+    /// (A <see cref="HostedPage"/>, not a window, whatever its name says.)
     /// </summary>
-    public sealed class FieldWindow : EditorWindow
+    public sealed class FieldWindow : HostedPage
     {
         [SerializeField] private Vector3 probeCm;
         [SerializeField] private bool probeFollowsView = true;
@@ -22,20 +23,6 @@ namespace RootView.EditorTools
 
         /// <summary>The ROOT Viewer, on its Field section: the field is a part of it.</summary>
         public static void ShowWindow() => RootWindow.Open(RootWindow.Section.Field);
-
-        private void OnInspectorUpdate() => Repaint();
-
-        // Never shown as a window of its own any more: its page is the ROOT Viewer's Field section, whose bar
-        // has the eye that draws the field. One brought back by an old layout opens the Viewer there and closes.
-        private void OnGUI()
-        {
-            EditorApplication.delayCall += () =>
-            {
-                if (this == null) return;
-                RootViewWindow.OpenInPlaceOf<RootWindow>(this, (int)RootWindow.Section.Field);
-                Close();
-            };
-        }
 
         // Maps added to the field, each where its magnet stands and turned with it.
         private static void FurtherMapsSection()

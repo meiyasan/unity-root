@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using RootView.Physics;
@@ -10,51 +11,33 @@ namespace RootView.EditorTools
 {
     /// <summary>
     /// Plots: the plots that fill as events play, on one canvas, as ROOT's TCanvas holds pads. They are
-    /// drawn in two places: the ROOT Viewer's Plots section (hosted, by a hidden instance: the variables
-    /// above a canvas of a fixed height, with every plot on it) and the canvas, a window of its own
-    /// (<see cref="OpenCanvas"/>). Each plot is a pad — a histogram of one or two quantities of the
-    /// particles, hits or tracks of the events shown, drawn as ROOT draws them, or a spider plot — and the
-    /// canvas is divided among them: by itself (Auto), so that pads keep about the shape of a plot whatever
-    /// the room, or, in the canvas window, into a number of columns chosen. Pads never get smaller than
-    /// can be read; then the canvas scrolls. A pad's grip (≡) drags it to another's place; Alone shows one
-    /// plot with all of the canvas window. The variables to draw from sit beside the canvas in a wide
-    /// window, above it in a narrow one, and fold away.
+    /// drawn in two places, each a <see cref="PlotsView"/> of its own: the ROOT Viewer's Plots section
+    /// (<see cref="PlotsPage"/>: the variables above a canvas of a fixed height, with every plot on it) and
+    /// the canvas, this window (<see cref="OpenCanvas"/>). Each plot is a pad — a histogram of one or two
+    /// quantities of the particles, hits or tracks of the events shown, drawn as ROOT draws them, or a spider
+    /// plot — and the canvas is divided among them: by itself (Auto), so that pads keep about the shape of a
+    /// plot whatever the room, or, in the canvas window, into a number of columns chosen. Pads never get
+    /// smaller than can be read; then the canvas scrolls. A pad's grip (≡) drags it to another's place; Alone
+    /// shows one plot with all of the canvas window. The variables to draw from sit beside the canvas in a
+    /// wide window, above it in a narrow one, and fold away.
     /// </summary>
     public sealed class PlotsWindow : EditorWindow
     {
-        private readonly PlotCard card = new PlotCard();
-        private Vector2 quantityScroll, canvasScroll;
-        // A plot's height where the room is not this window's own (the Viewer's Plots section): the canvas
-        // there is one or two of them tall.
-        [SerializeField] private float plotHeight = 260f;
-        // One plot alone on the canvas, by its id; empty: every plot.
-        [SerializeField] private string aloneId = string.Empty;
-        [SerializeField] private int listKind;
-        [SerializeField] private bool showVariables = true;
-        // 0: Auto; otherwise that many columns. The canvas window's choice: the Viewer's section is always Auto.
-        [SerializeField] private int columns;
-        private double lastClick;
-        private string lastClicked;
+        [SerializeField] private PlotsView.Kept kept = new PlotsView.Kept();
+        [NonSerialized] private PlotsView view;
+        private PlotsView View => view ?? (view = new PlotsView(kept, Repaint, () => position));
 
-        // A pad dragged by its grip, by its plot's id, and where the canvas was last laid out.
-        private string draggingId;
-        private Rect canvasArea, nextArea;
-
-        private const float MinPadWidth = 240f, MinPadHeight = 170f, PadAspect = 1.5f, SideWidth = 300f, WideEnough = 720f;
-
-        private static ItemKind[] Kinds => PlotCard.Kinds;
+        private const float MinPadWidth = 240f, MinPadHeight = 170f, PadAspect = 1.5f;
 
         /// <summary>
         /// The plots on their canvas, a window of their own: the one shown, else a new one beside the ROOT
-        /// Viewer; with one plot alone on it (<paramref name="aloneId"/>), else every plot. (Never through
-        /// GetWindow, which can find the hidden instance the Viewer's Plots section is drawn by.)
+        /// Viewer; with one plot alone on it (<paramref name="aloneId"/>), else every plot.
         /// </summary>
         public static PlotsWindow OpenCanvas(string aloneId = null)
         {
             PlotsWindow window = null;
-            var parent = RootViewWindow.ParentField;
             foreach (PlotsWindow one in Resources.FindObjectsOfTypeAll<PlotsWindow>())
-                if (one != null && parent != null && parent.GetValue(one) != null)
+                if (one != null)
                 {
                     window = one;
                     break;
@@ -65,7 +48,7 @@ namespace RootView.EditorTools
                 window.Show();
                 RootViewWindow.DockBeside(window);
             }
-            window.aloneId = aloneId ?? string.Empty;
+            window.View.ShownId = aloneId ?? string.Empty;
             window.Show();
             window.Focus();
             window.Repaint();
@@ -79,7 +62,14 @@ namespace RootView.EditorTools
         public static PlotsWindow Another(string showing = null) => ShowAlone(showing);
 
         /// <summary>The plot shown alone (its id; empty for all), for checking over MCP.</summary>
-        public string ShownId { get => aloneId; set => aloneId = value ?? string.Empty; }
+        public string ShownId { get => View.ShownId; set => View.ShownId = value; }
+
+        /// <summary>The painter a plot is drawn with here: for checking a drawing over MCP.</summary>
+        public PlotPainter PainterOf(LiveHistogram plot) => View.PainterOf(plot);
+
+        /// <summary>The stage the variables are listed for, and their ticks, for checking over MCP.</summary>
+        public Stage ListStage => View.ListStage;
+        public void Tick(ItemKind kind, Stage stage, string quantity, bool on) => View.Tick(kind, stage, quantity, on);
 
         private void OnEnable() => titleContent = new GUIContent("Plots", "The plots on one canvas: they fill as events play.");
 
@@ -91,23 +81,114 @@ namespace RootView.EditorTools
             if (EventPlayer.Playing) Repaint();
         }
 
+        private void OnGUI() => View.DrawContent(false);
+
+        /// <summary>
+        /// How a canvas <paramref name="width"/> × <paramref name="height"/> is divided among
+        /// <paramref name="pads"/> pads: <paramref name="fixedColumns"/> columns, or (0) the number that
+        /// keeps the pads nearest a plot's shape; never narrower or lower than can be read, the rows
+        /// then running past the canvas's height (it scrolls).
+        /// </summary>
+        public static void Divide(int pads, float width, float height, int fixedColumns, out int cols, out int rows, out float padWidth, out float padHeight)
+        {
+            pads = Mathf.Max(1, pads);
+            int most = Mathf.Max(1, Mathf.Min(pads, Mathf.FloorToInt(width / MinPadWidth)));
+            if (fixedColumns > 0) cols = Mathf.Min(fixedColumns, pads);
+            else
+            {
+                cols = 1;
+                double best = double.MaxValue;
+                for (int c = 1; c <= most; c++)
+                {
+                    int r = Mathf.CeilToInt(pads / (float)c);
+                    float w = width / c, h = Mathf.Max(MinPadHeight, height / r);
+                    double off = System.Math.Abs(System.Math.Log(w / h / PadAspect));
+                    if (off < best - 1e-9) { best = off; cols = c; }
+                }
+            }
+            rows = Mathf.CeilToInt(pads / (float)cols);
+            padWidth = width / cols;
+            padHeight = Mathf.Max(MinPadHeight, height / rows);
+        }
+    }
+
+    /// <summary>
+    /// What the plots' canvas window and the Viewer's Plots section draw: the variables to draw from, the
+    /// toolbar, and the canvas of pads (see <see cref="PlotsWindow"/>). A plain object, kept by what draws it.
+    /// </summary>
+    internal sealed class PlotsView
+    {
+        /// <summary>What a view keeps across script reloads (and, for the canvas window, in the layout).</summary>
+        [Serializable]
+        internal sealed class Kept
+        {
+            // A plot's height where the room is not the canvas window's own (the Viewer's Plots section): the
+            // canvas there is one or two of them tall.
+            public float PlotHeight = 260f;
+            // One plot alone on the canvas, by its id; empty: every plot.
+            public string AloneId = string.Empty;
+            public int ListKind;
+            public bool ShowVariables = true;
+            // 0: Auto; otherwise that many columns. The canvas window's choice: the Viewer's section is always Auto.
+            public int Columns;
+            // the list of variables, as tall as its grip was dragged to; 0: a third of the window
+            public float VariablesHeight;
+            public int ListStageIndex = -1;
+        }
+
+        private readonly Kept kept;
+        private readonly Action repaint;
+        private readonly Func<Rect> room;
+
+        /// <summary>
+        /// A view of the plots keeping what it keeps in <paramref name="kept"/>; <paramref name="repaint"/> draws
+        /// what holds it again, <paramref name="room"/> is the room it has (the canvas window's).
+        /// </summary>
+        public PlotsView(Kept kept, Action repaint, Func<Rect> room)
+        {
+            this.kept = kept ?? new Kept();
+            this.repaint = repaint ?? (() => { });
+            this.room = room ?? (() => new Rect(0, 0, PanelStyle.LineWidth, 550f));
+        }
+
+        private float plotHeight { get => kept.PlotHeight; set => kept.PlotHeight = value; }
+        private string aloneId { get => kept.AloneId ?? string.Empty; set => kept.AloneId = value ?? string.Empty; }
+        private int listKind { get => kept.ListKind; set => kept.ListKind = value; }
+        private bool showVariables { get => kept.ShowVariables; set => kept.ShowVariables = value; }
+        private int columns { get => kept.Columns; set => kept.Columns = value; }
+        private float variablesHeight { get => kept.VariablesHeight; set => kept.VariablesHeight = value; }
+        private int listStageIndex { get => kept.ListStageIndex; set => kept.ListStageIndex = value; }
+
+        private readonly PlotCard card = new PlotCard();
+        private Vector2 quantityScroll, canvasScroll;
+        private double lastClick;
+        private string lastClicked;
+
+        // A pad dragged by its grip, by its plot's id, and where the canvas was last laid out.
+        private string draggingId;
+        private Rect canvasArea, nextArea;
+
+        private const float SideWidth = 300f, WideEnough = 720f;
+
+        private static ItemKind[] Kinds => PlotCard.Kinds;
+
+        /// <summary>The plot shown alone (its id; empty for all).</summary>
+        public string ShownId { get => aloneId; set => aloneId = value; }
+
         /// <summary>The painter a plot is drawn with here: for checking a drawing over MCP.</summary>
         public PlotPainter PainterOf(LiveHistogram plot) => card.PainterOf(plot);
 
-        private void OnGUI() => DrawContent(false);
-
-        // True while this is drawn as the ROOT Viewer's Plots section (by the hidden instance): its room is
+        // True while this is drawn as the ROOT Viewer's Plots section (by its page): its room is
         // the section's, and it shows every plot, the canvas window being a button away.
         private bool hostedNow;
         // True while the variables are above the canvas: their list then has a height of its own and a grip.
         private bool listAbove;
-        [SerializeField] private float variablesHeight; // the list of variables, as tall as its grip was dragged to; 0: a third of the window
 
-        // The room across and down. A hidden instance's position is not the section's: hosted, the room
+        // The room across and down: the canvas window's own; hosted, the room
         // across is the section's line, and the room down a usual docked window's (the section scrolls
         // with the Viewer, so the variables' list starts at a few rows, whatever else is open).
-        private float Width => hostedNow ? PanelStyle.LineWidth : position.width;
-        private float Height => hostedNow ? 550f : position.height;
+        private float Width => hostedNow ? PanelStyle.LineWidth : room().width;
+        private float Height => hostedNow ? 550f : room().height;
 
         /// <summary>
         /// The window's content; <paramref name="hosted"/>: drawn as the ROOT Viewer's Plots section — narrow,
@@ -206,7 +287,7 @@ namespace RootView.EditorTools
                 }
                 // opened once this pass is over: the new window may join the dock of the window drawing this one
                 if (hostedNow && GUILayout.Button(new GUIContent("Canvas…", "The plots on a canvas of their own: a window to dock where it suits, the plots filling it."), EditorStyles.toolbarButton, GUILayout.Width(60)))
-                    EditorApplication.delayCall += () => OpenCanvas();
+                    EditorApplication.delayCall += () => PlotsWindow.OpenCanvas();
             }
         }
 
@@ -225,34 +306,6 @@ namespace RootView.EditorTools
             foreach (LiveHistogram plot in new List<LiveHistogram>(PlotTools.Plots)) PlotTools.Remove(plot);
             foreach (SpiderPlot spider in new List<SpiderPlot>(PlotTools.Spiders)) PlotTools.Remove(spider);
             card.Clear();
-        }
-
-        /// <summary>
-        /// How a canvas <paramref name="width"/> × <paramref name="height"/> is divided among
-        /// <paramref name="pads"/> pads: <paramref name="fixedColumns"/> columns, or (0) the number that
-        /// keeps the pads nearest a plot's shape; never narrower or lower than can be read, the rows
-        /// then running past the canvas's height (it scrolls).
-        /// </summary>
-        public static void Divide(int pads, float width, float height, int fixedColumns, out int cols, out int rows, out float padWidth, out float padHeight)
-        {
-            pads = Mathf.Max(1, pads);
-            int most = Mathf.Max(1, Mathf.Min(pads, Mathf.FloorToInt(width / MinPadWidth)));
-            if (fixedColumns > 0) cols = Mathf.Min(fixedColumns, pads);
-            else
-            {
-                cols = 1;
-                double best = double.MaxValue;
-                for (int c = 1; c <= most; c++)
-                {
-                    int r = Mathf.CeilToInt(pads / (float)c);
-                    float w = width / c, h = Mathf.Max(MinPadHeight, height / r);
-                    double off = System.Math.Abs(System.Math.Log(w / h / PadAspect));
-                    if (off < best - 1e-9) { best = off; cols = c; }
-                }
-            }
-            rows = Mathf.CeilToInt(pads / (float)cols);
-            padWidth = width / cols;
-            padHeight = Mathf.Max(MinPadHeight, height / rows);
         }
 
         // The canvas: every plot (or, in the canvas window, one alone) as a pad.
@@ -288,7 +341,7 @@ namespace RootView.EditorTools
             if (canvasArea.width < 1) return;
 
             float inner = canvasArea.width - 14f; // room for the scrollbar
-            Divide(pads.Count, inner, canvasArea.height, alone != null ? 1 : hostedNow ? 0 : columns, out int cols, out int rows, out float padWidth, out float padHeight);
+            PlotsWindow.Divide(pads.Count, inner, canvasArea.height, alone != null ? 1 : hostedNow ? 0 : columns, out int cols, out int rows, out float padWidth, out float padHeight);
             var content = new Rect(0, 0, inner, rows * padHeight);
             canvasScroll = GUI.BeginScrollView(canvasArea, canvasScroll, content, false, false);
             string dropOn = null;
@@ -310,12 +363,8 @@ namespace RootView.EditorTools
             }
         }
 
-        // Drawn again at once. Hosted, this hidden instance's own Repaint does nothing: the Viewer is asked.
-        private void Redraw()
-        {
-            if (hostedNow) RootViewWindow.RepaintAll();
-            else Repaint();
-        }
+        // Drawn again at once: what holds it.
+        private void Redraw() => repaint();
 
         // One pad: a frame, a grip to drag it by, ⤢ (alone / all), and the plot's own card inside.
         private void Pad(object plot, string id, Rect pad, bool isAlone)
@@ -345,7 +394,7 @@ namespace RootView.EditorTools
             if (GUI.Button(expand, new GUIContent(isAlone ? "All" : "Alone", aloneTip), EditorStyles.miniButton))
             {
                 // the Viewer's section shows every plot: one alone is the canvas window's, opened once this pass is over
-                if (hostedNow) EditorApplication.delayCall += () => OpenCanvas(id);
+                if (hostedNow) EditorApplication.delayCall += () => PlotsWindow.OpenCanvas(id);
                 else aloneId = isAlone ? string.Empty : id;
                 GUIUtility.ExitGUI();
             }
@@ -443,7 +492,6 @@ namespace RootView.EditorTools
         // Ticks in one stage: one quantity is a histogram, two are one against the other, three or
         // more a spider plot. The same quantity ticked under two or three stages: one histogram of it,
         // the stages overlaid in their colours. Two clicks on a name draw it at once.
-        [SerializeField] private int listStageIndex = -1;
         private readonly Dictionary<string, List<string>> ticks = new Dictionary<string, List<string>>();
         private static readonly Stage[] ListStages = { Stage.Generator, Stage.Simulation, Stage.Reconstruction };
 
@@ -564,7 +612,7 @@ namespace RootView.EditorTools
                 if (without > 0) PanelStyle.Note($"{without} quantities left out.", $"No {stage.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} of this event has a value of them.");
             }
             EditorGUILayout.EndScrollView();
-            if (listAbove) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, this);
+            if (listAbove) variablesHeight = EventsWindow.ListGrip(variablesHeight, listHeight, repaint);
 
             // What Draw will make, said on the button.
             var stagesTicked = new List<Stage>();

@@ -8,12 +8,12 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// Never shown itself: the one hidden host of the pages about events that the ROOT Viewer draws — the
-    /// rows at its top (the event shown, what is drawn of it, playing it, the legend), its Events, Filter
-    /// and Style sections, and the sources: the event file, the gun and Geant4. The tables of what an
-    /// event holds are <see cref="EventBrowserWindow"/>'s.
+    /// The pages about events that the ROOT Viewer draws (a <see cref="HostedPage"/>, not a window, whatever
+    /// its name says) — the rows at its top (the event shown, what is drawn of it, playing it, the legend),
+    /// its Events, Filter and Style sections, and the sources: the event file, the gun and Geant4. The tables
+    /// of what an event holds are <see cref="EventBrowserWindow"/>'s.
     /// </summary>
-    public sealed partial class EventsWindow : EditorWindow
+    public sealed partial class EventsWindow : HostedPage
     {
         public const int EventsTab = 0, ParticlesTab = 1, HitsTab = 2, FilterTab = 3;
         /// <summary>Where events come from: the Viewer's Events (Read and Fire are at its top).</summary>
@@ -74,10 +74,6 @@ namespace RootView.EditorTools
             }
         }
 
-        private void OnInspectorUpdate() => Repaint();
-
         private static IField Field => FieldTools.Current;
-
-        private void OnEnable() => wantsMouseMove = true; // the events table lights the row under the pointer
     }
 }

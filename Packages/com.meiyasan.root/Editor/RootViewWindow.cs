@@ -230,8 +230,8 @@ namespace RootView.EditorTools
         private void OnInspectorUpdate() => Repaint();
 
         /// <summary>
-        /// Asks every window of RootView that is open to draw itself again: their pages are drawn by
-        /// windows that are never shown themselves, whose own Repaint does nothing.
+        /// Asks every window of RootView that is open to draw itself again: what their pages ask for when they
+        /// change (<see cref="HostedPage.Repaint"/>).
         /// </summary>
         public static void RepaintAll()
         {
@@ -444,7 +444,7 @@ namespace RootView.EditorTools
         /// <summary>Puts a window that is not one of RootView's (the plots' canvas) beside RootView's windows, else beside the Inspector.</summary>
         internal static void DockBeside(EditorWindow window) => Join(window, DockToJoin(window.GetType()));
 
-        // (GetWindow's "dock next to" can find one of the hidden hosted windows and leave the new one floating.)
+        // (GetWindow's "dock next to" can find a window that is not docked and leave the new one floating.)
         private static object DockToJoin(Type opening)
         {
             if (ParentField == null) return null;
@@ -481,25 +481,33 @@ namespace RootView.EditorTools
     }
 
     /// <summary>
-    /// The pages the windows of RootView draw are the code of windows that are never shown themselves
-    /// (events, geometry, field, the event's tables): one hidden instance of each, shared by every window,
-    /// the Inspector's panels and the Scene view's.
+    /// The pages the windows of RootView draw (events, geometry, field, the event's tables, the plots): one of
+    /// each kind (<see cref="HostedPage"/>, never a window), shared by every window, the Inspector's panels
+    /// and the Scene view's.
     /// </summary>
+    [InitializeOnLoad]
     public static class HostedPages
     {
-        /// <summary>
-        /// The one hidden instance of a window whose pages are drawn elsewhere: the one already made, or a
-        /// new one. Hidden instances outlive a script reload while the references to them do not; making
-        /// one each time had them pile up.
-        /// </summary>
-        public static T Instance<T>() where T : EditorWindow
+        // Found once per script reload: looking through every object at each call cost a frame its time.
+        private static readonly Dictionary<Type, HostedPage> made = new Dictionary<Type, HostedPage>();
+
+        static HostedPages()
         {
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
+            EditorApplication.delayCall += SweepHiddenWindows;
+        }
+
+        /// <summary>
+        /// The one page of a kind: the one already made, or a new one. Pages outlive a script reload while the
+        /// references to them do not; making one each time had them pile up.
+        /// </summary>
+        public static T Instance<T>() where T : HostedPage
+        {
+            if (made.TryGetValue(typeof(T), out HostedPage kept) && kept != null) return (T)kept;
             T found = null;
-            var parent = RootViewWindow.ParentField;
             foreach (T one in Resources.FindObjectsOfTypeAll<T>())
             {
                 if (one == null || (one.hideFlags & HideFlags.HideAndDontSave) != HideFlags.HideAndDontSave) continue;
-                if (parent != null && parent.GetValue(one) != null) continue; // shown: not one of the hidden ones
                 if (found == null) found = one;
                 else UnityEngine.Object.DestroyImmediate(one); // a duplicate left by an earlier reload
             }
@@ -508,7 +516,25 @@ namespace RootView.EditorTools
                 found = ScriptableObject.CreateInstance<T>();
                 found.hideFlags = HideFlags.HideAndDontSave;
             }
+            made[typeof(T)] = found;
             return found;
+        }
+
+        /// <summary>
+        /// True for a window of RootView that has no place in the editor's layout: made and never shown, or
+        /// left from when pages were hidden windows. Unity takes such a window for a broken one ("Invalid editor
+        /// window") whenever the layout changes, and undoes a view's maximizing.
+        /// </summary>
+        public static bool IsWithoutPlace(EditorWindow window) =>
+            window != null && RootViewWindow.ParentField != null && RootViewWindow.ParentField.GetValue(window) == null
+            && window.GetType().Namespace != null && window.GetType().Namespace.StartsWith("RootView", StringComparison.Ordinal);
+
+        // The hidden windows the pages once were, if a reload kept any: gone.
+        private static void SweepHiddenWindows()
+        {
+            foreach (EditorWindow one in Resources.FindObjectsOfTypeAll<EditorWindow>())
+                if (IsWithoutPlace(one) && (one.hideFlags & HideFlags.HideAndDontSave) == HideFlags.HideAndDontSave)
+                    UnityEngine.Object.DestroyImmediate(one);
         }
 
         /// <summary>The windows RootView's replace, if any is still open (docked in a saved layout): closed.</summary>
@@ -518,8 +544,8 @@ namespace RootView.EditorTools
             foreach (EditorWindow one in Resources.FindObjectsOfTypeAll<EditorWindow>())
             {
                 if (one == null) continue;
-                if (!(one is EventsWindow || one is GeometryWindow || one is FieldWindow || one is EventBrowserWindow || one is SourcesWindow || one is EventDisplayWindow || one is Geant4Window)) continue;
-                // only those shown: the hidden ones are the pages hosted in the windows and in the Inspector
+                if (!(one is SourcesWindow || one is EventDisplayWindow || one is Geant4Window)) continue;
+                // only those shown
                 if (parent == null || parent.GetValue(one) == null) continue;
                 one.Close();
             }
