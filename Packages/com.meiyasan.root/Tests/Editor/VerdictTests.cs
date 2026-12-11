@@ -13,7 +13,8 @@ namespace RootView.Tests
     /// <summary>
     /// What a reconstruction made of an event, as its file holds it beside the hits: the class of
     /// physics it took the event for and the collision of each hit (a classifier's verdict), and the
-    /// true collision of each hit when the file says it too, read through a layout of names; the
+    /// true collision of each hit when the file says it too, read through a layout of names, and numbers
+    /// in the order of the hits that are not one for each hit said once for their file; the
     /// caption saying it; the hits coloured by collision. And which collisions Fire chooses among:
     /// those that fill the detector.
     /// </summary>
@@ -253,6 +254,109 @@ namespace RootView.Tests
             Verdict v = Verdict.Of(e, layout);
             CollectionAssert.AreEqual(new[] { 1, 3, -1, 1, 0, 2 }, Slots(v, e), "a collection the event lacks counts as empty; a collection not named is not segmented");
             Assert.AreEqual(5, v.Slots.Count, "the numbers beyond the hits are left over");
+        }
+
+        // Numbers that relate to no hit, in an event of a file of its own (each test's said once for its file):
+        // three tracker hits and two calorimeter hits, read in that order.
+        private static Event InOrder(string file, params double[] numbers)
+        {
+            var values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Segmentation", Field = "weights", Values = numbers } });
+            var b = new EventBuilder { Header = new EventHeader { Source = file, Entry = 7, Values = values } };
+            for (int i = 0; i < 3; i++) b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerHits", Id = i, Position = new Vec3(i, 0, 0), Energy = 1e-4, Particle = -1 });
+            for (int i = 0; i < 2; i++) b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "CaloHits", Id = i, Position = new Vec3(0, i, 0), Energy = 1e-4, Particle = -1 });
+            return b.Build();
+        }
+
+        private static VerdictLayout InOrderLayout(params string[] hits) => new VerdictLayout
+        {
+            SegmentationCollection = "Segmentation", SlotField = "weights", SegmentationHits = hits.Length > 0 ? hits : new[] { "TrackerHits", "CaloHits" },
+        };
+
+        // What is said of a file's numbers (Verdict.Mismatched), while a test runs.
+        private sealed class Heard : IDisposable
+        {
+            private readonly string file;
+            public readonly List<string> Said = new List<string>();
+
+            public Heard(string file)
+            {
+                this.file = file;
+                Verdict.Mismatched += Hear;
+            }
+
+            private void Hear(string what)
+            {
+                if (what.StartsWith(file, StringComparison.Ordinal)) Said.Add(what);
+            }
+
+            public void Dispose() => Verdict.Mismatched -= Hear;
+        }
+
+        [Test]
+        public void MoreNumbersThanHitsInOrderAreSaidOnceForTheFile()
+        {
+            string file = "more-" + Guid.NewGuid().ToString("N") + ".root";
+            using (var heard = new Heard(file))
+            {
+                // two numbers beyond the hits: those of a collection the file does not hold (or that was not read)
+                Event e = InOrder(file, 1, 1, 2, 0, 2, 1, 1);
+                Verdict v = Verdict.Of(e, InOrderLayout());
+                CollectionAssert.AreEqual(new[] { 1, 1, 2, 0, 2 }, Slots(v, e), "one for each hit, as far as both go");
+                Assert.AreEqual("Segmentation: 7 numbers for 5 hits in order, 2 left over", v.Mismatch);
+                Assert.AreEqual(1, heard.Said.Count, "said");
+                StringAssert.StartsWith(file + " (entry 7): Segmentation: 7 numbers for 5 hits in order, 2 left over.", heard.Said[0]);
+                StringAssert.Contains("TrackerHits, CaloHits", heard.Said[0], "and the collections they are read against");
+
+                // the file's other events: said once for the file
+                Assert.AreEqual("Segmentation: 6 numbers for 5 hits in order, 1 left over", Verdict.Of(InOrder(file, 1, 1, 2, 0, 2, 1), InOrderLayout()).Mismatch);
+                Assert.AreEqual(1, heard.Said.Count, "once for the file");
+
+                // read against other collections, the numbers fall on other hits: said again
+                Assert.AreEqual("Segmentation: 7 numbers for 3 hits in order, 4 left over", Verdict.Of(e, InOrderLayout("TrackerHits")).Mismatch);
+                Assert.AreEqual(2, heard.Said.Count);
+
+                // one number for each hit, or numbers related to their hits: nothing to say
+                Assert.IsEmpty(Verdict.Of(InOrder(file, 1, 1, 2, 0, 2), InOrderLayout()).Mismatch);
+                Assert.IsEmpty(Verdict.Of(Scored(Values()), Layout()).Mismatch);
+                Assert.AreEqual(2, heard.Said.Count);
+            }
+        }
+
+        [Test]
+        public void FewerNumbersThanHitsInOrderAreSaidOnceForTheFile()
+        {
+            string file = "fewer-" + Guid.NewGuid().ToString("N") + ".root";
+            using (var heard = new Heard(file))
+            {
+                // the last two hits without a number: a collection the file holds that the numbers do not count
+                Event e = InOrder(file, 2, 1, 0);
+                Verdict v = Verdict.Of(e, InOrderLayout());
+                CollectionAssert.AreEqual(new[] { 2, 1, 0, -1, -1 }, Slots(v, e), "a hit beyond the numbers: not segmented");
+                Assert.AreEqual("Segmentation: 3 numbers for 5 hits in order, 2 hits without one", v.Mismatch);
+                Assert.AreEqual(1, heard.Said.Count);
+                StringAssert.StartsWith(file + " (entry 7): Segmentation: 3 numbers for 5 hits in order, 2 hits without one.", heard.Said[0]);
+                Verdict.Of(InOrder(file, 2, 1, 0, 1), InOrderLayout());
+                Assert.AreEqual(1, heard.Said.Count, "once for the file");
+
+                // the truth's numbers short too: both said, in one
+                VerdictLayout layout = InOrderLayout();
+                layout.TruthCollection = "Truth";
+                layout.TruthSlotField = "weights";
+                string other = "truth-" + Guid.NewGuid().ToString("N") + ".root";
+                using (var heardOther = new Heard(other))
+                {
+                    var values = new EventValues(new List<ValueColumn>
+                    {
+                        new ValueColumn { Collection = "Segmentation", Field = "weights", Values = new double[] { 2, 1, 0, 1 } },
+                        new ValueColumn { Collection = "Truth", Field = "weights", Values = new double[] { 2, 1, 0, 1, 1, 0 } },
+                    });
+                    var b = new EventBuilder { Header = new EventHeader { Source = other, Entry = 3, Values = values } };
+                    for (int i = 0; i < 5; i++) b.Add(new Hit { Stage = Stage.Reconstruction, Collection = i < 3 ? "TrackerHits" : "CaloHits", Id = i < 3 ? i : i - 3, Position = new Vec3(i, 0, 0), Energy = 1e-4, Particle = -1 });
+                    Verdict both = Verdict.Of(b.Build(), layout);
+                    Assert.AreEqual("Segmentation: 4 numbers for 5 hits in order, 1 hit without one; Truth: 6 numbers for 5 hits in order, 1 left over", both.Mismatch);
+                    Assert.AreEqual(1, heardOther.Said.Count, "one warning for the file");
+                }
+            }
         }
 
         [Test]

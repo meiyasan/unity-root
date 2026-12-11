@@ -60,8 +60,8 @@ namespace RootView.Tests
                 seen++;
             }
             Assert.That(seen, Is.GreaterThan(10));
-            // the viewer's own menu item is the one every "ROOT > Viewer > …" starts from
-            Assert.That(UnityEditor.Menu.GetEnabled("ROOT/Viewer"), Is.True);
+            // (the viewer's own menu item, the one every "ROOT > Viewer > …" starts from, is among the items below; the
+            // menu bar's enabled state is not asked: Unity leaves it stale after a domain reload until the menu is used)
             // each window named has its item under the ROOT menu
             var items = new HashSet<string>();
             foreach (MethodInfo method in UnityEditor.TypeCache.GetMethodsWithAttribute<UnityEditor.MenuItem>())

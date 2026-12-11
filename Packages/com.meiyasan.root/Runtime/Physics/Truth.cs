@@ -11,12 +11,22 @@ namespace RootView.Physics
     /// (<see cref="Verdict"/>) is held against.
     ///
     /// The statuses are the numbers the reader gives beside the particles (field "generatorStatus" of
-    /// a particles collection). A particle the simulation made (status 0) is its parent's.
+    /// a particles collection). A particle the simulation made (status 0) is its parent's; one whose
+    /// ancestry the file cuts off (no ancestor with a status) is of no collision the file names
+    /// (<see cref="NoCollision"/>).
     /// </summary>
     public sealed class Truth
     {
         /// <summary>The field the reader gives the statuses in.</summary>
         public const string StatusField = "generatorStatus";
+
+        /// <summary>
+        /// The source (<see cref="Particle.Source"/>) of a particle the simulation made whose ancestry the
+        /// file cuts off: status 0, and no ancestor with a status (a frame of time keeps what was made in it,
+        /// not always what made it). It is of no collision the file names, so it is drawn and counted with
+        /// the background (<see cref="ParticleTable.IsBackground"/>); no band of background is given this source.
+        /// </summary>
+        public const byte NoCollision = byte.MaxValue;
 
         /// <summary>The scheme of the scene's experiment; null when it has none (then no event has a truth).</summary>
         public static GeneratorStatusCode Code;
@@ -29,7 +39,10 @@ namespace RootView.Physics
         public readonly List<string> Processes = new List<string>();
         /// <summary>How many statuses had lost their high bits and were recovered.</summary>
         public int Recovered;
+        /// <summary>How many particles of the simulation the file cuts off from their ancestry, of no collision it names (<see cref="NoCollision"/>).</summary>
+        public int CutOff;
 
+        /// <summary>Whether the statuses name a process (a collision of physics).</summary>
         public bool HasProcess => Processes.Count > 0;
 
         /// <summary>"Process: ncdisq10", or, for several collisions, "Processes: ncdisq10 · upsilon"; empty without one.</summary>
@@ -84,7 +97,8 @@ namespace RootView.Physics
         /// <summary>
         /// The truth of an event with a scheme; null if the event's file gave no statuses, or none says a
         /// process. The particles' background is set from it (<see cref="ParticleTable.IsBackground"/>): a
-        /// band of background is the source of that number, every other particle the event's own. So is
+        /// band of background is the source of that number, a particle the simulation made whose ancestry
+        /// the file cuts off the source <see cref="NoCollision"/>, every other particle the event's own. So is
         /// what each of the generator's particles is (<see cref="ParticleTable.Status"/>), by the code the
         /// scheme leaves of its status: 1, the final state (<see cref="ParticleStatus.Primary"/>); any other,
         /// the generator's history (<see cref="ParticleStatus.Intermediate"/>). The reader, which knows no
@@ -98,6 +112,7 @@ namespace RootView.Physics
             if (code == null || values == null || values.Columns.Count == 0) return null;
             ParticleTable p = e.Particles;
             var statuses = new int[p.Count];
+            var said = new bool[p.Count]; // whether the file gave the particle a status (0 included)
             bool any = false;
             Dictionary<(string, long), int> index = null;
             foreach (ValueColumn column in values.Columns)
@@ -113,6 +128,7 @@ namespace RootView.Physics
                     ItemKey key = column.Of[k];
                     if (key.Kind != ItemKind.Particle || !index.TryGetValue((key.Collection, key.Id), out int i)) continue;
                     statuses[i] = (int)column.Values[k];
+                    said[i] = true;
                     any = true;
                 }
             }
@@ -120,7 +136,8 @@ namespace RootView.Physics
 
             var truth = new Truth { Origins = new GeneratorStatusCode.Origin[p.Count], Slots = new int[p.Count] };
             var decoded = new bool[p.Count];
-            for (int i = 0; i < p.Count; i++) Decode(truth, code, p, statuses, decoded, i);
+            var unrooted = new bool[p.Count];
+            for (int i = 0; i < p.Count; i++) Decode(truth, code, p, statuses, decoded, unrooted, i);
 
             // the collisions: the slots the statuses name, in order; without any, each process one collision
             var slotOf = new Dictionary<(int Slot, int Class), int>();
@@ -130,7 +147,7 @@ namespace RootView.Physics
             for (int i = 0; i < p.Count; i++)
             {
                 GeneratorStatusCode.Origin o = truth.Origins[i];
-                if (o.IsBackground) sources[i] = (byte)Math.Min(o.Band, 255);
+                if (o.IsBackground) sources[i] = (byte)Math.Min(o.Band, NoCollision - 1);
                 if (o.Class <= 0) continue;
                 var key = (named ? o.Slot : 0, o.Class);
                 if (!slotOf.TryGetValue(key, out int slot))
@@ -142,6 +159,14 @@ namespace RootView.Physics
                 truth.Slots[i] = slot;
             }
             if (truth.Processes.Count == 0 && !Array.Exists(truth.Origins, o => o.IsBackground)) return null;
+            // what the simulation made whose ancestry the file cuts off (status 0 up to one without a parent): of
+            // no collision the file names, not the collision's own (what reached a frame of time from before it, say)
+            for (int i = 0; i < p.Count; i++)
+            {
+                if (!said[i] || statuses[i] != 0 || !unrooted[i]) continue;
+                sources[i] = NoCollision;
+                truth.CutOff++;
+            }
             e.SetSources(sources);
 
             // the generator's particles: final state or history, by the code their status holds
@@ -154,8 +179,9 @@ namespace RootView.Physics
             return truth;
         }
 
-        // A particle's origin: its own status's, or (made by the simulation, status 0) its parent's.
-        private static void Decode(Truth truth, GeneratorStatusCode code, ParticleTable p, int[] statuses, bool[] decoded, int i)
+        // A particle's origin: its own status's, or (made by the simulation, status 0) its parent's; unrooted when
+        // its line of ancestors ends without one that has a status.
+        private static void Decode(Truth truth, GeneratorStatusCode code, ParticleTable p, int[] statuses, bool[] decoded, bool[] unrooted, int i)
         {
             if (decoded[i]) return;
             int at = i, guard = 0;
@@ -169,12 +195,14 @@ namespace RootView.Physics
             {
                 truth.Origins[at] = code.Decode(statuses[at]);
                 if (truth.Origins[at].Recovered) truth.Recovered++;
+                unrooted[at] = statuses[at] == 0;
                 decoded[at] = true;
             }
             foreach (int c in chain)
             {
                 truth.Origins[c] = truth.Origins[at];
                 truth.Origins[c].Recovered = false;
+                unrooted[c] = unrooted[at];
                 decoded[c] = true;
             }
         }

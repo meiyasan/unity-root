@@ -108,7 +108,8 @@ namespace RootView.Physics
         /// <summary>
         /// Where the particle comes from: 0, the event itself; k, the k-th source merged into it
         /// (background laid over the event: beam gas, synchrotron radiation, another collision), as
-        /// the reader was told to tell them apart.
+        /// the reader was told to tell them apart; 255 (<see cref="Truth.NoCollision"/>), made by the
+        /// simulation of something the file does not hold (its ancestry cut off).
         /// </summary>
         public byte Source;
     }
@@ -257,7 +258,10 @@ namespace RootView.Physics
         /// <summary>Where each particle comes from (<see cref="Particle.Source"/>): 0, the event itself.</summary>
         public ReadOnlySpan<byte> Source => source;
 
-        /// <summary>Whether particle <paramref name="i"/> was merged into the event from another source (background).</summary>
+        /// <summary>
+        /// Whether particle <paramref name="i"/> is background: merged into the event from another source, or
+        /// made by the simulation of something the file does not hold (<see cref="Truth.NoCollision"/>).
+        /// </summary>
         public bool IsBackground(int i) => i >= 0 && i < source.Length && source[i] > 0;
 
         // Where a particle comes from, as decoded after the event was read (Truth): before anyone draws it.
@@ -600,9 +604,9 @@ namespace RootView.Physics
         /// <summary>The clock runs over the whole event again.</summary>
         public void FreeClock() => windowed = false;
 
-        /// <summary>How many of its particles were merged into it from other sources (background).</summary>
+        /// <summary>How many of its particles are background (<see cref="ParticleTable.IsBackground"/>): merged into it from other sources, or made of something the file does not hold.</summary>
         public int BackgroundParticles { get; private set; }
-        /// <summary>Whether anything was merged into the event from another source.</summary>
+        /// <summary>Whether any of its particles is background (<see cref="ParticleTable.IsBackground"/>).</summary>
         public bool HasBackground => BackgroundParticles > 0;
 
         private void CountBackground()
@@ -611,17 +615,37 @@ namespace RootView.Physics
             foreach (byte from in Particles.Source) if (from > 0) BackgroundParticles++;
         }
 
-        /// <summary>Sets where each particle comes from (<see cref="Particle.Source"/>), as decoded from what the file says of it.</summary>
+        /// <summary>
+        /// Sets where each particle comes from (<see cref="Particle.Source"/>), as decoded from what the file says of it.
+        /// What was worked out of the particles' sources (the impact, the collisions: <see cref="FrameCollisions"/>) is
+        /// worked out again if any changed.
+        /// </summary>
         internal void SetSources(byte[] sources)
         {
-            for (int i = 0; i < sources.Length && i < Particles.Count; i++) Particles.SetSource(i, sources[i]);
+            bool changed = false;
+            for (int i = 0; i < sources.Length && i < Particles.Count; i++)
+            {
+                changed |= Particles.Source[i] != sources[i];
+                Particles.SetSource(i, sources[i]);
+            }
             CountBackground();
+            if (changed) FrameCollisions.Forget(this);
         }
 
-        /// <summary>Sets what each particle is (<see cref="Particle.Status"/>), as decoded from what the file says of it.</summary>
+        /// <summary>
+        /// Sets what each particle is (<see cref="Particle.Status"/>), as decoded from what the file says of it. What was
+        /// worked out of the final state (the impact, the collisions: <see cref="FrameCollisions"/>) is worked out again if
+        /// any changed.
+        /// </summary>
         internal void SetStatuses(ParticleStatus[] statuses)
         {
-            for (int i = 0; i < statuses.Length && i < Particles.Count; i++) Particles.SetStatus(i, statuses[i]);
+            bool changed = false;
+            for (int i = 0; i < statuses.Length && i < Particles.Count; i++)
+            {
+                changed |= Particles.Status[i] != statuses[i];
+                Particles.SetStatus(i, statuses[i]);
+            }
+            if (changed) FrameCollisions.Forget(this);
         }
 
         public bool IsEmpty => ItemCount == 0;

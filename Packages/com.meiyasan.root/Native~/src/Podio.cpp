@@ -9,7 +9,7 @@
 //        [--source-step N]                                    generator status N*k + s: merged source k's particle of status s
 //        [--statuses]                                         each particle's generator status, as the file has it
 //
-// podio files — EDM4hep (key4hep's common model: npsim, ddsim, k4run, any experiment), and models
+// podio files — EDM4hep (key4hep's common model: ddsim, k4run, any experiment), and models
 // built on it by an experiment — read with ROOT alone: no podio, EDM4hep or experiment library is
 // loaded. Both of podio's layouts are read: a TTree, where each collection is split and every field is
 // a leaf of its own ("MCParticles.momentum.x"), and an RNTuple, where it is a sub-field
@@ -50,9 +50,10 @@
 // A reconstruction that keeps its numbers in an EDM4hep EventHeader's weights gives them so.
 //
 // A time the file does not measure is given as not known (NaN), for RootView to place with the collision:
-// a track's and its points' when their error says that no detector timed them (more than 100 ns: EICrecon
-// gives such a track 0 ± 2000 ns), and a reconstructed particle's, which the file does not hold: it takes
-// its track's measured time, else its cluster's less the light's flight to it, else none.
+// a track's and its points' when their error says that no detector timed them (more than 100 ns: a
+// reconstruction that did not time a track gives it 0 ± 2000 ns, say), and a reconstructed particle's, which
+// the file does not hold: it takes its track's measured time, else none (never its clusters', which need
+// not be when it was made).
 //
 // Units: EDM4hep's mm, GeV, ns in; RootView's cm, GeV, ns out.
 #include "Commands.h"
@@ -706,18 +707,16 @@ struct ItemRef { uint8_t kind = 0; int32_t index = -1; };
 struct OutParticle { uint8_t stage, status, source; int32_t collection, pdg, parent; int64_t id; double charge, mass, time, v[3], p[3], e[3]; bool hasEnd; };
 struct OutPoint { uint8_t stage; int32_t collection; int64_t id; double pos[3], mom[3]; bool hasMom; double time, path; ItemRef owner; };
 struct OutHit { uint8_t stage; int32_t collection, particle; int64_t id; double pos[3], energy, time; uint64_t cell; };
-// timed: whether the file measured its time (not written; a reconstructed particle's time is taken from it).
-struct OutCluster { uint8_t stage; int32_t collection, size; int64_t id; double pos[3], energy, time; bool timed = false; };
+struct OutCluster { uint8_t stage; int32_t collection, size; int64_t id; double pos[3], energy, time; };
 // time: when it was made, as measured; NaN when the file does not say (not written; a reconstructed particle's time is taken from it).
 struct OutTrack { uint8_t stage; int32_t collection; int64_t id; double qop, theta, phi, d0, z0, chi2; int32_t ndf, first, count; double time = NAN; };
 struct OutLink { uint8_t stage; int32_t collection; int64_t id; ItemRef from, to; double weight; };
 
 constexpr double kCm = 0.1; // mm to cm
 constexpr double kGevPerTeslaMm = 0.299792458e-3; // pT (GeV) = this * B (T) * R (mm)
-constexpr double kLightCmPerNs = 29.9792458;
 
 // A time known to no better than this, ns, is no measurement: it cannot say when within a collision's frame
-// something happened. EICrecon gives a track that no detector timed 0 ± 2000 ns.
+// something happened. A reconstruction that did not time a track may give it 0 ± 2000 ns.
 constexpr double kUnmeasuredTimeError = 100.0;
 
 // A time as RootView is given it: the file's, or not known (NaN) when the file has none or its error says
@@ -1090,12 +1089,11 @@ int CmdPodio(const Args &args)
          }
          case Kind::Clusters: {
             Field x = Leaf(n + ".position.x"), y = Leaf(n + ".position.y"), z = Leaf(n + ".position.z"), e = Leaf(n + ".energy"),
-                  t = Leaf(n + ".time"), tError = Leaf(n + ".timeError"), size = Leaf(n + ".nhits"), hBegin = Leaf(n + ".hits_begin"), hEnd = Leaf(n + ".hits_end");
+                  t = Leaf(n + ".time"), size = Leaf(n + ".nhits"), hBegin = Leaf(n + ".hits_begin"), hEnd = Leaf(n + ".hits_end");
             const int collection = collectionIndex(n), base = int(clusters.size());
             for (int i = 0; i < x.Size(); ++i) {
                const int32_t members = size.Exists() ? int32_t(size.At(i)) : int32_t(hEnd.Long(i) - hBegin.Long(i));
-               clusters.push_back({kReconstruction, collection, members, i, {x.At(i) * kCm, y.At(i) * kCm, z.At(i) * kCm}, e.At(i), t.At(i),
-                                   !std::isnan(Measured(t, tError, i))});
+               clusters.push_back({kReconstruction, collection, members, i, {x.At(i) * kCm, y.At(i) * kCm, z.At(i) * kCm}, e.At(i), t.At(i)});
             }
             placed[n] = {kItemCluster, base, int(clusters.size()) - base, kReconstruction};
             break;
@@ -1114,7 +1112,7 @@ int CmdPodio(const Args &args)
                p.pdg = int32_t(pdg.At(i));
                p.charge = charge.At(i);
                p.mass = mass.At(i);
-               p.time = NAN; // the file holds none: its track's or cluster's, once they are read (below)
+               p.time = NAN; // the file holds none: its track's, once the tracks are read (below)
                p.v[0] = rx.At(i) * kCm; p.v[1] = ry.At(i) * kCm; p.v[2] = rz.At(i) * kCm;
                p.p[0] = px.At(i); p.p[1] = py.At(i); p.p[2] = pz.At(i);
                p.parent = -1;
@@ -1126,8 +1124,8 @@ int CmdPodio(const Args &args)
          case Kind::Tracks: {
             // edm4eic::Track: a position and momentum (at the vertex), a charge. Its one point is where
             // RootView starts following it through the field; its measurements, when the file keeps
-            // them, are in collections of their own. Its time, when no detector timed it (EICrecon's
-            // 0 ± 2000 ns), is not known.
+            // them, are in collections of their own. Its time, when no detector timed it (0 ± 2000 ns,
+            // say), is not known.
             Field x = Leaf(n + ".position.x"), y = Leaf(n + ".position.y"), z = Leaf(n + ".position.z"),
                   px = Leaf(n + ".momentum.x"), py = Leaf(n + ".momentum.y"), pz = Leaf(n + ".momentum.z"),
                   q = Leaf(n + ".charge"), chi2 = Leaf(n + ".chi2"), ndf = Leaf(n + ".ndf"), t = Leaf(n + ".time"), tError = Leaf(n + ".timeError");
@@ -1148,8 +1146,8 @@ int CmdPodio(const Args &args)
          }
          case Kind::TrackSegments: {
             // edm4eic::TrackSegment: the points of a track at surfaces it crossed, as the fit put them. A
-            // point's time, when no detector timed the track (EICrecon's 0 ± 2000 ns, plus the flight), is
-            // not known; its path length from the track's start is.
+            // point's time, when no detector timed the track (0 ± 2000 ns plus the flight, say), is not
+            // known; its path length from the track's start is.
             const std::string member = "_" + n + "_points";
             Field pBegin = Leaf(n + ".points_begin"), pEnd = Leaf(n + ".points_end"),
                   x =Leaf(member + ".position.x"), y = Leaf(member + ".position.y"), z = Leaf(member + ".position.z"),
@@ -1283,34 +1281,23 @@ int CmdPodio(const Args &args)
          }
       }
 
-      // A reconstructed particle's time, which the file does not hold: its track's, when a detector timed it;
-      // else its cluster's, less the light's flight from where the particle starts to the cluster (the
-      // earliest, of several); else not known, for RootView to place with the collision.
+      // A reconstructed particle's time, which the file does not hold: its track's, when a detector timed it
+      // (the first of its tracks that was); else not known, for RootView to place with the collision. Its
+      // clusters' times are not taken for it: what a reconstruction gives a cluster need not be when the
+      // particle was made, and can be hundreds of ns or microseconds after the collision.
       for (const Collection &c : collections) {
          if (c.kind != Kind::RecoParticles) continue;
          auto at = placed.find(c.name);
          if (at == placed.end()) continue;
-         const std::string toTracks = relationNamed(c.name, {"tracks"}), toClusters = relationNamed(c.name, {"clusters"});
-         Field tBegin = Leaf(c.name + ".tracks_begin"), tEnd = Leaf(c.name + ".tracks_end"),
-               cBegin = Leaf(c.name + ".clusters_begin"), cEnd = Leaf(c.name + ".clusters_end");
+         const std::string toTracks = relationNamed(c.name, {"tracks"});
+         if (toTracks.empty()) continue;
+         Field tBegin = Leaf(c.name + ".tracks_begin"), tEnd = Leaf(c.name + ".tracks_end");
          for (int i = 0; i < at->second.count; ++i) {
             OutParticle &p = particles[size_t(at->second.base + i)];
-            double time = NAN;
-            if (!toTracks.empty())
-               for (int k = int(tBegin.Long(i)); k < int(tEnd.Long(i)) && std::isnan(time); ++k) {
-                  const ItemRef r = resolve(toTracks, k);
-                  if (r.kind == kItemTrack && r.index >= 0) time = tracks[size_t(r.index)].time;
-               }
-            if (std::isnan(time) && !toClusters.empty())
-               for (int k = int(cBegin.Long(i)); k < int(cEnd.Long(i)); ++k) {
-                  const ItemRef r = resolve(toClusters, k);
-                  if (r.kind != kItemCluster || r.index < 0 || !clusters[size_t(r.index)].timed) continue;
-                  const OutCluster &cluster = clusters[size_t(r.index)];
-                  const double dx = cluster.pos[0] - p.v[0], dy = cluster.pos[1] - p.v[1], dz = cluster.pos[2] - p.v[2];
-                  const double left = cluster.time - std::sqrt(dx * dx + dy * dy + dz * dz) / kLightCmPerNs;
-                  if (std::isnan(time) || left < time) time = left;
-               }
-            p.time = time;
+            for (int k = int(tBegin.Long(i)); k < int(tEnd.Long(i)) && std::isnan(p.time); ++k) {
+               const ItemRef r = resolve(toTracks, k);
+               if (r.kind == kItemTrack && r.index >= 0) p.time = tracks[size_t(r.index)].time;
+            }
          }
       }
 

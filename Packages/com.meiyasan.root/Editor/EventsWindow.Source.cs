@@ -472,7 +472,7 @@ namespace RootView.EditorTools
         private void EventFileRows()
         {
             bool named = !string.IsNullOrEmpty(PodioTools.File);
-            switch (PanelStyle.FileRow(new GUIContent("File", "A podio file — EDM4hep (key4hep: npsim, ddsim, k4run…) and models built on it — read with ROOT alone, TTree or RNTuple. Each of its collections is read into its own stage."),
+            switch (PanelStyle.FileRow(new GUIContent("File", "A podio file — EDM4hep (key4hep: ddsim, k4run…) and models built on it — read with ROOT alone, TTree or RNTuple. Each of its collections is read into its own stage."),
                         PodioTools.File ?? string.Empty, named, named && System.IO.File.Exists(PodioTools.File), true, clearable: true))
             {
                 case PanelStyle.FileAsked.Choose:

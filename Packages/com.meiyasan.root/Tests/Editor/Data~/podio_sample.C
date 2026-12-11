@@ -11,7 +11,13 @@
 // 1000, source 1; a photon of 2001, source 2, and an e- of status 0 it made, which has no mark of its own);
 // a calorimeter's two raw hits (cells 11 and 12), its two reconstructed hits, each with its raw hit as a
 // one-to-one relation (as models built on EDM4hep relate them), one simulated hit in cell 11, and a link
-// from raw hit 0 to that simulated hit.
+// from raw hit 0 to that simulated hit. Entry 2: what a reconstruction that timed one track of two made of
+// a pi+ (generator) whose hit in the vertex tracker is at 1 ns, in EDM4eic's classes (a model built on
+// EDM4hep, known to the bridge's own types table): a track no detector timed (0 ± 2000 ns), a track timed
+// at 4 ± 0.025 ns, a cluster timed at 250 ns (a calorimeter's time, long after the collision), and three
+// reconstructed particles: one of the untimed track and the cluster, one of the timed track, one of the
+// cluster alone ("Tracks", "Clusters", "ReconstructedParticles", "_ReconstructedParticles_tracks",
+// "_ReconstructedParticles_clusters").
 //
 // Numbers a reconstruction keeps in vector members, each element's a range of the member (PodioValuesTests):
 // in each entry a label, one event header whose weights are [class, probability, …] ("Labels",
@@ -93,6 +99,33 @@ struct WireHitData {
 struct CaloRawHitSimHitLinkData { float weight = 1; };
 } // namespace myexp
 
+// A model built on EDM4hep, with the fields of its classes the bridge reads (and their relations' ranges).
+namespace edm4eic {
+struct TrackData {
+   int32_t type = 0;
+   edm4hep::Vector3f position, momentum;
+   float time = 0, timeError = 0, charge = 0, chi2 = 0;
+   uint32_t ndf = 0;
+   int32_t pdg = 0;
+   uint32_t measurements_begin = 0, measurements_end = 0;
+};
+struct ClusterData {
+   int32_t type = 0;
+   float energy = 0, energyError = 0, time = 0, timeError = 0;
+   uint32_t nhits = 0;
+   edm4hep::Vector3f position;
+   uint32_t clusters_begin = 0, clusters_end = 0, hits_begin = 0, hits_end = 0;
+};
+struct ReconstructedParticleData {
+   int32_t type = 0;
+   float energy = 0;
+   edm4hep::Vector3f momentum, referencePoint;
+   float charge = 0, mass = 0, goodnessOfPID = 0;
+   int32_t PDG = 0;
+   uint32_t clusters_begin = 0, clusters_end = 0, tracks_begin = 0, tracks_end = 0, particles_begin = 0, particles_end = 0;
+};
+} // namespace edm4eic
+
 #ifdef __ROOTCLING__
 #pragma link C++ class podio::ObjectID+;
 #pragma link C++ class std::vector<podio::ObjectID>+;
@@ -120,6 +153,12 @@ struct CaloRawHitSimHitLinkData { float weight = 1; };
 #pragma link C++ class std::vector<myexp::CaloRawHitSimHitLinkData>+;
 #pragma link C++ class myexp::WireHitData+;
 #pragma link C++ class std::vector<myexp::WireHitData>+;
+#pragma link C++ class edm4eic::TrackData+;
+#pragma link C++ class std::vector<edm4eic::TrackData>+;
+#pragma link C++ class edm4eic::ClusterData+;
+#pragma link C++ class std::vector<edm4eic::ClusterData>+;
+#pragma link C++ class edm4eic::ReconstructedParticleData+;
+#pragma link C++ class std::vector<edm4eic::ReconstructedParticleData>+;
 #endif
 
 namespace {
@@ -170,6 +209,10 @@ struct Event {
    std::vector<edm4hep::EventHeaderData> labels, hitLabels;
    std::vector<double> labelWeights, hitLabelWeights;
    std::vector<podio::ObjectID> hitLabelHit;
+   std::vector<edm4eic::TrackData> recoTracks;
+   std::vector<edm4eic::ClusterData> recoClusters;
+   std::vector<edm4eic::ReconstructedParticleData> recoParticles;
+   std::vector<podio::ObjectID> recoParticleTracks, recoParticleClusters;
 };
 
 // An element of numbers kept in a vector member: its range there.
@@ -194,7 +237,7 @@ void Along(double s, double &x, double &y, double &z, double &phi)
 
 std::vector<Event> Make()
 {
-   std::vector<Event> events(2);
+   std::vector<Event> events(3);
    const uint32_t mc = Id("MCParticles"), siHits = Id("VXDCollection"), siTracks = Id("SiTracks");
    {
       Event &e = events[0];
@@ -290,6 +333,43 @@ std::vector<Event> Make()
       e.caloLinkFrom.push_back({0, raw});
       e.caloLinkTo.push_back({0, sim});
    }
+   {
+      Event &e = events[2];
+      e.header.push_back({9, 42, 1700000002, 1.0});
+      edm4hep::MCParticleData pion;
+      pion.PDG = 211; pion.generatorStatus = 1; pion.charge = 1; pion.mass = 0.13957039; pion.momentum = {1.0, 0.0, 0.5};
+      e.particles.push_back(pion);
+      edm4hep::SimTrackerHitData h;
+      h.cellID = 7; h.eDep = 1e-4f; h.time = 1.0f; h.position = {30, 0, 15};
+      e.hits.push_back(h);
+      e.hitParticle.push_back({0, mc});
+      // a track no detector timed (a reconstruction gives it 0 ± 2000 ns), and one timed
+      edm4eic::TrackData untimed;
+      untimed.type = 1; untimed.momentum = {1.0f, 0.0f, 0.5f}; untimed.charge = 1; untimed.chi2 = 2; untimed.ndf = 3; untimed.pdg = 211;
+      untimed.time = 0; untimed.timeError = 2000;
+      edm4eic::TrackData timed = untimed;
+      timed.momentum = {0.0f, 1.0f, -0.5f}; timed.time = 4; timed.timeError = 0.025f;
+      e.recoTracks = {untimed, timed};
+      // a cluster whose time is a calorimeter's, long after the collision
+      edm4eic::ClusterData late;
+      late.energy = 0.8f; late.time = 250; late.timeError = 1; late.nhits = 5; late.position = {1500, 0, 750};
+      e.recoClusters.push_back(late);
+      const uint32_t tracks = Id("Tracks"), clusters = Id("Clusters");
+      auto particle = [&](int pdg, edm4hep::Vector3f momentum, std::vector<int> ofTracks, std::vector<int> ofClusters) {
+         edm4eic::ReconstructedParticleData p;
+         p.PDG = pdg; p.charge = 1; p.mass = 0.13957039f; p.momentum = momentum;
+         p.tracks_begin = uint32_t(e.recoParticleTracks.size());
+         for (int t : ofTracks) e.recoParticleTracks.push_back({t, tracks});
+         p.tracks_end = uint32_t(e.recoParticleTracks.size());
+         p.clusters_begin = uint32_t(e.recoParticleClusters.size());
+         for (int c : ofClusters) e.recoParticleClusters.push_back({c, clusters});
+         p.clusters_end = uint32_t(e.recoParticleClusters.size());
+         e.recoParticles.push_back(p);
+      };
+      particle(211, {1.0f, 0.0f, 0.5f}, {0}, {0}); // the untimed track and the late cluster
+      particle(211, {0.0f, 1.0f, -0.5f}, {1}, {}); // the timed track
+      particle(211, {1.0f, 0.0f, 0.5f}, {}, {0});  // the cluster alone
+   }
    return events;
 }
 
@@ -330,6 +410,11 @@ void podio_sample(const char *directory)
       tree.Branch("HitLabels", &e.hitLabels, 32000, 99);
       tree.Branch("_HitLabels_hit", &e.hitLabelHit, 32000, 99);
       tree.Branch("_HitLabels_weights", &e.hitLabelWeights, 32000, 99);
+      tree.Branch("Tracks", &e.recoTracks, 32000, 99);
+      tree.Branch("Clusters", &e.recoClusters, 32000, 99);
+      tree.Branch("ReconstructedParticles", &e.recoParticles, 32000, 99);
+      tree.Branch("_ReconstructedParticles_tracks", &e.recoParticleTracks, 32000, 99);
+      tree.Branch("_ReconstructedParticles_clusters", &e.recoParticleClusters, 32000, 99);
       for (const Event &one : events) {
          e = one;
          tree.Fill();
@@ -365,6 +450,11 @@ void podio_sample(const char *directory)
       auto hitLabels = model->MakeField<std::vector<edm4hep::EventHeaderData>>("HitLabels");
       auto hitLabelHit = model->MakeField<std::vector<podio::ObjectID>>("_HitLabels_hit");
       auto hitLabelWeights = model->MakeField<std::vector<double>>("_HitLabels_weights");
+      auto recoTracks = model->MakeField<std::vector<edm4eic::TrackData>>("Tracks");
+      auto recoClusters = model->MakeField<std::vector<edm4eic::ClusterData>>("Clusters");
+      auto recoParticles = model->MakeField<std::vector<edm4eic::ReconstructedParticleData>>("ReconstructedParticles");
+      auto recoParticleTracks = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticles_tracks");
+      auto recoParticleClusters = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticles_clusters");
       auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", dir + "/podio_sample.rntuple.root");
       for (const Event &one : events) {
          *header = one.header; *particles = one.particles; *parents = one.parents; *daughters = one.daughters;
@@ -373,7 +463,8 @@ void podio_sample(const char *directory)
          *wireHitParticle = one.wireHitParticle; *rawHits = one.rawHits; *caloHits = one.caloHits; *caloRawHit = one.caloRawHit;
          *simCaloHits = one.simCaloHits; *caloLinks = one.caloLinks; *caloLinkFrom = one.caloLinkFrom; *caloLinkTo = one.caloLinkTo;
          *labels = one.labels; *labelWeights = one.labelWeights; *hitLabels = one.hitLabels; *hitLabelHit = one.hitLabelHit;
-         *hitLabelWeights = one.hitLabelWeights;
+         *hitLabelWeights = one.hitLabelWeights; *recoTracks = one.recoTracks; *recoClusters = one.recoClusters;
+         *recoParticles = one.recoParticles; *recoParticleTracks = one.recoParticleTracks; *recoParticleClusters = one.recoParticleClusters;
          writer->Fill();
       }
    }

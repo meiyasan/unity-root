@@ -12,7 +12,7 @@ using Debug = UnityEngine.Debug;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// Events written as an EDM4hep file (podio's TTree layout, as npsim writes it) by the ROOT bridge
+    /// Events written as an EDM4hep file (podio's TTree layout, as ddsim writes it) by the ROOT bridge
     /// (<c>root-bridge write-podio</c>): what the particle gun fired and Geant4 simulated here, for an
     /// experiment's own programs (its reconstruction) and for any EDM4hep reader. Each event's primaries
     /// are written once (<see cref="EventMerge.FoldPrimaries"/>); the background merged into an event is not

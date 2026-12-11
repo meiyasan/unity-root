@@ -192,7 +192,7 @@ namespace RootView.Tests
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             List<Event> events = ReadAll(TreeSample, out _, "--bz", "2");
-            Assert.That(events.Count, Is.EqualTo(2));
+            Assert.That(events.Count, Is.EqualTo(3));
             Event e = events[0];
             Assert.That(e.Particles.Count, Is.EqualTo(2));
             Assert.That(e.Particles.Parent[1], Is.EqualTo(0), "the photon's parent, through MCParticles' own relation");
@@ -323,6 +323,42 @@ namespace RootView.Tests
                 Assert.That(e.BackgroundParticles, Is.EqualTo(4), file);
                 Assert.That(code.Name(truth.Origins[6]), Is.EqualTo("second"), file);
                 Assert.That(truth.HasProcess, Is.False, file + ": no class of process in this scheme");
+            }
+        }
+
+        [Test]
+        public void AReconstructedParticleHasItsTimedTracksTimeAndNeverItsClusters()
+        {
+            Toolchain.AskBridgeAgain();
+            Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
+            Assume.That(Toolchain.BridgeHas("podioUnmeasuredTimes"), "this bridge does not tell an unmeasured time");
+            string why = MakeSamples();
+            Assume.That(why, Is.Null, why);
+            var files = new List<string> { TreeSample };
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
+            foreach (string file in files)
+            {
+                // entry 2: particle 0 of the untimed track and the cluster timed at 250 ns, 1 of the track timed at 4 ns, 2 of the cluster alone
+                Event e = ReadAll(file, out _)[2];
+                var reconstructed = new int[3];
+                int found = 0;
+                for (int i = 0; i < e.Particles.Count; i++)
+                    if (e.CollectionName(ItemKind.Particle, i) == "ReconstructedParticles") { reconstructed[e.Particles.Id[i]] = i; found++; }
+                Assert.That(found, Is.EqualTo(3), file);
+                int untimed = reconstructed[0], timed = reconstructed[1], clusterAlone = reconstructed[2];
+                Assert.That(e.Particles.Time[untimed], Is.NaN, file + ": its track was not timed, and its cluster's time is not when it was made");
+                Assert.That(e.Particles.Time[timed], Is.EqualTo(4.0).Within(1e-6), file + ": its timed track's");
+                Assert.That(e.Particles.Time[clusterAlone], Is.NaN, file + ": a cluster's time is never taken for it");
+                Assert.That(e.Clusters.Count, Is.EqualTo(1), file);
+                Assert.That(e.Clusters.Time[0], Is.EqualTo(250.0).Within(1e-4), file + ": the cluster keeps its own");
+
+                // placed with the collision: at the impact (the pion's hit, at 1 ns), not 250 ns after it
+                double impact = EventFilter.ImpactTime(e);
+                Assert.That(impact, Is.EqualTo(1.0).Within(1e-6), file);
+                Event placed = Paths.Placed(e);
+                Assert.That(placed.Particles.Time[untimed], Is.EqualTo(impact).Within(1e-9), file);
+                Assert.That(placed.Particles.Time[clusterAlone], Is.EqualTo(impact).Within(1e-9), file);
+                Assert.That(placed.Particles.Time[timed], Is.EqualTo(4.0).Within(1e-6), file + ": a measured time is kept");
             }
         }
 

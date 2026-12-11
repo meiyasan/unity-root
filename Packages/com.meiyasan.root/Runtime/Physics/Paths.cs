@@ -11,7 +11,9 @@ namespace RootView.Physics
     /// that it arrives there without a corner; a neutral one goes straight to its end point. So the path ends where the simulation says, and bends as the field says — the
     /// "pinned by its end" path of the plan; true scattering and energy loss need the file's own
     /// steps, which these files do not keep. The generator's documentation and decayed particles
-    /// (not final state) are not drawn. Particles that have points already keep them.
+    /// (not final state) are not drawn, nor the generator's particles of what was merged into the event
+    /// from other sources (background): what the simulation made of them is. Particles that have points
+    /// already keep them.
     ///
     /// A reconstructed track that comes as one point and its momentum (edm4eic::Track: the fit at the
     /// vertex) is followed through the field from there, and drawn as far as the last of the event's
@@ -55,11 +57,11 @@ namespace RootView.Physics
         /// <summary>
         /// The event with what its reconstruction holds no time for placed with its collision, at its impact
         /// (<see cref="EventFilter.ImpactTime"/>, which never takes a reconstruction's time): a reconstructed
-        /// particle the reader gives no time (EDM4eic's and EDM4hep's hold none; one whose track or cluster was
-        /// timed has theirs) starts at the impact, and a point of a reconstructed track the reader gives no time
-        /// (a fit that no detector timed: EICrecon's are 0 ± 2 µs) is reached as long after it as a pion of its
-        /// momentum takes to fly the track's path length to it. So neither starts the clock at 0 nor draws a path
-        /// long before the hits it explains. The event itself when nothing of it lacks a time.
+        /// particle the reader gives no time (EDM4eic's and EDM4hep's hold none; one whose track was timed has
+        /// its track's) starts at the impact, and a point of a reconstructed track the reader gives no time (a
+        /// fit that no detector timed, which a reconstruction may give 0 ± 2 µs) is reached as long after it as a
+        /// pion of its momentum takes to fly the track's path length to it. So neither starts the clock at 0 nor
+        /// draws a path long before the hits it explains. The event itself when nothing of it lacks a time.
         /// </summary>
         public static Event Placed(Event e)
         {
@@ -85,7 +87,9 @@ namespace RootView.Physics
 
         // A path for each particle that has none: those with points of their own (a simulation's steps)
         // keep them — an event that is the generator's particles from a file and a Geant4 run of a few of
-        // them has both kinds.
+        // them has both kinds. The generator's particles of a source merged into the event (background) get
+        // none, final state or not, as they give no beams: the background is drawn by what the simulation
+        // made of it (a frame of time holds some thousands of its photons that no detector saw).
         private static Event FillParticles(Event e, IField field, out int traced)
         {
             traced = 0;
@@ -102,7 +106,8 @@ namespace RootView.Physics
             for (int i = 0; i < p.Count; i++)
             {
                 bool final = p.Stage[i] == Stage.Simulation || p.Status[i] == ParticleStatus.Primary;
-                if (!final || p.Stage[i] == Stage.Reconstruction || hasPath[i]) continue;
+                bool merged = p.Stage[i] == Stage.Generator && p.Source[i] > 0;
+                if (!final || merged || p.Stage[i] == Stage.Reconstruction || hasPath[i]) continue;
                 run.Clear();
                 var owner = new ItemRef(ItemKind.Particle, i);
                 string collection = e.CollectionName(ItemKind.Particle, i);

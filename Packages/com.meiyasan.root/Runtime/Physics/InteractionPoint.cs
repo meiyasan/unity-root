@@ -10,23 +10,34 @@ namespace RootView.Physics
     public static class InteractionPoint
     {
         /// <summary>
-        /// The vertex of the earliest primary of an event, in the detector's frame (cm); of its
-        /// earliest particle of any kind if none is marked primary. What was merged into the event
-        /// from another source (background) is not its primary. False for an event without
-        /// particles, which has no such point.
+        /// Where an event's collision happens, in the detector's frame (cm): the vertex of the own primary its impact is
+        /// the start of (<see cref="FrameCollisions.ImpactPrimary"/>: of a frame of several collisions, the candidate's,
+        /// <see cref="EventFilter.ImpactTime"/>); else of its earliest primary, or of its earliest particle of any kind if
+        /// none is marked primary, one that is not the reconstruction's before one that is at the same time (a
+        /// reconstruction placed at the impact has no vertex of its own to give). What was merged into the event from
+        /// another source (background) is not its primary. False for an event without particles, which has no such point.
         /// </summary>
         public static bool TryFind(Event source, out Vec3 point)
         {
             point = default;
             if (source == null) return false;
             ParticleTable particles = source.Particles;
+            if (particles.Count == 0) return false;
+            int own = FrameCollisions.Of(source).ImpactPrimary;
+            if (own >= 0 && own < particles.Count)
+            {
+                point = particles.Vertex[own];
+                return true;
+            }
             int found = -1;
             bool foundPrimary = false;
             for (int i = 0; i < particles.Count; i++)
             {
                 bool primary = particles.Status[i] == ParticleStatus.Primary && !particles.IsBackground(i);
                 if (foundPrimary && !primary) continue;
-                if (found < 0 || (primary && !foundPrimary) || particles.Time[i] < particles.Time[found])
+                bool earlier = found >= 0 && (particles.Time[i] < particles.Time[found]
+                                              || (particles.Time[i] == particles.Time[found] && particles.Stage[found] == Stage.Reconstruction && particles.Stage[i] != Stage.Reconstruction));
+                if (found < 0 || (primary && !foundPrimary) || earlier)
                 {
                     found = i;
                     foundPrimary = primary;

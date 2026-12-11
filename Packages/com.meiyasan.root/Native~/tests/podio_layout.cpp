@@ -1,5 +1,5 @@
 // The EDM4hep mirror (dict/EDM4hepData.h) against what podio writes: each class at the version and
-// with the checksum a file npsim wrote holds (podio 1.9.0, EDM4hep 1.1.1). A mirror that drifts from
+// with the checksum a file ddsim wrote holds (podio 1.9.0, EDM4hep 1.1.1). A mirror that drifts from
 // them would write files podio reads only with warnings, or misreads. With ROOTVIEW_PODIO_REFERENCE
 // set to such a file, its own streamer infos are compared too.
 #include <TClass.h>

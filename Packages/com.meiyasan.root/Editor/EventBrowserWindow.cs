@@ -16,9 +16,10 @@ namespace RootView.EditorTools
     /// The ROOT Viewer's Particles &amp; hits section shows these tables (<see cref="DrawContent"/>):
     /// the particles' everyday columns, and every column once the section is expanded. Events are
     /// read and fired at the Viewer's top, and filtered in its Filter section. A particle the filter
-    /// or the legend leaves out of the scene is listed greyed, or not listed with Drawn only.
+    /// or the legend leaves out of the scene is listed greyed, or not listed with Drawn only. (A
+    /// <see cref="HostedPage"/>, not a window, whatever its name says.)
     /// </summary>
-    public sealed class EventBrowserWindow : EditorWindow
+    public sealed class EventBrowserWindow : HostedPage
     {
         // Words capitalised, symbols as physics writes them.
         private static readonly string[] Columns = { "#", "Particle", "PDG", "q", "p", "pT", "eta", "phi", "t", "Hits" };
@@ -92,7 +93,6 @@ namespace RootView.EditorTools
         private Vector2 scroll, detailScroll;
         [SerializeField] private int sortBy;
         [SerializeField] private bool descending;
-        [SerializeField] private int tab;
         private long builtFor = -1;
         private Physics.Event builtOf; // the event the order and the hit counts are of
         private int[] order = Array.Empty<int>(), hitCount = Array.Empty<int>();
@@ -110,8 +110,6 @@ namespace RootView.EditorTools
         /// <summary>The ROOT Viewer, on its Particles &amp; hits section: the tables are a part of it.</summary>
         public static void ShowWindow() => RootWindow.OpenTable(false);
 
-        private void OnInspectorUpdate() => Repaint();
-
         private static string NameOf(int code)
         {
             ParticleInfo info = EventTools.Particle(code);
@@ -124,15 +122,6 @@ namespace RootView.EditorTools
         // that opens the details between them made Unity abort the window ("Invalid GUILayout state").
         private Physics.Event laidOut;
         private int rowsFirst, rowsLast, laidOutPick = -1;
-
-        private static readonly GUIContent[] TableNames = { new GUIContent("Particles", "The particles of the event shown."), new GUIContent("Hits", "The hits of the event shown, by collection.") };
-
-        // On its own (an instance a saved layout kept from before the tables joined the ROOT Viewer): the same two tables.
-        private void OnGUI()
-        {
-            tab = PanelStyle.Segmented(Mathf.Clamp(tab, 0, 1), TableNames);
-            DrawContent(tab == 0 ? Table.Particles : Table.Hits);
-        }
 
         public enum Table { Particles, Hits }
 
@@ -260,7 +249,7 @@ namespace RootView.EditorTools
             if (UnityEngine.Event.current.type == EventType.Layout)
             {
                 rowsFirst = Mathf.Max(0, (int)(scroll.y / rowHeight) - 2);
-                rowsLast = Mathf.Min(rows.Count, rowsFirst + (int)((tall > 0 ? tall : position.height) / rowHeight) + 6);
+                rowsLast = Mathf.Min(rows.Count, rowsFirst + (int)((tall > 0 ? tall : 600f) / rowHeight) + 6);
             }
             int first = Mathf.Min(rowsFirst, rows.Count), last = Mathf.Min(rowsLast, rows.Count);
             GUILayout.Space(first * rowHeight);
@@ -321,7 +310,7 @@ namespace RootView.EditorTools
 
             PanelStyle.Note($"{particles.Count:N0} particles" + (current.HasBackground ? $" ({current.BackgroundParticles:N0} background)" : "") + (filtering ? $", {byFilter:N0} shown by the filter" : "") + $"; {current.Hits.Count:N0} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns.",
                 "Units: GeV/c, rad, ns. " + (listedDrawnOnly ? "Drawn only: what the filter (" + Where.ViewerFilter + ") or the legend leaves out is not listed." : "Greyed: left out by the filter (" + Where.ViewerFilter + ") or the legend.")
-                + (current.HasBackground ? " A square in the background's colour: merged into the event from another source." : ""));
+                + (current.HasBackground ? " A square in the background's colour: merged into the event from another source, or made by the simulation of something the file does not hold." : ""));
             if (laidOutPick >= 0 && laidOutPick < particles.Count) Details(current, laidOutPick);
         }
 
@@ -385,7 +374,7 @@ namespace RootView.EditorTools
             PanelStyle.Header($"Particle {index}: {NameOf(p.Pdg[index])}" + (info != null && !string.IsNullOrEmpty(info.Class) ? $"  ({info.Class})" : ""), "The particle picked in the list or in the scene; a click on it again lets it go.");
             detailScroll = EditorGUILayout.BeginScrollView(detailScroll, GUILayout.Height(150));
             string stage = $"{p.Stage[index]}, {p.Status[index]}; collection {current.CollectionName(ItemKind.Particle, index)}" + (p.Parent[index] >= 0 ? $"; parent {p.Parent[index]}" : "");
-            if (p.Source[index] > 0) stage += $"; background (source {p.Source[index]})";
+            if (p.Source[index] > 0) stage += p.Source[index] == Truth.NoCollision ? "; of no collision the file names (its ancestry cut off)" : $"; background (source {p.Source[index]})";
             PanelStyle.ValueRow("Stage, status", stage);
             var values = new List<string>();
             foreach (Quantity quantity in Quantities.For(ItemKind.Particle))

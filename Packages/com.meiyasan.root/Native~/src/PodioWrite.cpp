@@ -1,8 +1,8 @@
 // root-bridge write-podio FILE.rve --out FILE.edm4hep.root [--beams NAME,...]
 //
-// RootView's events written as an EDM4hep file, in podio's TTree layout, as npsim and ddsim write
-// theirs: what an experiment's reconstruction, k4run, podio's and EDM4hep's own readers, and this
-// bridge's `podio`, read.
+// RootView's events written as an EDM4hep file, in podio's TTree layout, as ddsim and the simulations
+// built on it write theirs: what an experiment's reconstruction, k4run, podio's and EDM4hep's own
+// readers, and this bridge's `podio`, read.
 // Generic: any file of RootView's events (EventIO.cs) is written the same way, whatever made it.
 //
 // ROOT writes a vector of a class only through that class's dictionary. The dictionary of the classes
@@ -60,7 +60,8 @@ namespace {
 
 constexpr double kMm = 10.0; // cm to mm
 // What these files say of the podio and EDM4hep that wrote them, and each collection's schema version:
-// as npsim's own (podio 1.9.0, EDM4hep 1.1.1), which tests/podio_layout.cpp holds the mirror to.
+// as a simulation built on ddsim writes them (podio 1.9.0, EDM4hep 1.1.1), which tests/podio_layout.cpp
+// holds the mirror to.
 constexpr unsigned short kPodio[3] = {1, 9, 0}, kEDM4hep[3] = {1, 1, 1};
 constexpr unsigned int kSchemaVersion = 6;
 // EDM4hep's MCParticle: helicity unset; simulatorStatus bit "created in the simulation".
@@ -393,7 +394,7 @@ int CmdWritePodio(const Args &args)
       if (tree->Fill() < 0) Fail("ROOT could not write event " + std::to_string(e) + ".");
    }
 
-   // runs and metadata: their parameters alone, one entry each, as npsim writes them
+   // runs and metadata: their parameters alone, one entry each, as ddsim writes them
    Parameters runParameters, metaParameters;
    auto *runs = new TTree("runs", "runs data tree");
    runParameters.Branches(*runs);

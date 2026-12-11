@@ -91,8 +91,28 @@ namespace RootView.Physics
         public readonly Dictionary<ItemKey, int> Slots = new Dictionary<ItemKey, int>();
         /// <summary>The collision each hit truly belongs to, as the reconstruction's file says it (<see cref="VerdictLayout.TruthCollection"/>): 0 none of the event's, 1, 2, 3…; a hit not in it, not known.</summary>
         public readonly Dictionary<ItemKey, int> TrueSlots = new Dictionary<ItemKey, int>();
+        /// <summary>
+        /// What does not add up in numbers read in the order of the hits (<see cref="VerdictLayout.SegmentationHits"/>):
+        /// "Segmentation: 7 numbers for 5 hits in order, 2 left over"; empty when there is one number for
+        /// each hit, or the numbers relate to their hits. They are read one for each hit as far as both go, so
+        /// a hit collection the file lacks (or that was not read) puts every number after it on another hit.
+        /// </summary>
+        public string Mismatch = string.Empty;
 
+        /// <summary>
+        /// Raised once for each file (<see cref="EventHeader.Source"/>) whose numbers in the order of the hits
+        /// do not add up (<see cref="Mismatch"/>), the first time a verdict on one of its events finds it: what
+        /// was found, and where. The physics assembly cannot log; the editor or player that can says it.
+        /// </summary>
+        public static event Action<string> Mismatched;
+
+        // The files whose mismatch was said, each with the hit collections it was read against (a layout
+        // that names other collections is said again).
+        private static readonly HashSet<string> mismatchSaid = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>Whether the reconstruction's file gave a class for the event.</summary>
         public bool HasClass => Class.Length > 0;
+        /// <summary>Whether the file says which collision hits were put in.</summary>
         public bool HasSegmentation => Slots.Count > 0;
         /// <summary>Whether the file says the true collision of hits too, to hold the segmentation against.</summary>
         public bool HasTrueSlots => TrueSlots.Count > 0;
@@ -115,7 +135,11 @@ namespace RootView.Physics
             return last = Of(e, Layout);
         }
 
-        /// <summary>The verdict on an event with a layout; null if there is none (no class and no segmentation: a truth alone is no verdict).</summary>
+        /// <summary>
+        /// The verdict on an event with a layout; null if there is none (no class and no segmentation: a truth
+        /// alone is no verdict). Numbers in the order of the hits that are not one for each hit are said once for
+        /// the event's file (<see cref="Mismatched"/>).
+        /// </summary>
         public static Verdict Of(Event e, VerdictLayout layout)
         {
             EventValues values = e?.Header.Values;
@@ -123,9 +147,24 @@ namespace RootView.Physics
             var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
             ReadClass(values, layout, verdict);
             List<ItemKey> inOrder = null; // the hits of SegmentationHits in order, found once for both
-            ReadSlots(e, values, layout, layout.SegmentationCollection, layout.SlotField, verdict.Slots, ref inOrder);
-            ReadSlots(e, values, layout, layout.TruthCollection, layout.TruthSlotField, verdict.TrueSlots, ref inOrder);
-            return verdict.HasClass || verdict.HasSegmentation ? verdict : null;
+            string segmentation = ReadSlots(e, values, layout, layout.SegmentationCollection, layout.SlotField, verdict.Slots, ref inOrder);
+            string truth = ReadSlots(e, values, layout, layout.TruthCollection, layout.TruthSlotField, verdict.TrueSlots, ref inOrder);
+            verdict.Mismatch = segmentation.Length > 0 && truth.Length > 0 ? segmentation + "; " + truth : segmentation + truth;
+            if (!verdict.HasClass && !verdict.HasSegmentation) return null;
+            if (verdict.Mismatch.Length > 0) SayMismatch(e, layout, verdict.Mismatch);
+            return verdict;
+        }
+
+        // Says a mismatch, once for each file and the hit collections it was read against.
+        private static void SayMismatch(Event e, VerdictLayout layout, string mismatch)
+        {
+            string file = string.IsNullOrEmpty(e.Header.Source) ? "an event without a file" : e.Header.Source;
+            string collections = string.Join(", ", layout.SegmentationHits);
+            lock (mismatchSaid)
+                if (!mismatchSaid.Add(file + "\n" + collections)) return;
+            Mismatched?.Invoke(string.Format(CultureInfo.InvariantCulture,
+                "{0} (entry {1}): {2}. Numbers that relate to no hit are read one for each hit of {3}, in that order, as far as both go: a hit collection the file lacks, or that was not read, puts every number after it on another hit. Said once for the file.",
+                file, e.Header.Entry, mismatch, collections));
         }
 
         /// <summary>
@@ -209,9 +248,10 @@ namespace RootView.Physics
 
         // Each hit's collision number from a collection (the segmentation's, or the truth's): by the hit each
         // element relates to; or, numbers that relate to no hit, one for each hit of SegmentationHits in order.
-        private static void ReadSlots(Event e, EventValues values, VerdictLayout layout, string collection, string field, Dictionary<ItemKey, int> into, ref List<ItemKey> inOrder)
+        // What does not add up in the second form ("Segmentation: 7 numbers for 5 hits in order, 2 left over"), else empty.
+        private static string ReadSlots(Event e, EventValues values, VerdictLayout layout, string collection, string field, Dictionary<ItemKey, int> into, ref List<ItemKey> inOrder)
         {
-            if (string.IsNullOrEmpty(collection) || !values.Has(collection)) return;
+            if (string.IsNullOrEmpty(collection) || !values.Has(collection)) return string.Empty;
             ValueColumn slots = values.Find(collection, field ?? string.Empty);
             if (slots == null && string.IsNullOrEmpty(field))
             {
@@ -219,24 +259,31 @@ namespace RootView.Physics
                 foreach (ValueColumn c in values.Columns)
                     if (string.Equals(c.Collection, collection, StringComparison.Ordinal))
                     {
-                        if (slots != null) return;
+                        if (slots != null) return string.Empty;
                         slots = c;
                     }
             }
-            if (slots == null) return;
+            if (slots == null) return string.Empty;
             if (slots.Of.Length == slots.Values.Length && slots.Of.Length > 0)
             {
                 for (int i = 0; i < slots.Values.Length; i++)
                     if (slots.Of[i].IsValid && Held(slots.Values[i], out int slot)) into[slots.Of[i]] = slot;
-                return;
+                return string.Empty;
             }
             // numbers that relate to no hit: one for each hit of the named collections, in their order
-            if (layout.SegmentationHits == null || layout.SegmentationHits.Length == 0) return;
+            if (layout.SegmentationHits == null || layout.SegmentationHits.Length == 0) return string.Empty;
             if (inOrder == null) inOrder = HitsInOrder(e, layout.SegmentationHits);
             int count = Math.Min(inOrder.Count, slots.Values.Length);
             for (int i = 0; i < count; i++)
                 if (Held(slots.Values[i], out int slot)) into[inOrder[i]] = slot;
+            int numbers = slots.Values.Length, hits = inOrder.Count;
+            if (numbers == hits) return string.Empty;
+            return collection + ": " + Counted(numbers, "number") + " for " + Counted(hits, "hit") + " in order, "
+                + (numbers > hits ? (numbers - hits).ToString("N0", CultureInfo.InvariantCulture) + " left over" : Counted(hits - numbers, "hit") + " without one");
         }
+
+        // "1 hit", "1,203 hits".
+        private static string Counted(int n, string what) => n.ToString("N0", CultureInfo.InvariantCulture) + " " + what + (n == 1 ? string.Empty : "s");
 
         // The hits of some collections, collection by collection in the order named, each one's by their number in it.
         private static List<ItemKey> HitsInOrder(Event e, string[] collections)

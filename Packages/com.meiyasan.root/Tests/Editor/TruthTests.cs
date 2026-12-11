@@ -9,7 +9,8 @@ namespace RootView.Tests
     /// The ground truth an experiment writes into its particles' generator statuses: the process and the
     /// collision of each particle, the background's bands (below the first class, where a scheme starts its
     /// classes above them), recovered when the status went through a 16-bit field; the event's processes, its
-    /// background, and its hits' collisions.
+    /// background, and its hits' collisions; and what the simulation made of something the file does not hold,
+    /// of no collision it names.
     /// </summary>
     public sealed class TruthTests
     {
@@ -182,11 +183,77 @@ namespace RootView.Tests
             Assert.That(Truth.Of(Frame(201), code).Line, Is.EqualTo("Process: beta"));
         }
 
+        // Particles with the statuses a file gives them, each with its parent's index (status 0: what the
+        // simulation made), and a hit of each.
+        private static Event WithStatuses(params (int Status, int Parent)[] particles)
+        {
+            var b = new EventBuilder();
+            var of = new ItemKey[particles.Length];
+            var values = new double[particles.Length];
+            for (int i = 0; i < particles.Length; i++)
+            {
+                bool generated = particles[i].Status != 0;
+                b.Add(new Particle
+                {
+                    Stage = generated ? Stage.Generator : Stage.Simulation, Collection = "MCParticles", Id = i, Pdg = generated ? 211 : 11, Charge = 1,
+                    Status = generated ? ParticleStatus.Primary : ParticleStatus.Secondary, Momentum = new Vec3(1, 0, 0), Time = i, Parent = particles[i].Parent,
+                });
+                b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerHits", Id = i, Position = new Vec3(10, i, 0), Energy = 1e-4, Particle = i });
+                of[i] = new ItemKey(ItemKind.Particle, "MCParticles", i);
+                values[i] = particles[i].Status;
+            }
+            b.Header = new EventHeader { Source = "frame.root", Values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "MCParticles", Field = Truth.StatusField, Values = values, Of = of } }) };
+            return b.Build();
+        }
+
+        [Test]
+        public void WhatTheSimulationMadeOfWhatTheFileDoesNotHoldIsOfNoCollision()
+        {
+            // A frame: collision 1's particle and what the simulation made of it; the background's likewise; a line of
+            // what the simulation made whose first has no parent (a frame keeps what was made in its time, not always
+            // what made it), listed after its children as a file may, and a second child of it; and a particle whose
+            // status says no process, with its child.
+            Event e = WithStatuses((10101, -1), (0, 0), (11, -1), (0, 2), (0, 5), (0, 6), (0, -1), (0, 5), (1, -1), (0, 8));
+            Truth truth = Truth.Of(e, Small());
+            Assert.That(truth.Processes, Is.EqualTo(new[] { "alpha" }));
+            const byte none = Truth.NoCollision;
+            Assert.That(e.Particles.Source.ToArray(), Is.EqualTo(new byte[] { 0, 0, 1, 1, none, none, none, none, 0, 0 }),
+                "the line without an ancestor that has a status is of no collision the file names; a status that names no process is still an ancestor");
+            Assert.That(truth.CutOff, Is.EqualTo(4));
+            Assert.That(truth.Slots, Is.EqualTo(new[] { 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 }), "none of it is the collision's");
+            Assert.That(truth.SlotOfHit(e, 7), Is.EqualTo(0), "nor are its hits");
+            Assert.That(truth.Origins[6].Known, Is.False, "and no band of background names it");
+            Assert.That(e.Particles.IsBackground(4) && e.Particles.IsBackground(7), Is.True, "drawn as the background is, and hidden with it");
+            Assert.That(e.BackgroundParticles, Is.EqualTo(6), "counted with the background, out of the collision's counts");
+            Assert.That(e.Particles.Status.ToArray(), Is.EqualTo(new[]
+            {
+                ParticleStatus.Primary, ParticleStatus.Secondary, ParticleStatus.Primary, ParticleStatus.Secondary, ParticleStatus.Secondary,
+                ParticleStatus.Secondary, ParticleStatus.Secondary, ParticleStatus.Secondary, ParticleStatus.Primary, ParticleStatus.Secondary,
+            }), "what each is stays as read");
+
+            // processes said without a background: the same
+            e = WithStatuses((10101, -1), (0, -1));
+            Assert.That(Truth.Of(e, Small()).CutOff, Is.EqualTo(1));
+            Assert.That(e.Particles.Source.ToArray(), Is.EqualTo(new byte[] { 0, none }));
+
+            // statuses that say nothing: no truth, and nothing told apart
+            e = WithStatuses((1, -1), (0, -1));
+            Assert.That(Truth.Of(e, Small()), Is.Null);
+            Assert.That(e.Particles.Source.ToArray(), Is.EqualTo(new byte[] { 0, 0 }));
+            Assert.That(e.HasBackground, Is.False);
+        }
+
         [Test]
         public void AnEventWhoseStatusesSayNothingHasNoTruth()
         {
-            Assert.That(Truth.Of(Frame(1, 2), Small()), Is.Null, "the generator's own codes");
-            Assert.That(Truth.Of(Frame(201), null), Is.Null, "no scheme");
+            Event plain = Frame(1, 2);
+            Assert.That(Truth.Of(plain, Small()), Is.Null, "the generator's own codes");
+            Assert.That(plain.Particles.Status.ToArray(), Is.EqualTo(new[] { ParticleStatus.Primary, ParticleStatus.Secondary, ParticleStatus.Primary, ParticleStatus.Secondary }),
+                "the statuses stay as read (a truth would make status 2 the generator's history)");
+            Assert.That(plain.Particles.Source.ToArray(), Is.EqualTo(new byte[4]), "and nothing is taken for background");
+            Event unread = Frame(201);
+            Assert.That(Truth.Of(unread, null), Is.Null, "no scheme");
+            Assert.That(unread.Particles.Status.ToArray(), Is.EqualTo(new[] { ParticleStatus.Primary, ParticleStatus.Secondary }), "the statuses stay as read");
             var b = new EventBuilder();
             b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Status = ParticleStatus.Primary, Parent = -1 });
             Assert.That(Truth.Of(b.Build(), Small()), Is.Null, "no statuses read");

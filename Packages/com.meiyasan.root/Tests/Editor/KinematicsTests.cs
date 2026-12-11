@@ -109,7 +109,7 @@ namespace RootView.Tests
         [Test]
         public void TheCaptionSaysWhereAnEventComesFromInShort()
         {
-            Assert.That(OutreachDisplay.SourceInShort("Collision from plain.eicrecon.root + Geant4 11.4.3 FTFP_BERT"), Is.EqualTo("plain.eicrecon.root  ·  Geant4"));
+            Assert.That(OutreachDisplay.SourceInShort("Collision from plain.reconstructed.root + Geant4 11.4.3 FTFP_BERT"), Is.EqualTo("plain.reconstructed.root  ·  Geant4"));
             Assert.That(OutreachDisplay.SourceInShort("Particle gun + Geant4 11.4.3 FTFP_BERT + reconstruction"), Is.EqualTo("Particle gun  ·  Geant4  ·  reconstruction"));
             Assert.That(OutreachDisplay.SourceInShort("Geant4 11.4.3"), Is.EqualTo("Geant4"));
             Assert.That(OutreachDisplay.SourceInShort("/Users/someone/My Project/var/pions.edm4hep.root"), Is.EqualTo("pions.edm4hep.root"));

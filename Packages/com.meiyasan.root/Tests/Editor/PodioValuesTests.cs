@@ -90,7 +90,7 @@ namespace RootView.Tests
             foreach (string file in Files())
             {
                 List<Event> events = ReadAll(file, "--values", "Labels,HitLabels,SiTracks");
-                Assert.That(events.Count, Is.EqualTo(2), file);
+                Assert.That(events.Count, Is.EqualTo(3), file);
 
                 // an event header's weights, one element's range: [class, its probability, P(fake), collisions, accepted]
                 ValueColumn weights = Column(events[0], "Labels", "weights", file);

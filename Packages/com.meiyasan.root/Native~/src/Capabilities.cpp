@@ -36,7 +36,7 @@ int CmdCapabilities(const Args &)
    features["podioSources"] = true; // podio --source-step N: the particles of sources merged into an event told apart
    features["podioStatuses"] = true; // podio --statuses: each particle's generator status as the file has it, as numbers
    features["podioValueMembers"] = true; // podio --values: a collection's vector members of numbers ("_<name>_weights") as numbers too
-   features["podioUnmeasuredTimes"] = true; // podio: a time the file does not measure (a track no detector timed, a reconstructed particle's) given as not known (NaN)
+   features["podioUnmeasuredTimes"] = true; // podio: a time the file does not measure (a track no detector timed; a reconstructed particle's, but for a timed track's) given as not known (NaN)
 
    Json commands = Json::array();
    for (const Command &command : Commands())
