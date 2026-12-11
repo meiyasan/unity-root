@@ -6,8 +6,11 @@ namespace RootView.EditorTools
 {
     /// <summary>
     /// The events before and after the one shown are made ready while the editor has nothing else to
-    /// do — what of the detector each hit and track point lies in, the costly part of showing an
-    /// event — a few milliseconds at a time, so that going to the next or the previous does not wait.
+    /// do — what of the detector each hit lies in (and each track point, while the detector is
+    /// exploded), and, with the outreach look's towers, which collections are a calorimeter's: the
+    /// costly parts of showing an event — a few milliseconds at a time, so that going to the next or
+    /// the previous does not wait, and playing events in turn does not stop at each. It runs in Play
+    /// mode as well, where the events are presented.
     /// </summary>
     [InitializeOnLoad]
     public static class EventPreload
@@ -27,7 +30,8 @@ namespace RootView.EditorTools
 
         private static void Tick()
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling) return;
+            // in Play mode too (where events are presented), but not while compiling or going in or out of it
+            if (EditorApplication.isCompiling || (EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPlaying)) return;
             var events = EventPlayer.Events;
             int at = EventPlayer.Index;
             if (at < 0 || events.Count < 2) return;
@@ -35,8 +39,9 @@ namespace RootView.EditorTools
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
                 if (renderer != null && renderer.Bundle != null) { detector = renderer; break; }
             if (detector == null) return;
-            // with the outreach look's towers shown, which collections are a calorimeter's as well
-            OutreachDisplay display = OutreachTools.Current;
+            // with the outreach look's towers shown, which collections are a calorimeter's as well (the
+            // detector's own display: none is added here, in Play mode least of all)
+            OutreachDisplay display = detector.GetComponent<OutreachDisplay>();
             OutreachLayer towers = display != null && display.On && display.Look.Towers ? display.GetComponent<OutreachLayer>() : null;
             // the next first (where playing in turn goes), then the one before; one slice a tick
             foreach (int k in new[] { (at + 1) % events.Count, (at - 1 + events.Count) % events.Count })
@@ -50,7 +55,8 @@ namespace RootView.EditorTools
                 }
                 if (towers != null && !towers.IsPrepared(e))
                 {
-                    towers.Prepare(e);
+                    // a slice of it too: deciding a large event's calorimeters at once held the editor up some 90 ms
+                    towers.Prepare(e, SliceMs);
                     return;
                 }
             }

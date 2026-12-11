@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using RootView.Geometry;
 using RootView.Physics;
 
@@ -24,6 +25,7 @@ namespace RootView.Rendering
     {
         private static Event placedFor;
         private static DetectorRenderer placedIn;
+        private static DetectorBundle placesOf; // placedIn's geometry when places were found in it
         private static Dictionary<string, string> places;
 
         // ---- boxes of volumes and grids of daughters, per bundle ----------------------------------
@@ -59,24 +61,50 @@ namespace RootView.Rendering
 
         private const int GridAbove = 24; // a volume with more daughters than this gets a grid
 
-        private static DetectorBundle indexed;
-        private static Box[] boxOf;            // each volume's box in its own frame: its shape and all below it
-        private static bool[] boxDone;
-        private static DaughterGrid[] gridOf;
-
-        private static void Index(DetectorBundle bundle)
+        // One bundle's boxes of volumes and grids of daughters, each made the first time a point needs it
+        // and only read after. An event's points are placed on every core at once (ExplodedPlaces): what is
+        // made is made under a lock and handed to the other threads whole.
+        private sealed class VolumeLookup
         {
-            if (ReferenceEquals(bundle, indexed)) return;
-            indexed = bundle;
-            boxOf = new Box[bundle.Volumes.Length];
-            boxDone = new bool[bundle.Volumes.Length];
-            gridOf = new DaughterGrid[bundle.Volumes.Length];
+            public readonly DetectorBundle Bundle;
+            public readonly Box[] Boxes; // each volume's box in its own frame: its shape and all below it
+            public readonly bool[] BoxDone;
+            public readonly DaughterGrid[] Grids;
+
+            public VolumeLookup(DetectorBundle bundle)
+            {
+                Bundle = bundle;
+                Boxes = new Box[bundle.Volumes.Length];
+                BoxDone = new bool[bundle.Volumes.Length];
+                Grids = new DaughterGrid[bundle.Volumes.Length];
+            }
+        }
+
+        private static VolumeLookup lookup;
+        private static readonly object making = new object();
+
+        private static VolumeLookup LookupOf(DetectorBundle bundle)
+        {
+            VolumeLookup l = Volatile.Read(ref lookup);
+            if (l != null && ReferenceEquals(l.Bundle, bundle)) return l;
+            lock (making)
+            {
+                if (lookup == null || !ReferenceEquals(lookup.Bundle, bundle)) Volatile.Write(ref lookup, new VolumeLookup(bundle));
+                return lookup;
+            }
         }
 
         // A volume's box in its own frame, its daughters' included (an assembly has no shape of its own).
-        private static Box BoxOf(DetectorBundle bundle, int v, int depth = 0)
+        private static Box BoxOf(VolumeLookup l, int v)
         {
-            if (boxDone[v]) return boxOf[v];
+            if (Volatile.Read(ref l.BoxDone[v])) return l.Boxes[v];
+            lock (making) return MakeBox(l, v, 0);
+        }
+
+        private static Box MakeBox(VolumeLookup l, int v, int depth)
+        {
+            if (l.BoxDone[v]) return l.Boxes[v];
+            DetectorBundle bundle = l.Bundle;
             Box box = Box.None;
             BundleVolume volume = bundle.Volumes[v];
             if (volume.Shape >= 0 && volume.Shape < bundle.Shapes.Length)
@@ -89,11 +117,11 @@ namespace RootView.Rendering
                 for (uint k = 0; k < volume.NodeCount; k++)
                 {
                     BundleNode node = bundle.Nodes[volume.FirstNode + k];
-                    Box child = BoxOf(bundle, (int)node.Volume, depth + 1);
+                    Box child = MakeBox(l, (int)node.Volume, depth + 1);
                     if (!child.Empty) AddPlaced(ref box, child, node);
                 }
-            boxOf[v] = box;
-            boxDone[v] = true;
+            l.Boxes[v] = box;
+            Volatile.Write(ref l.BoxDone[v], true);
             return box;
         }
 
@@ -107,9 +135,20 @@ namespace RootView.Rendering
             }
         }
 
-        private static DaughterGrid GridOf(DetectorBundle bundle, int v)
+        private static DaughterGrid GridOf(VolumeLookup l, int v)
         {
-            if (gridOf[v] != null) return gridOf[v];
+            DaughterGrid made = Volatile.Read(ref l.Grids[v]);
+            if (made != null) return made;
+            lock (making)
+            {
+                if (l.Grids[v] == null) Volatile.Write(ref l.Grids[v], MakeGrid(l, v));
+                return l.Grids[v];
+            }
+        }
+
+        private static DaughterGrid MakeGrid(VolumeLookup l, int v)
+        {
+            DetectorBundle bundle = l.Bundle;
             BundleVolume volume = bundle.Volumes[v];
             int n = (int)volume.NodeCount;
             var placed = new Box[n];
@@ -117,7 +156,7 @@ namespace RootView.Rendering
             for (int k = 0; k < n; k++)
             {
                 BundleNode node = bundle.Nodes[volume.FirstNode + (uint)k];
-                Box child = BoxOf(bundle, (int)node.Volume);
+                Box child = BoxOf(l, (int)node.Volume);
                 Box p = Box.None;
                 if (!child.Empty) AddPlaced(ref p, child, node);
                 placed[k] = p;
@@ -148,7 +187,7 @@ namespace RootView.Rendering
                             for (int z = z0; z <= z1; z++)
                                 grid.Cells[x + grid.Nx * (y + grid.Ny * z)].Add(k);
                 }
-            return gridOf[v] = grid;
+            return grid;
         }
 
         private static int Cell(double value, double low, double high, int n) =>
@@ -157,23 +196,25 @@ namespace RootView.Rendering
         // ---- the walk -----------------------------------------------------------------------------
 
         /// <summary>The subsystem (a daughter of the world, as <see cref="DetectorRenderer.Subsystems"/> numbers them) of the smallest volume whose box holds a point (detector frame, cm), or -1.</summary>
-        public static int SubsystemAt(DetectorRenderer detector, Vec3 at)
+        public static int SubsystemAt(DetectorRenderer detector, Vec3 at) => SubsystemAt(detector != null ? detector.Bundle : null, at);
+
+        /// <summary>The same, in a detector's bundle; several threads may ask at once.</summary>
+        public static int SubsystemAt(DetectorBundle bundle, Vec3 at)
         {
-            DetectorBundle bundle = detector != null ? detector.Bundle : null;
             if (bundle == null || bundle.Volumes == null || bundle.TopVolume < 0 || bundle.TopVolume >= bundle.Volumes.Length) return -1;
-            Index(bundle);
+            VolumeLookup l = LookupOf(bundle);
             BundleVolume world = bundle.Volumes[bundle.TopVolume];
             int best = -1;
             double bestSize = double.MaxValue;
             void Try(int k)
             {
                 BundleNode node = bundle.Nodes[world.FirstNode + (uint)k];
-                double size = Smallest(bundle, (int)node.Volume, ToDaughter(node, at), 0);
+                double size = Smallest(l, (int)node.Volume, ToDaughter(node, at), 0);
                 if (size < bestSize) { bestSize = size; best = k; }
             }
             if (world.NodeCount > GridAbove)
             {
-                List<int> near = GridOf(bundle, bundle.TopVolume).Cell(at);
+                List<int> near = GridOf(l, bundle.TopVolume).Cell(at);
                 if (near != null) foreach (int k in near) Try(k);
             }
             else for (int k = 0; k < world.NodeCount; k++) Try(k);
@@ -188,10 +229,11 @@ namespace RootView.Rendering
         }
 
         // The size of the smallest shape's box, in this volume or below it, that holds the point; +inf if none does.
-        private static double Smallest(DetectorBundle bundle, int volumeIndex, Vec3 p, int depth)
+        private static double Smallest(VolumeLookup l, int volumeIndex, Vec3 p, int depth)
         {
+            DetectorBundle bundle = l.Bundle;
             if (depth > 64 || volumeIndex < 0 || volumeIndex >= bundle.Volumes.Length) return double.PositiveInfinity;
-            if (!BoxOf(bundle, volumeIndex).Holds(p)) return double.PositiveInfinity; // nothing in or below it is here
+            if (!BoxOf(l, volumeIndex).Holds(p)) return double.PositiveInfinity; // nothing in or below it is here
             BundleVolume volume = bundle.Volumes[volumeIndex];
             double best = double.PositiveInfinity;
             if (volume.Shape >= 0 && volume.Shape < bundle.Shapes.Length)
@@ -204,12 +246,12 @@ namespace RootView.Rendering
             void Try(uint k)
             {
                 BundleNode node = bundle.Nodes[volume.FirstNode + k];
-                double below = Smallest(bundle, (int)node.Volume, ToDaughter(node, p), depth + 1);
+                double below = Smallest(l, (int)node.Volume, ToDaughter(node, p), depth + 1);
                 if (below < best) best = below;
             }
             if (volume.NodeCount > GridAbove)
             {
-                List<int> near = GridOf(bundle, volumeIndex).Cell(p);
+                List<int> near = GridOf(l, volumeIndex).Cell(p);
                 if (near != null) foreach (int k in near) Try((uint)k);
             }
             else for (uint k = 0; k < volume.NodeCount; k++) Try(k);
@@ -220,7 +262,7 @@ namespace RootView.Rendering
         public static IReadOnlyDictionary<string, string> Of(Event e, DetectorRenderer detector)
         {
             if (e == null || detector == null || detector.Bundle == null) return new Dictionary<string, string>();
-            if (ReferenceEquals(e, placedFor) && ReferenceEquals(detector, placedIn) && places != null) return places;
+            if (ReferenceEquals(e, placedFor) && ReferenceEquals(detector, placedIn) && ReferenceEquals(detector.Bundle, placesOf) && places != null) return places;
             var votes = new Dictionary<string, Dictionary<int, int>>();
             // Up to so many of a collection, taken evenly along it (its first items may all be one disk's).
             const int sample = 200;
@@ -253,6 +295,7 @@ namespace RootView.Rendering
             }
             placedFor = e;
             placedIn = detector;
+            placesOf = detector.Bundle;
             return places = found;
         }
     }

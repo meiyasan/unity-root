@@ -60,7 +60,14 @@ namespace RootView.EditorTools
                 return detector == null ? -1 : CollectionPlaces.SubsystemAt(detector, at);
             };
             KeepHiddenAcrossReloads();
+            UnityEditor.EditorApplication.update -= NextTick;
+            UnityEditor.EditorApplication.update += NextTick;
         }
+
+        // The editor's updates, counted: the files the sorting reads are looked at again at most once in each. Towers
+        // ask where thousands of points lie in one go; each asking checked the dates of three files on disk.
+        private static long tick, classifiedTick = -1;
+        private static void NextTick() => tick++;
 
         private static DetectorRenderer TheDetector()
         {
@@ -177,6 +184,9 @@ namespace RootView.EditorTools
 
         private static void Classify(DetectorRenderer detector)
         {
+            // already sorted in this update, for this detector as it is: its files were looked at then
+            if (classifiedTick == tick && systemOf != null && ReferenceEquals(detector, classifiedFor) && ReferenceEquals(detector.Bundle, classifiedBundle) && partsThen == detector.Subsystems.Count) return;
+            classifiedTick = tick;
             LoadRules();
             MagnetFields description = string.IsNullOrEmpty(FieldTools.Settings.MagnetsPath) ? null : FieldTools.Magnets;
             Physics.IField baseField = FieldTools.Base;
