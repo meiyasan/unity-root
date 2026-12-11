@@ -50,7 +50,10 @@ namespace RootView.Tests
         //   hits: collision 1's from 1499.0 ns (the last of them a slow calorimeter's, 70 ns after it, and one seen
         //   far down the beam that the reconstruction left out), collision 2's from 1511.5 ns, the silicon's
         //   (not scored) about them, and a neighbouring frame's stragglers microseconds later
-        private static Event Frame(double reconstructedAt = double.NaN)
+        // earlier: one more of the frame's own collisions, 45 ns before collision 1 at z = 8 cm, that no hit of the
+        // candidate follows (particle 10, after the reconstruction's)
+        // oneCollision: the reconstruction put collision 2's hits in its collision 1 too: one collision, none to choose among
+        private static Event Frame(double reconstructedAt = double.NaN, bool earlier = false, bool oneCollision = false)
         {
             var b = new EventBuilder();
             var particleKeys = new List<ItemKey>();
@@ -89,6 +92,17 @@ namespace RootView.Tests
                 Status = ParticleStatus.Primary, Vertex = two, Momentum = new Vec3(-1, 0.2, 0.5), Time = TimedTrack, Parent = -1,
             });
 
+            if (earlier)
+            {
+                b.Add(new Particle
+                {
+                    Stage = Stage.Generator, Collection = "MCParticles", Id = statuses.Count, Pdg = 211, Charge = 1, Mass = PionMass, Status = ParticleStatus.Intermediate,
+                    Vertex = new Vec3(0, 0, 8), Momentum = new Vec3(0.3, 0, 1), Time = First - 45, Parent = -1,
+                });
+                particleKeys.Add(new ItemKey(ItemKind.Particle, "MCParticles", statuses.Count));
+                statuses.Add(11001);
+            }
+
             b.Add(new TrackPoint
             {
                 Stage = Stage.Reconstruction, Collection = "Tracks", Id = 0, Position = new Vec3(0, 0, 0), Momentum = new Vec3(1, 0, 0), HasMomentum = true,
@@ -125,9 +139,10 @@ namespace RootView.Tests
             AddHit("Calo", new Vec3(0, 0, -120), First + 70, 1, 1);
             AddHit("ZDC", new Vec3(0, 0, 3500), First + Late, 0, 1);
             // collision 2's
-            AddHit("Tracker", new Vec3(20, 20, 10), 1511.5, 2, 2);
-            AddHit("Tracker", new Vec3(-30, 10, 40), 1530.0, 2, 2);
-            AddHit("Tracker", new Vec3(10, -35, -20), 1548.3, 2, 2);
+            int secondSlot = oneCollision ? 1 : 2;
+            AddHit("Tracker", new Vec3(20, 20, 10), 1511.5, secondSlot, 2);
+            AddHit("Tracker", new Vec3(-30, 10, 40), 1530.0, secondSlot, 2);
+            AddHit("Tracker", new Vec3(10, -35, -20), 1548.3, secondSlot, 2);
             // the background's, scored and not
             AddHit("Tracker", new Vec3(60, 60, 0), 1475.3, 0, 0);
             for (int i = 0; i < 500; i++)
@@ -258,14 +273,57 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void TheImpactIsWorkedOutAgainOnceTheStatusesAreDecoded()
+        {
+            // as the reader gives it, nothing is the final state: the impact is where the hits are densest
+            Event e = Frame();
+            double before = EventFilter.ImpactTime(e);
+            Assert.That(before, Is.Not.EqualTo(First).Within(1));
+            // the statuses decoded say which particles are the collisions' final state and which the background: worked out again
+            Decoded(e);
+            Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9));
+            Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex) && vertex.Equals(new Vec3(0, 0, -2.5)), Is.True);
+        }
+
+        [Test]
+        public void TheImpactIsTheFirstOwnCollisionTheCollisionsHitsFollow()
+        {
+            VerdictLayout before = Verdict.Layout;
+            try
+            {
+                Verdict.Layout = Layout();
+                Event e = Decoded(Frame(earlier: true));
+                FrameCollisions f = FrameCollisions.Of(e);
+                Assert.That(f.Starts.Count, Is.EqualTo(3));
+                Assert.That(f.Starts[0].Time, Is.EqualTo(First - 45), "the frame's first own collision");
+                Assert.That(f.Starts[0].CollisionHits, Is.LessThan(FrameCollisions.LeastHits), "no hit of the candidate's collisions follows it");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9), "the first that at least three of them follow");
+                Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex), Is.True);
+                Assert.That(vertex, Is.EqualTo(new Vec3(0, 0, -2.5)), "its vertex, not the earlier collision's");
+                Event placed = Paths.Placed(e);
+                Assert.That(placed.Particles.Time[8], Is.EqualTo(First).Within(1e-9), "the reconstruction placed with it");
+
+                Verdict.Layout = null;
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First - 45).Within(1e-9), "nothing says which hits are the collisions': the first own collision");
+            }
+            finally
+            {
+                Verdict.Layout = before;
+            }
+        }
+
+        [Test]
         public void TheWindowAboutTheImpactHoldsEveryHitOfTheCollisions()
         {
             VerdictLayout before = Verdict.Layout;
             try
             {
                 Verdict.Layout = Layout();
-                Event e = Decoded(Frame());
+                // a frame the reconstruction found one collision in: the window is the switch's (with two to choose among,
+                // All is the frame whole)
+                Event e = Decoded(Frame(oneCollision: true));
                 var filter = new EventFilter { TimeWindow = true, TimeAtImpact = true, TimeHalfWidth = 50 };
+                Assert.That(filter.IsWholeFrame(e), Is.False);
                 (double from, double to) = filter.WindowFor(e);
                 Assert.That(from, Is.EqualTo(First - 50).Within(1e-9));
                 Assert.That(to, Is.EqualTo(First + Late).Within(1e-9), "as far as the hit seen far down the beam, which the reconstruction left out");
@@ -285,6 +343,12 @@ namespace RootView.Tests
                 Assert.That(e.TimeMax, Is.EqualTo(First + Late).Within(1e-9), "the clock runs to the window's end");
                 Assert.That(e.TimeMin, Is.GreaterThanOrEqualTo(First - 50));
                 e.FreeClock();
+
+                // two collisions to choose among: All is the frame whole, a neighbouring frame's stragglers and all
+                Event two = Decoded(Frame());
+                Assert.That(filter.IsWholeFrame(two), Is.True);
+                Assert.That(filter.HasWindow(two), Is.False);
+                Assert.That(filter.PassesHit(two, two.Hits.Count - 1), Is.True, "a straggler, in the frame whole");
 
                 Verdict.Layout = null;
                 (from, to) = filter.WindowFor(e);
@@ -332,11 +396,20 @@ namespace RootView.Tests
         public void AFramesClockStartsWithItsCollisionsAndShowsThemInTurn()
         {
             VerdictLayout before = Verdict.Layout;
+            double pace0 = EventPlayer.Pace;
             try
             {
                 Verdict.Layout = Layout();
-                Event e = Paths.Fill(Decoded(Frame()), NoField.Instance, out _);
-                Assert.That(e.TimeMin, Is.EqualTo(1455.3).Within(1e-9), "with the background laid about the collisions, not at 0");
+                // (a frame the reconstruction found one collision in: the time window about the impact holds its clock; with
+                // two to choose among, All is the frame whole)
+                Event e = Paths.Fill(Decoded(Frame(oneCollision: true)), NoField.Instance, out _);
+                // The clock starts with what the frame itself holds, not at 0: its first hit (the silicon's, at 1460 ns,
+                // with the background laid about the collisions). The background's generator particles are not traced
+                // (what the simulation made of them is drawn), so its photon at 1455.3 ns gives no path to start it.
+                double firstHit = double.PositiveInfinity;
+                for (int i = 0; i < e.Hits.Count; i++) firstHit = Math.Min(firstHit, e.Hits.Time[i]);
+                Assert.That(firstHit, Is.EqualTo(1460.0));
+                Assert.That(e.TimeMin, Is.EqualTo(firstHit).Within(1e-9), "at the frame's own first item, not at 0 nor at the background's photon");
 
                 // each collision's first hit, in the clock's run: collision 1's before collision 2's
                 Verdict verdict = Verdict.Of(e, Layout());
@@ -355,10 +428,26 @@ namespace RootView.Tests
                 // a neighbouring frame's stragglers do not take the clock with them
                 Assert.That(e.TimeMax, Is.LessThan(9000));
                 Assert.That(e.TimeLast, Is.EqualTo(9000 + Stragglers - 1));
+
+                // held to the window about the impact, the play shows collision 1 before collision 2, both within the run,
+                // evenly in time and paced by what happens
+                var filter = new EventFilter { TimeWindow = true, TimeAtImpact = true, TimeHalfWidth = 50 };
+                filter.HoldClockOf(e);
+                Assert.That(one, Is.InRange(e.TimeMin, e.TimeMax));
+                Assert.That(two, Is.InRange(e.TimeMin, e.TimeMax));
+                foreach (double pace in new[] { 0.0, 1.0 })
+                {
+                    EventPlayer.Pace = pace;
+                    double atOne = EventPlayer.ProgressAt(e, one), atTwo = EventPlayer.ProgressAt(e, two);
+                    Assert.That(atOne, Is.LessThan(atTwo), $"pace {pace}");
+                    Assert.That(atTwo, Is.LessThan(1), $"pace {pace}");
+                    Assert.That(EventPlayer.ClockAt(e, 0.9), Is.LessThan(e.TimeMax), $"pace {pace}: the clock reaches the window's end with the play");
+                }
             }
             finally
             {
                 Verdict.Layout = before;
+                EventPlayer.Pace = pace0;
             }
         }
     }

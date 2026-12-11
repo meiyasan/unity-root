@@ -601,8 +601,25 @@ namespace RootView.Rendering
         protected virtual void OnValidate()
         {
             ForgetCommandIfDefault();
-            if (isActiveAndEnabled) { RootView.Physics.Verdict.Layout = Classifier; RootView.Physics.Truth.Code = StatusCode; RootView.Physics.Kinematics.ClassesOf = ClassesOf; } // its names as just edited
+            if (!isActiveAndEnabled) return;
+            RootView.Physics.Verdict.Layout = Classifier; // its names as just edited
+            RootView.Physics.Truth.Code = StatusCode;
+            RootView.Physics.Kinematics.ClassesOf = ClassesOf;
+#if UNITY_EDITOR
+            // the window about the impact holds the collisions' hits as the layout names them: the clock held to it again,
+            // at the editor's next update (not from within validation, which must not tell the layers)
+            UnityEditor.EditorApplication.update -= ReframeOnce;
+            UnityEditor.EditorApplication.update += ReframeOnce;
+#endif
         }
+
+#if UNITY_EDITOR
+        private static void ReframeOnce()
+        {
+            UnityEditor.EditorApplication.update -= ReframeOnce;
+            RootView.Physics.EventQueue.Reframe();
+        }
+#endif
 
         /// <summary>
         /// The variables of the command, in the order a table shows them: those the display works out — "input",
@@ -810,6 +827,9 @@ namespace RootView.Rendering
             RootView.Physics.Verdict.Layout = Classifier;
             RootView.Physics.Truth.Code = StatusCode;
             RootView.Physics.Kinematics.ClassesOf = ClassesOf;
+            // An event shown before the layout was set (one restored after a script reload, say) was held to the window
+            // about its impact alone: held again to the window that holds its collisions' hits, about its candidate's impact.
+            RootView.Physics.EventQueue.Reframe();
         }
 
         protected virtual void OnDisable()

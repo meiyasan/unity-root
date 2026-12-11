@@ -42,7 +42,7 @@ namespace RootView.EditorTools
         // How many kinds of particle the everyday rows show, those the event has most of: every kind is behind Expand.
         private const int EverydayKinds = 6;
 
-        private const string TimeWindowTip = "Only what happens within a window of time is shown — particles born in it, hits made in it — and the clock runs over that window alone. For a time frame, it keeps the collision and leaves out the background around it. A scene of an experiment keeps it too: the same switch is in the scene's ExperimentScene (Inspector).";
+        private const string TimeWindowTip = "Only what happens within a window of time is shown — particles born in it, hits made in it — and the clock runs over that window alone. For a time frame, it keeps the collision and leaves out the background around it; a frame whose reconstruction separated several collisions is shown whole under All, and each collision chosen has a window of its own. A scene of an experiment keeps it too: the same switch is in the scene's ExperimentScene (Inspector).";
 
         // Which particles are shown: switches, the kinds present, the time window, what no detector measures,
         // quantities kept in a range, a written selection and collections. All of it is one EventFilter, which
@@ -55,7 +55,6 @@ namespace RootView.EditorTools
             SortedDictionary<int, int> kinds = KindsOf(current, filter);
             if (RootViewWindow.Everyday)
             {
-                MajesticNote();
                 bool moreKinds = false;
                 EditorGUI.BeginChangeCheck();
                 PanelStyle.Pills(new GUIContent("Charge", "Which charges are shown."), new[]
@@ -114,21 +113,6 @@ namespace RootView.EditorTools
                 EditorUtility.SetDirty(scene);
             }
             SceneView.RepaintAll();
-        }
-
-        // While the outreach look's Majestic is on, its clean collision's filter stands in for the user's: this
-        // page shows and edits that one, and says so first, with the way back to the user's own.
-        private static void MajesticNote()
-        {
-            OutreachDisplay display = OutreachDisplay.Current;
-            if (display == null || !display.On || !display.Look.Majestic) return;
-            if (!NoteWithButton("Majestic is on: its own filter stands in for this one.",
-                    "The outreach look's clean collision has a filter of its own: what is set here changes that one while Majestic is on. Off, your own filter is back as it was (" + Where.ViewerOutreach + ").",
-                    "Majestic off", "The outreach look without Majestic: your own filter is back as it was.")) return;
-            display.Look.Majestic = false;
-            OutreachTools.Changed(display);
-            SceneView.RepaintAll();
-            GUIUtility.ExitGUI();
         }
 
         // A note at the top of a page saying that something else stands in for what it sets, with the one button
@@ -195,19 +179,90 @@ namespace RootView.EditorTools
         }
 
         // The time window as a switch, and how it is set beside it. Its width and centre are set behind Expand
-        // (below it, where the page is drawn whole).
+        // (below it, where the page is drawn whole). Above it, for an event of several collisions, which of them is
+        // shown (all, or one: its own window then, and how far about its time it reaches).
         private static void TimeWindowRow(Physics.Event current, EventFilter filter, bool whole)
         {
-            string said = filter.TimeWindow
-                ? $"±{filter.TimeHalfWidth:G4} ns about " + (filter.TimeAtImpact ? $"the impact ({EventFilter.ImpactTime(current):F0} ns)" : $"{filter.TimeCentre:G4} ns") + Reach(current, filter)
-                : "off";
-            string where = whole ? "Its width and centre are set below." : "Its width and centre are set behind Expand.";
+            CollisionRows(current, filter);
+            FrameCollisions.Collision chosen = filter.ChosenCollision(current);
+            bool wholeFrame = chosen == null && filter.IsWholeFrame(current);
+            string said = chosen != null ? "the collision's, " + Span(filter.WindowFor(current))
+                : wholeFrame ? "none: All is the whole frame"
+                : filter.TimeWindow
+                    ? $"±{filter.TimeHalfWidth:G4} ns about " + (filter.TimeAtImpact ? $"the impact ({EventFilter.ImpactTime(current):F0} ns)" : $"{filter.TimeCentre:G4} ns") + Reach(current, filter)
+                    : "off";
+            string where = chosen != null ? "A collision is chosen: the window is its own, set by Around it, above. This switch is for events of one collision."
+                : wholeFrame ? "All of this frame's collisions is the frame whole, its clock free; a collision chosen above has a window of its own. This switch is for events of one collision, and files that do not separate collisions."
+                : whole ? "Its width and centre are set below." : "Its width and centre are set behind Expand.";
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (PanelStyle.Switch(filter.TimeWindow, new GUIContent("Time window", TimeWindowTip), GUILayout.Width(PanelStyle.NameWidth)))
-                    filter.TimeWindow = !filter.TimeWindow;
-                PanelStyle.InlineNote(new GUIContent(said, (filter.TimeWindow ? said : "Off") + ". " + where), GUILayout.MinWidth(0));
+                using (new EditorGUI.DisabledScope(chosen != null))
+                    if (PanelStyle.Switch(filter.TimeWindow, new GUIContent("Time window", TimeWindowTip), GUILayout.Width(PanelStyle.NameWidth)))
+                        filter.TimeWindow = !filter.TimeWindow;
+                PanelStyle.InlineNote(new GUIContent(said, (chosen != null || wholeFrame || filter.TimeWindow ? said : "Off") + ". " + where), GUILayout.MinWidth(0));
             }
+        }
+
+        private static string Span((double From, double To) window) => $"{window.From:F0}–{window.To:F0} ns";
+
+        private const string CollisionTip = "Which of the event's collisions is shown: All, the whole frame (no time window, its clock free, whatever the time window below says), or one of them. A collision is a group by what belongs to it, not by time: its hits, the particles of the true collision matched to it and what they made, what the file links to them. What belongs to another collision is left out; the background, the detector's noise and what was rejected or not scored stay, grey under the highlight. The window of time and the clock are the collision's, the outreach light stands at its vertex. Each new event starts at All: a collision's number says nothing of another event's.";
+
+        /// <summary>
+        /// The collision shown of an event of several (<see cref="FrameCollisions.Collisions"/>): a slider from All to the
+        /// last; with one chosen, how far about its time the window reaches. Nothing for an event of one collision or none.
+        /// </summary>
+        private static void CollisionRows(Physics.Event current, EventFilter filter)
+        {
+            IReadOnlyList<FrameCollisions.Collision> all = CollisionsToChoose(current);
+            if (all == null) return;
+            int chosen = filter.CollisionOf(current);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label(new GUIContent("Collision", CollisionTip), GUILayout.Width(PanelStyle.NameWidth));
+                int picked = Mathf.RoundToInt(GUILayout.HorizontalSlider(chosen, 0, all.Count, GUILayout.MinWidth(60), GUILayout.MaxWidth(160)));
+                if (picked != chosen)
+                {
+                    // the rows below follow the choice (Around it comes or goes): drawn again from the start
+                    filter.ChooseCollision(current, picked);
+                    FilterChanged(filter);
+                    GUIUtility.ExitGUI();
+                }
+                string said = picked < 1 ? "All" : $"{picked} of {all.Count}: " + CollisionLine(all[picked - 1]);
+                GUILayout.Label(new GUIContent(said, picked < 1 ? $"All {all.Count} collisions: the whole frame. " + CollisionTip : CollisionTooltip(current, all[picked - 1])), PanelStyle.Value, GUILayout.MinWidth(0));
+            }
+            FrameCollisions.Collision one = filter.ChosenCollision(current);
+            if (one == null) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                double reach = Math.Max(one.Reach, FrameCollisions.NarrowestNs);
+                double half = filter.CollisionHalfWidth > 0 && filter.CollisionHalfWidth < reach ? filter.CollisionHalfWidth : reach;
+                GUILayout.Label(new GUIContent("Around it", "How far about the collision's time the window reaches, ns: a part of it about the moment it happens. At the right end, the collision whole: from its first hit to its last, or as long as its particles are made, and at least the time they take to fly out."), GUILayout.Width(PanelStyle.NameWidth));
+                float set = GUILayout.HorizontalSlider((float)half, (float)(FrameCollisions.NarrowestNs / 2), (float)reach, GUILayout.MinWidth(60), GUILayout.MaxWidth(160));
+                if (Math.Abs(set - half) > 1e-4) filter.CollisionHalfWidth = set >= reach - 0.01 * reach ? 0 : Math.Round(set, set < 10 ? 1 : 0);
+                string width = filter.CollisionHalfWidth > 0 && filter.CollisionHalfWidth < reach ? $"±{filter.CollisionHalfWidth:G3} ns" : "whole";
+                GUILayout.Label(new GUIContent(width + ", " + Span(filter.WindowFor(current)), $"The collision's time: {one.Time:F1} ns. Its group: {one.First:F1} to {one.Last:F1} ns."), PanelStyle.Value, GUILayout.MinWidth(0));
+            }
+        }
+
+        /// <summary>The collisions of an event that can be chosen among: null for an event of one collision or none.</summary>
+        internal static IReadOnlyList<FrameCollisions.Collision> CollisionsToChoose(Physics.Event current)
+        {
+            if (current == null || current.IsEmpty) return null;
+            IReadOnlyList<FrameCollisions.Collision> all = FrameCollisions.Of(current).Collisions;
+            return all.Count >= 2 ? all : null;
+        }
+
+        // "dempq10to20, 1509.9 ns": a collision in a few words.
+        private static string CollisionLine(FrameCollisions.Collision c) => (c.Process.Length > 0 ? c.Process + ", " : "") + $"{c.Time:F1} ns";
+
+        /// <summary>What a collision is, for a tooltip: whose, its process, when and where, what belongs to it.</summary>
+        internal static string CollisionTooltip(Physics.Event current, FrameCollisions.Collision c)
+        {
+            Verdict verdict = Verdict.Of(current);
+            string whose = c.OfSegmentation ? (verdict != null && verdict.By.Length > 0 ? "The " + verdict.By + "'s" : "The reconstruction's") + $" collision {c.Number}" : $"The truth's collision {c.Number}";
+            string what = c.Process.Length > 0 ? $": {c.Process}" + (c.OfSegmentation ? " (the true collision matched to it)" : "") : c.OfSegmentation ? ": no true collision matched to it" : "";
+            string when = c.HasVertex ? $", at {c.Time:F1} ns, its vertex at z = {c.Vertex.Z:F1} cm" : $", its first hits at {c.Time:F1} ns (no primary of its own known: the light stands at the interaction point)";
+            return whose + what + when + $". {c.Hits:N0} hits and {c.Particles:N0} particles belong to it; what belongs to another collision is left out, and the window of time is this one's.";
         }
 
         // ", 1480–1620 ns with the collisions found": where the window about the impact reaches further than its
@@ -225,7 +280,9 @@ namespace RootView.EditorTools
         // Greyed while the window is off (its switch is with the everyday rows).
         private static void TimeWindowSpan(Physics.Event current, EventFilter filter)
         {
-            string off = filter.TimeWindow ? null : "The time window is off: its switch is above.";
+            string off = filter.CollisionOf(current) > 0 ? "A collision is chosen: the window is its own, set by Around it, above."
+                : filter.IsWholeFrame(current) ? "All of this frame's collisions is the frame whole, with no time window: the window is for events of one collision."
+                : filter.TimeWindow ? null : "The time window is off: its switch is above.";
             // the width, "ns about", the centre's popup and the impact's time take some 280 points after the name
             bool oneLine = PanelStyle.LineWidth - PanelStyle.NameWidth >= 280f;
             using (new EditorGUI.DisabledScope(off != null))

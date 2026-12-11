@@ -203,9 +203,11 @@ namespace RootView.Physics
         /// </summary>
         public static double Pace = 0; // by time: one nanosecond of the event is the same length of play wherever it falls (the slow-down is the one control)
 
-        // The activity of the event shown: the times of its points and hits, sorted, with the event's
-        // ends added, so that the f-th part of them has happened by Quantile(f).
+        // The activity of the event shown: the times of its points and hits within the clock's run, sorted, with
+        // the run's ends added, so that the f-th part of them has happened by Quantile(f). Kept for the run it
+        // was worked out for: a time window held or let go changes it.
         private static Event pacedFor;
+        private static double pacedMin, pacedMax;
         private static double[] activity;
 
         // The times of what is drawn of an event, told by each layer that draws it: what is not drawn
@@ -229,25 +231,44 @@ namespace RootView.Physics
             if (layer != null && drawn.Remove(layer)) pacedFor = null;
         }
 
+        // What is drawn of the event within its clock's run (past a time window held, or with the stragglers
+        // after its end, it does not take the clock further: paced by it, a held clock reached its end with a
+        // quarter of the play to go).
         private static double[] Activity(Event e)
         {
-            if (ReferenceEquals(e, pacedFor) && activity != null) return activity;
-            var times = new List<double>(e.TrackPoints.Count + e.Hits.Count + 2) { e.TimeMin, e.TimeMax };
-            bool told = false;
+            double min = e.TimeMin, max = e.TimeMax;
+            if (ReferenceEquals(e, pacedFor) && activity != null && min == pacedMin && max == pacedMax) return activity;
+            var times = new List<double>(e.TrackPoints.Count + e.Hits.Count + 2) { min, max };
+            void Within(IReadOnlyList<double> told)
+            {
+                foreach (double t in told)
+                    if (t >= min && t <= max) times.Add(t);
+            }
+            bool wasTold = false;
             foreach (KeyValuePair<object, (Event For, double[] Times)> layer in drawn)
             {
                 if (!ReferenceEquals(layer.Value.For, e)) continue;
-                told = true;
-                times.AddRange(layer.Value.Times);
+                wasTold = true;
+                Within(layer.Value.Times);
             }
-            if (!told)
+            if (!wasTold)
             {
                 // no layer has said what it draws (none on a detector): every point and hit
-                for (int i = 0; i < e.TrackPoints.Count; i++) times.Add(e.TrackPoints.Time[i]);
-                for (int i = 0; i < e.Hits.Count; i++) times.Add(e.Hits.Time[i]);
+                for (int i = 0; i < e.TrackPoints.Count; i++)
+                {
+                    double t = e.TrackPoints.Time[i];
+                    if (t >= min && t <= max) times.Add(t);
+                }
+                for (int i = 0; i < e.Hits.Count; i++)
+                {
+                    double t = e.Hits.Time[i];
+                    if (t >= min && t <= max) times.Add(t);
+                }
             }
             times.Sort();
             pacedFor = e;
+            pacedMin = min;
+            pacedMax = max;
             return activity = times.ToArray();
         }
 

@@ -80,6 +80,16 @@ namespace RootView.Physics
         public double TimeCentre;
         /// <summary>The window's half-width, ns: this long before and after its centre.</summary>
         public double TimeHalfWidth = 50;
+        /// <summary>
+        /// With a collision chosen (<see cref="ChooseCollision"/>), how far about its time the window reaches, ns: a part of
+        /// the collision about the moment it happens. 0: the collision whole, as long as what belongs to it.
+        /// </summary>
+        public double CollisionHalfWidth;
+
+        // the collision chosen among those of an event (FrameCollisions.Collisions: 1, 2, 3…), and the event: a choice for that
+        // event alone, as a collision's number says nothing of another's
+        [NonSerialized] private int collision;
+        [NonSerialized] private WeakReference<Event> collisionIn;
 
         [NonSerialized] private string compiledFrom;
         [NonSerialized] private Expression forParticles, forTracks;
@@ -101,7 +111,7 @@ namespace RootView.Physics
             get
             {
                 if (!Positive || !Negative || !Neutral || !Generator || !Simulation || !Reconstruction || PrimariesOnly) return false;
-                if (HiddenPdg.Count > 0 || HiddenCollections.Count > 0 || !string.IsNullOrWhiteSpace(Selection) || TimeWindow) return false;
+                if (HiddenPdg.Count > 0 || HiddenCollections.Count > 0 || !string.IsNullOrWhiteSpace(Selection) || TimeWindow || ChosenEvent != null) return false;
                 foreach (QuantityRange range in Ranges)
                     if (range != null && range.On) return false;
                 return true;
@@ -122,7 +132,7 @@ namespace RootView.Physics
             Expression.TryCompile(text, ItemKind.Track, out forTracks, out _);
         }
 
-        /// <summary>One stage alone shown: what a picture for the public shows, so that the generator's truth, a simulation and a reconstruction are never taken for one another.</summary>
+        /// <summary>One stage alone shown, the other two switched off.</summary>
         public void ShowOnly(Stage stage)
         {
             Generator = stage == Stage.Generator;
@@ -130,24 +140,16 @@ namespace RootView.Physics
             Reconstruction = stage == Stage.Reconstruction;
         }
 
+        /// <summary>Shows a stage, or hides it; the other two as they are.</summary>
+        public void Show(Stage stage, bool on = true)
+        {
+            if (stage == Stage.Generator) Generator = on;
+            else if (stage == Stage.Simulation) Simulation = on;
+            else Reconstruction = on;
+        }
+
         /// <summary>How many of the three stages are shown.</summary>
         public int StagesShown => (Generator ? 1 : 0) + (Simulation ? 1 : 0) + (Reconstruction ? 1 : 0);
-
-        /// <summary>
-        /// Keeps one picture only, for the public: the reconstruction, or the event as it happened —
-        /// the generator's interaction with the simulation's transport, which are one story (the
-        /// simulation takes over where the generator ends) — never the reconstruction over them.
-        /// Reconstruction if the event has any and it is shown, else what happened. True if anything changed.
-        /// </summary>
-        public bool KeepOneStage(Event e)
-        {
-            if (StagesShown <= 1) return false; // one picture; or none, which is the user's to choose
-            if (!Reconstruction && StagesShown == 2) return false; // generator and simulation together: one picture
-            bool Has(Stage s) => e != null && (e.Count(ItemKind.Hit, s) > 0 || e.Count(ItemKind.Particle, s) > 0 || e.Count(ItemKind.Track, s) > 0 || e.Count(ItemKind.Cluster, s) > 0);
-            if (Has(Stage.Reconstruction)) ShowOnly(Stage.Reconstruction);
-            else ShowWhatHappened();
-            return true;
-        }
 
         /// <summary>The generator's interaction and the simulation's transport together; no reconstruction.</summary>
         public void ShowWhatHappened()
@@ -166,43 +168,21 @@ namespace RootView.Physics
             }
         }
 
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, object> impacts = new System.Runtime.CompilerServices.ConditionalWeakTable<Event, object>();
-
         /// <summary>
-        /// When an event's collision happens, ns: when its own primaries start — the simulation's; in an
-        /// event with background merged into it, the generator's too, whatever the background's do — never
-        /// what a reconstruction made of it, whose particles hold no time of their own; else where its hits
-        /// (or, without hits, its track points) are densest: the start of the 100 ns that hold the most of
-        /// them; else its first item.
+        /// When an event's collision happens, ns: when its own primaries start (<see cref="FrameCollisions.IsOwnPrimary"/>) —
+        /// the simulation's; in an event with background merged into it, the generator's too, whatever the background's do —
+        /// never what a reconstruction made of it, whose particles hold no time of their own. Of a frame of several
+        /// collisions, the candidate's: with a segmentation, the start of the true collision matched to the reconstruction's
+        /// collision that holds the most hits; else the first that enough of the hits of its collisions follow
+        /// (<see cref="CollisionTimes"/>: from 5 ns before to 25 ns after it, at least <see cref="FrameCollisions.LeastHits"/>
+        /// and a tenth of the busiest start's); else the first. Without an own primary, where its hits (or, without hits,
+        /// its track points) are densest: the start of the 100 ns that hold the most of them; else its first item. Worked
+        /// out once for the event (<see cref="FrameCollisions"/>).
         /// </summary>
         public static double ImpactTime(Event e)
         {
             if (e == null || e.IsEmpty) return 0;
-            if (impacts.TryGetValue(e, out object known)) return (double)known;
-            double impact = double.NaN;
-            ParticleTable p = e.Particles;
-            bool merged = e.HasBackground;
-            for (int i = 0; i < p.Count; i++)
-            {
-                bool own = p.Stage[i] == Stage.Simulation || (merged && p.Stage[i] == Stage.Generator);
-                if (own && p.Status[i] == ParticleStatus.Primary && p.Source[i] == 0 && !double.IsNaN(p.Time[i]) && !(p.Time[i] >= impact)) impact = p.Time[i];
-            }
-            if (double.IsNaN(impact))
-            {
-                ReadOnlySpan<double> from = e.Hits.Count > 0 ? e.Hits.Time : e.TrackPoints.Time;
-                var times = new List<double>(from.Length);
-                foreach (double t in from) if (!double.IsNaN(t)) times.Add(t);
-                times.Sort();
-                int best = 0;
-                for (int low = 0, high = 0; low < times.Count; low++)
-                {
-                    while (high < times.Count && times[high] <= times[low] + 100) high++;
-                    if (high - low > best) { best = high - low; impact = times[low]; }
-                }
-            }
-            if (double.IsNaN(impact)) impact = e.TimeFirst;
-            impacts.Add(e, impact);
-            return impact;
+            return FrameCollisions.Of(e).Impact;
         }
 
         // The first and last time of an event's hits of its collisions, with the layout they were read with.
@@ -243,20 +223,115 @@ namespace RootView.Physics
             return (first, last);
         }
 
-        /// <summary>The centre of the time window for an event, ns.</summary>
-        public double TimeCentreFor(Event e) => TimeAtImpact ? ImpactTime(e) : TimeCentre;
+        // ---- a collision chosen ----
 
         /// <summary>
-        /// The time window for an event, ns: <see cref="TimeHalfWidth"/> before and after its centre. About
-        /// the impact, it reaches further where it must to hold every hit of the event's collisions, those its
-        /// reconstruction put in one and those its file says belong to one (<see cref="CollisionTimes"/>): a
-        /// detector far down the beam sees a collision late (light takes 100 ns to fly 30 m), a slow readout
-        /// tens of ns after it, and a frame of time can hold several collisions. An event whose file says
-        /// nothing of its collisions (a simulation of one's own, a gun's, noise merged into a collision) has
-        /// the window about its impact alone.
+        /// Chooses one of an event's collisions (<see cref="FrameCollisions.Collisions"/>, from 1), or all of them (0): what
+        /// belongs to another collision is left out, and the time window is the collision's (<see cref="CollisionHalfWidth"/>
+        /// about its time), whether or not <see cref="TimeWindow"/> is on. All of a frame of a reconstruction's collisions is
+        /// the frame whole (<see cref="IsWholeFrame"/>). For that event alone: another event shown has all
+        /// its collisions (<see cref="EventQueue.Push"/> lets the choice go). Call <see cref="NotifyChanged"/> after.
+        /// </summary>
+        public void ChooseCollision(Event e, int number)
+        {
+            bool one = e != null && !e.IsEmpty && number >= 1 && number <= FrameCollisions.Of(e).Collisions.Count;
+            collision = one ? number : 0;
+            collisionIn = one ? new WeakReference<Event>(e) : null;
+        }
+
+        /// <summary>The collision chosen for an event (from 1, <see cref="FrameCollisions.Collisions"/>); 0: all of them.</summary>
+        public int CollisionOf(Event e) => e != null && ReferenceEquals(ChosenEvent, e) ? collision : 0;
+
+        /// <summary>The collision chosen for an event; null: all of them.</summary>
+        public FrameCollisions.Collision ChosenCollision(Event e)
+        {
+            int number = CollisionOf(e);
+            if (number < 1) return null;
+            IReadOnlyList<FrameCollisions.Collision> all = FrameCollisions.Of(e).Collisions;
+            return number <= all.Count ? all[number - 1] : null;
+        }
+
+        /// <summary>Lets the collision chosen go unless it is of this event: each event is shown with all its collisions first.</summary>
+        public void KeepCollisionOnlyFor(Event e)
+        {
+            if (collisionIn != null && !ReferenceEquals(ChosenEvent, e)) ChooseCollision(null, 0);
+        }
+
+        // the event a collision is chosen for, or null
+        private Event ChosenEvent => collisionIn != null && collisionIn.TryGetTarget(out Event e) ? e : null;
+
+        /// <summary>
+        /// Whether an item of an event belongs to another collision than the one chosen (<see cref="ChooseCollision"/>): it is
+        /// left out. False with no collision chosen, and for what belongs to none that can be said (the background, the
+        /// detector's noise, what the reconstruction rejected or did not score, what nothing links to a collision).
+        /// </summary>
+        public bool OfAnotherCollision(Event source, ItemKind kind, int index)
+        {
+            int chosen = CollisionOf(source);
+            if (chosen < 1) return false;
+            int of = FrameCollisions.Of(source).CollisionOf(kind, index);
+            return of != 0 && of != chosen;
+        }
+
+        /// <summary>The centre of the time window for an event, ns: the collision chosen's time, the impact, or the time given.</summary>
+        public double TimeCentreFor(Event e)
+        {
+            FrameCollisions.Collision chosen = ChosenCollision(e);
+            return chosen != null ? chosen.Time : TimeAtImpact ? ImpactTime(e) : TimeCentre;
+        }
+
+        /// <summary>
+        /// Whether an event is shown within a window of time: one of its collisions chosen, or <see cref="TimeWindow"/> on for
+        /// an event that is not a whole frame of collisions to choose among (<see cref="IsWholeFrame"/>): with all of those,
+        /// the frame is shown whole, its clock free.
+        /// </summary>
+        public bool HasWindow(Event e) => CollisionOf(e) > 0 || (TimeWindow && !IsWholeFrame(e));
+
+        // whether the last event asked about is a whole frame, with the layout and scheme it was found with: asked for every
+        // item drawn, and from several threads (one reference, written whole)
+        private sealed class WholeFrame
+        {
+            public Event Of;
+            public VerdictLayout Layout;
+            public GeneratorStatusCode Code;
+            public bool Whole;
+        }
+
+        [NonSerialized] private WholeFrame wholeFrame;
+
+        /// <summary>
+        /// Whether an event is a frame of collisions to choose among: two or more that a reconstruction separated its hits
+        /// into (<see cref="FrameCollisions.Collisions"/>). With all of them chosen (no one collision), it is shown whole —
+        /// no time window and a free clock, whatever <see cref="TimeWindow"/> says; an event of one collision, or one whose
+        /// file has no segmentation, keeps the switch.
+        /// </summary>
+        public bool IsWholeFrame(Event e)
+        {
+            if (e == null || e.IsEmpty) return false;
+            VerdictLayout layout = Verdict.Layout;
+            GeneratorStatusCode code = Truth.Code;
+            WholeFrame known = wholeFrame;
+            if (known != null && ReferenceEquals(known.Of, e) && ReferenceEquals(known.Layout, layout) && ReferenceEquals(known.Code, code)) return known.Whole;
+            IReadOnlyList<FrameCollisions.Collision> all = FrameCollisions.Of(e).Collisions;
+            bool whole = all.Count >= 2 && all[0].OfSegmentation;
+            wholeFrame = new WholeFrame { Of = e, Layout = layout, Code = code, Whole = whole };
+            return whole;
+        }
+
+        /// <summary>
+        /// The time window for an event, ns. With one of its collisions chosen, the collision's: <see cref="CollisionHalfWidth"/>
+        /// about its time, within the first and last time of what belongs to it (all of it at 0). Else
+        /// <see cref="TimeHalfWidth"/> before and after its centre. About the impact, it reaches further where it must to hold
+        /// every hit of the event's collisions, those its reconstruction put in one and those its file says belong to one
+        /// (<see cref="CollisionTimes"/>): a detector far down the beam sees a collision late (light takes 100 ns to fly 30 m),
+        /// a slow readout tens of ns after it, and a frame of time can hold several collisions. An event whose file says
+        /// nothing of its collisions (a simulation of one's own, a gun's, noise merged into a collision) has the window about
+        /// its impact alone.
         /// </summary>
         public (double From, double To) WindowFor(Event e)
         {
+            FrameCollisions.Collision chosen = ChosenCollision(e);
+            if (chosen != null) return chosen.Window(CollisionHalfWidth);
             double half = Math.Max(0, TimeHalfWidth);
             if (!TimeAtImpact) return (TimeCentre - half, TimeCentre + half);
             double impact = ImpactTime(e), from = impact - half, to = impact + half;
@@ -269,7 +344,7 @@ namespace RootView.Physics
         /// <summary>True if a time is within the window (or there is none, or the time is not known).</summary>
         public bool PassesTime(Event source, double time)
         {
-            if (!TimeWindow || double.IsNaN(time)) return true;
+            if (double.IsNaN(time) || !HasWindow(source)) return true;
             (double from, double to) = WindowFor(source);
             return time >= from && time <= to;
         }
@@ -278,7 +353,7 @@ namespace RootView.Physics
         public void HoldClockOf(Event e)
         {
             if (e == null || e.IsEmpty) return;
-            if (!TimeWindow) { e.FreeClock(); return; }
+            if (!HasWindow(e)) { e.FreeClock(); return; }
             (double from, double to) = WindowFor(e);
             e.HoldClock(from, to);
         }
@@ -298,7 +373,7 @@ namespace RootView.Physics
             if (PrimariesOnly && (particles.Status[index] != ParticleStatus.Primary || particles.IsBackground(index))) return false;
             if (HiddenPdg.Count > 0 && HiddenPdg.Contains(particles.Pdg[index])) return false;
             if (!PassesCollection(source, ItemKind.Particle, index)) return false;
-            if (!PassesTime(source, particles.Time[index])) return false;
+            if (!PassesTime(source, particles.Time[index]) || OfAnotherCollision(source, ItemKind.Particle, index)) return false;
             if (!PassesRanges(source, ItemKind.Particle, index)) return false;
             if (GeneratorOnlyWhereNotSimulated && Simulation && particles.Stage[index] == Stage.Generator && particles.Status[index] == ParticleStatus.Primary && WasSimulated(source, index)) return false;
             Compile();
@@ -339,7 +414,7 @@ namespace RootView.Physics
             TrackTable tracks = source.Tracks;
             if (index < 0 || index >= tracks.Count) return true;
             if (!Passes(tracks.Stage[index]) || !PassesCharge(Math.Sign(tracks.QOverP[index]))) return false;
-            if (!PassesCollection(source, ItemKind.Track, index)) return false;
+            if (!PassesCollection(source, ItemKind.Track, index) || OfAnotherCollision(source, ItemKind.Track, index)) return false;
             if (!PassesRanges(source, ItemKind.Track, index)) return false;
             Compile();
             return forTracks == null || forTracks.Passes(source, index);
@@ -351,7 +426,7 @@ namespace RootView.Physics
             HitTable hits = source.Hits;
             if (index < 0 || index >= hits.Count) return true;
             if (!Passes(hits.Stage[index]) || !PassesCollection(source, ItemKind.Hit, index)) return false;
-            if (!PassesTime(source, hits.Time[index])) return false;
+            if (!PassesTime(source, hits.Time[index]) || OfAnotherCollision(source, ItemKind.Hit, index)) return false;
             int particle = hits.Particle[index];
             return particle < 0 || particle >= source.Particles.Count || PassesParticle(source, particle);
         }
@@ -360,7 +435,8 @@ namespace RootView.Physics
         public bool PassesCluster(Event source, int index)
         {
             if (index < 0 || index >= source.Clusters.Count) return true;
-            return Passes(source.Clusters.Stage[index]) && PassesCollection(source, ItemKind.Cluster, index) && PassesTime(source, source.Clusters.Time[index]);
+            return Passes(source.Clusters.Stage[index]) && PassesCollection(source, ItemKind.Cluster, index) && PassesTime(source, source.Clusters.Time[index])
+                   && !OfAnotherCollision(source, ItemKind.Cluster, index);
         }
 
         /// <summary>True if what a trajectory belongs to — a particle or a reconstructed track — is to be shown.</summary>
@@ -403,49 +479,22 @@ namespace RootView.Physics
             return n;
         }
 
-        private static EventFilter current, standIn;
+        private static EventFilter current;
 
-        /// <summary>
-        /// The filter in use. Never null. While a filter stands in for the user's (<see cref="StandIn"/>)
-        /// it is that one: what is drawn, counted and edited; set, it takes the stand-in's place.
-        /// </summary>
+        /// <summary>The filter in use: the user's own (<see cref="Own"/>), whatever the look. Never null.</summary>
         public static EventFilter Current
         {
-            get => standIn ?? Own;
-            set
-            {
-                if (standIn != null) standIn = value ?? new EventFilter();
-                else current = value ?? new EventFilter();
-                EventQueue.Reframe();
-                EventQueue.NotifyStyleChanged();
-            }
+            get => Own;
+            set => Own = value;
         }
 
-        /// <summary>The user's own filter, whatever stands in for it: what is kept between sessions. Never null.</summary>
+        /// <summary>The user's own filter: what is drawn, counted and edited, and kept between sessions. Never null.</summary>
         public static EventFilter Own
         {
             get => current ?? (current = new EventFilter());
             set
             {
                 current = value ?? new EventFilter();
-                if (standIn != null) return;
-                EventQueue.Reframe();
-                EventQueue.NotifyStyleChanged();
-            }
-        }
-
-        /// <summary>
-        /// A filter that stands in for the user's while it is set (a look's own, the outreach display's
-        /// clean collision), without touching the user's, which is back as it was when it is taken away
-        /// (null). Like <c>TrackLayer.StyleOverride</c> for the style.
-        /// </summary>
-        public static EventFilter StandIn
-        {
-            get => standIn;
-            set
-            {
-                if (ReferenceEquals(standIn, value)) return;
-                standIn = value;
                 EventQueue.Reframe();
                 EventQueue.NotifyStyleChanged();
             }

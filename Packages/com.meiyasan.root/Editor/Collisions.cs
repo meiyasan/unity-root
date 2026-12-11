@@ -64,6 +64,10 @@ namespace RootView.EditorTools
         private static List<Physics.Event> kept;
         private static string keptFor;
 
+        // Which of a frame's collisions is taken (FrameCollisions: the first that the hits of its collisions follow); a
+        // new rule, a new number.
+        private const int CollisionRule = 2;
+
         /// <summary>
         /// The collisions of the file (of its first <see cref="MostEntries"/> entries), each the
         /// collision alone. Read once and kept, in memory and in the Library (a few kilobytes, where the
@@ -75,7 +79,8 @@ namespace RootView.EditorTools
             if (problem != null) return null;
             string file = File;
             var info = new FileInfo(file);
-            string stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{MostEntries}";
+            // (with the rule that says which of a frame's collisions is its own: kept collisions found by another are read again)
+            string stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{MostEntries}|{CollisionRule}";
             if (kept != null && keptFor == stamp) return kept;
             string cache = Path.Combine(Toolchain.ProjectDirectory, "Library", "RootView", "collisions-" + Hash(stamp) + ".rve");
             List<Physics.Event> made = null;
