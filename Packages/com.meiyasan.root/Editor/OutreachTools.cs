@@ -90,19 +90,24 @@ namespace RootView.EditorTools
             Changed(display);
         }
 
-        /// <summary>After the look was changed in place: shown, kept, redrawn.</summary>
+        /// <summary>After the look was changed in place: shown, kept, redrawn. (What is drawn is what the user's own
+        /// filter shows, the stage highlighted in its colours and the others grey under it: the Player's Highlight.)</summary>
         public static void Changed(OutreachDisplay display)
         {
             display.Apply();
-            // For the public one stage at a time, named in the caption: the generator's truth, a simulation and
-            // a reconstruction drawn together would be taken for one picture. In a copy of the user's filter
-            // that stands in while the look is on: the user's own is as it was when the look is off again.
-            // (A clean collision has its own filter, which shows what happened.)
-            if (display.On && !display.Look.Majestic) OutreachDisplay.KeepOneStage(EventQueue.Current);
             EditorIcons(display.On);
             Save(display.Look.Copy());
             SceneView.RepaintAll();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+
+        /// <summary>The light's strength set (a slider dragged): the light alone drawn again, and kept.</summary>
+        public static void LightChanged(OutreachDisplay display, float light)
+        {
+            if (display == null) return;
+            display.SetLight(light);
+            Save(display.Look.Copy());
+            SceneView.RepaintAll();
         }
 
         private static string IconsKey => "RootView.Outreach.IconsPutAway:" + Application.dataPath;
@@ -180,7 +185,7 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// Every setting of the look, as the Inspector shows it; <paramref name="withSwitch"/> false under the
-        /// Viewer's everyday rows, which have its switches (Majestic, the towers, the jets) and the caption's
+        /// Viewer's everyday rows, which have its switches (the towers, the jets, the light) and the caption's
         /// (shown, the logo and its file): then only the rest is drawn.
         /// </summary>
         public static void Draw(OutreachDisplay display, bool withSwitch = true)
@@ -197,7 +202,15 @@ namespace RootView.EditorTools
             if (withSwitch)
             {
                 look.On = EditorGUILayout.Toggle("On", look.On);
-                look.Majestic = EditorGUILayout.Toggle(new GUIContent("Majestic", GeometryWindow.MajesticTip), look.Majestic);
+                // the light, dragged, is drawn again alone: not the whole look (the change check about this)
+                bool before = GUI.changed;
+                EditorGUI.BeginChangeCheck();
+                float light = EditorGUILayout.Slider(new GUIContent("Light", GeometryWindow.LightTip), look.Light, 0f, 1f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    LightChanged(display, light);
+                    GUI.changed = before;
+                }
             }
             PanelStyle.Header("Picture");
             look.Background = EditorGUILayout.ColorField("Background", look.Background);
@@ -258,7 +271,7 @@ namespace RootView.EditorTools
             {
                 look.Title = EditorGUILayout.TextField("Title", look.Title);
                 const string Words = "{process} {reconstructed} {collisions} {kinematics} {beams} {runevent} {file} {date} {time} {particles} {hits} {run} {event}";
-                PanelStyle.ValueRow("Lines", Words, "The caption's lines below the title. Words in braces are replaced by the event's: " + Words + ". {collisions} says the colours of the collisions the reconstruction separated the hits into, each beside its name, when they are drawn so.");
+                PanelStyle.ValueRow("Lines", Words, "The caption's lines below the title. Words in braces are replaced by the event's: " + Words + ". {collisions} says the colours the reconstruction's segmentation into collisions is drawn in (its collisions, right or wrong, or kept and dropped), each beside its name, when something is drawn in them.");
                 // as tall as its lines, and one more to type in: none cut at its foot
                 float lines = EditorStyles.textArea.CalcHeight(new GUIContent((look.Lines ?? string.Empty) + "\n "), Mathf.Max(60f, PanelStyle.LineWidth - 8f));
                 look.Lines = EditorGUILayout.TextArea(look.Lines, GUILayout.MinHeight(Mathf.Max(54f, lines)));
@@ -274,10 +287,10 @@ namespace RootView.EditorTools
                 look.LogoHeight = EditorGUILayout.Slider(new GUIContent("Logo height (px)", "On a picture 1080 pixels high; in proportion on others."), look.LogoHeight, 20f, 400f);
                 PanelStyle.Group("As it reads now", "The caption with the event shown.");
                 RootView.Physics.Event shown = RootView.Physics.EventQueue.Current;
-                string keyLine = OutreachDisplay.CollisionsLine(shown);
+                string keyLine = OutreachDisplay.SegmentationLine(shown);
                 foreach (string line in OutreachDisplay.CaptionLines(look, shown, RootView.Physics.EventQueue.Clock))
                 {
-                    if (keyLine.Length > 0 && line == keyLine) CollisionKey(shown);
+                    if (keyLine.Length > 0 && line == keyLine) SegmentationKey(shown);
                     else PanelStyle.Note(line);
                 }
             }
@@ -288,13 +301,13 @@ namespace RootView.EditorTools
                 PanelStyle.ValueRow("This event", $"{layer.Towers} towers ({layer.TowerGeV:F2} GeV), {layer.Jets} jets");
         }
 
-        // The caption's line of the collisions' colours, as the caption draws it: its words, then each colour's square
+        // The caption's line of the segmentation's colours, as the caption draws it: its words, then each colour's square
         // before its name (how many hits it holds in the name's tooltip).
-        private static void CollisionKey(RootView.Physics.Event shown)
+        private static void SegmentationKey(RootView.Physics.Event shown)
         {
             EditorGUILayout.BeginHorizontal();
-            PanelStyle.InlineNote(OutreachDisplay.CollisionsWords(shown), GUILayout.ExpandWidth(false));
-            foreach (OutreachDisplay.CollisionColour c in OutreachDisplay.CollisionColours(shown))
+            PanelStyle.InlineNote(OutreachDisplay.SegmentationWords(shown), GUILayout.ExpandWidth(false));
+            foreach (OutreachDisplay.KeyColour c in OutreachDisplay.SegmentationKey(shown))
             {
                 Rect cell = GUILayoutUtility.GetRect(14f, EditorGUIUtility.singleLineHeight, GUILayout.Width(14f));
                 EditorGUI.DrawRect(new Rect(cell.x + 4f, cell.center.y - 4.5f, 9f, 9f), new Color(c.Colour.r, c.Colour.g, c.Colour.b, 1f));

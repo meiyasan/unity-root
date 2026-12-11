@@ -466,9 +466,9 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// Every event shown goes through <see cref="ShowStagesHeld"/>: stages carried over from another
+        /// Every event shown goes through <see cref="ShowStagesOf"/>: stages carried over from another
         /// experiment's events, or saved before (a stale choice), would otherwise hide all its tracks
-        /// until "Show all".
+        /// until "Show all", or its latest stage under the highlight.
         /// </summary>
         [InitializeOnLoadMethod]
         private static void FollowEventsShown()
@@ -478,10 +478,36 @@ namespace RootView.EditorTools
             EventQueue.Published += StagesOfEventShown;
         }
 
-        private static void StagesOfEventShown(Event shown)
+        private static void StagesOfEventShown(Event shown) => ShowStagesOf(shown);
+
+        /// <summary>
+        /// What an event shown has shown of its stages: every stage it holds when the filter shows none of them
+        /// (<see cref="ShowStagesHeld"/>), and the stage highlighted when it holds it and the filter hides it
+        /// (<see cref="ShowHighlightHeld"/>).
+        /// </summary>
+        public static void ShowStagesOf(Event shown)
         {
             if (shown == null || shown.IsEmpty) return;
             ShowStagesHeld(new[] { shown });
+            ShowHighlightHeld(shown);
+        }
+
+        /// <summary>
+        /// The stage highlighted (<see cref="StageColours.Highlight"/>) is shown when the event holds it and the filter
+        /// hides it: the reconstruction, the default, stands for the latest stage each event holds, and an event builder's
+        /// frame read after a Geant4 event (which left the filter at the generator and the simulation) was otherwise
+        /// highlighted by the simulation its file holds, its reconstruction hidden; a stage picked by hand likewise. As
+        /// the Player's Highlight does when it is clicked. Nothing changes with nothing highlighted, or every stage
+        /// switched off (the user's choice).
+        /// </summary>
+        public static void ShowHighlightHeld(Event shown)
+        {
+            Stage? picked = StageColours.Highlight;
+            EventFilter filter = EventFilter.Current;
+            if (!picked.HasValue || shown == null || shown.IsEmpty || filter.StagesShown == 0) return;
+            if (filter.Passes(picked.Value) || !StageColours.Holds(shown, picked.Value)) return;
+            filter.Show(picked.Value);
+            EventFilter.NotifyChanged();
         }
 
         /// <summary>Whether an event holds anything of a stage: particles, tracks, hits or clusters.</summary>
@@ -514,8 +540,9 @@ namespace RootView.EditorTools
         /// <summary>
         /// Events read that hold nothing of the stages shown would draw nothing — a file of
         /// reconstructed objects alone (NanoAOD, an ATLAS or ALICE ntuple) under the generator and
-        /// simulation switches. Then the stages they do hold are shown instead (reconstruction alone
-        /// if they have it, for one picture at a time); a choice that shows something is left as it is.
+        /// simulation switches. Then every stage they do hold is shown instead: the highlight
+        /// (<see cref="StageColours.HighlightOf"/>) draws the latest of them in its colours and the others
+        /// grey under it, so that one picture is seen at a time. A choice that shows something is left as it is.
         /// </summary>
         public static void ShowStagesHeld(IReadOnlyList<Event> read)
         {
@@ -532,13 +559,9 @@ namespace RootView.EditorTools
             if (!generator && !simulation && !reconstruction) return;
             if (filter.StagesShown == 0) return; // every stage switched off: the user's choice, kept
             if ((filter.Generator && generator) || (filter.Simulation && simulation) || (filter.Reconstruction && reconstruction)) return;
-            if (reconstruction) filter.ShowOnly(Stage.Reconstruction);
-            else
-            {
-                filter.Generator = generator;
-                filter.Simulation = simulation;
-                filter.Reconstruction = false;
-            }
+            filter.Generator = generator;
+            filter.Simulation = simulation;
+            filter.Reconstruction = reconstruction;
             EventFilter.NotifyChanged();
         }
 

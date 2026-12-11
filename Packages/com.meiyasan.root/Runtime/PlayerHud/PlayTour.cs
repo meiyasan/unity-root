@@ -23,10 +23,10 @@ namespace RootView.Player.Hud
 
         public override IReadOnlyList<TourStep> Steps => steps ??= new List<TourStep>
         {
-            new TourStep("Look around", "Look", "Drag    turn round\nWheel   nearer, further\nN       part names",
+            new TourStep("Look around", "Look", "Drag    turn round\nWheel   nearer, further\nN       labels",
                 "The camera turns round the collision (Orbit): hold the left button (or the right) and drag in the picture.",
                 "The wheel brings it nearer or further. Attract, on the bar, turns it by itself and plays the events one after another.",
-                "A click on a part picks it out; N, or Names on the bar, writes the parts' names over them."),
+                "A click on a part picks it out; N, or Labels on the bar, writes the parts' names over them."),
             new TourStep("Walk", "Walk", "W A S D       walk\nSpace  Shift  up, down\nCtrl          fast\nV             through its eyes\nC             orbit, walk, attract",
                 "Walk, on the bar (or C), hands the camera to the figure: W A S D (or the arrows) walk it round the detector, and into it.",
                 "Space rises, Shift comes down, Ctrl goes fast; a drag looks round. H takes it back to where it began.",

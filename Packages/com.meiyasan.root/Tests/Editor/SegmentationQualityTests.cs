@@ -726,6 +726,7 @@ namespace RootView.Tests
 
                 // the judgement off: a colour per collision, as before
                 StageColours.JudgeSegmentation = false;
+                Assert.AreEqual(SegmentationColouring.Collisions, StageColours.Segmentation, "the switch of old chooses the collisions' colours");
                 hits = Colours(drawn.Host);
                 Assert.AreEqual(HitLayer.SlotColour(2), hits[right]);
                 Assert.AreEqual(HitLayer.SlotColour(0), hits[wrong], "rejected: grey");
@@ -740,12 +741,17 @@ namespace RootView.Tests
                 StageColours.JudgeSegmentation = true;
                 Assert.That(Same(Colours(drawn.Host)[right], StageColours.Good));
 
-                // the outreach look keeps one colour per collision: the public's picture
+                // the outreach look draws what is chosen too, the same in both looks: the judgement, or the collisions
                 TrackLayer.StyleOverride = OutreachDisplay.Style(new OutreachLook());
                 ParticleStyleTable.NotifyChanged();
                 hits = Colours(drawn.Host);
+                Assert.That(Same(hits[right], StageColours.Good), "the right collision: " + hits[right]);
+                Assert.That(Same(hits[wrong], StageColours.Wrong), "a collision's hit rejected: " + hits[wrong]);
+                StageColours.Segmentation = SegmentationColouring.Collisions;
+                hits = Colours(drawn.Host);
                 Assert.AreEqual(HitLayer.SlotColour(2), hits[right]);
                 Assert.AreEqual(HitLayer.SlotColour(0), hits[wrong]);
+                StageColours.Segmentation = SegmentationColouring.RightOrWrong;
                 TrackLayer.StyleOverride = null;
                 ParticleStyleTable.NotifyChanged();
 
@@ -778,7 +784,7 @@ namespace RootView.Tests
                 Assert.That(Same(hits[3], StageColours.Good), "the same, numbered the other way: " + hits[3]);
                 Assert.That(Same(hits[2], StageColours.Wrong), "of no collision of the event, kept in one: " + hits[2]);
                 Assert.That(Same(hits[4], StageColours.NotJudged), "not scored, and nothing simulated to judge it: not judged, not the right collision's green: " + hits[4]);
-                Assert.AreEqual(layer.Size, Sizes(drawn.Host)[4], 1e-4f, "not rejected: its full mark");
+                Assert.AreEqual(layer.Size * HitLayer.NoiseSize, Sizes(drawn.Host)[4], 1e-4f, "not scored: quiet, as what was rejected, out of the way of what was kept");
                 StageColours.Show(Segmented.Unknown, false);
                 Assert.AreEqual(e.Hits.Count - 1, layer.Hits, "switched with the hits whose collision is not judged");
                 StageColours.Show(Segmented.Unknown, true);
@@ -871,14 +877,14 @@ namespace RootView.Tests
                 for (int i = 0; i < 2; i++)
                 {
                     Assert.That(Same(hits[i], StageColours.NotJudged), "inner hit " + i + ", not scored: not judged, not the right collision's green: " + hits[i]);
-                    Assert.AreEqual(layer.Size, sizes[i], 1e-4f);
+                    Assert.AreEqual(layer.Size * HitLayer.NoiseSize, sizes[i], 1e-4f, "not scored: smaller, under what was kept (529 of 931 on a frame crowded the judged ones)");
                 }
                 for (int i = 2; i < 5; i++)
                 {
                     Assert.That(Same(hits[i], StageColours.Good), "outer hit " + (i - 2) + ", in its true collision's number: " + hits[i]);
                     Assert.AreEqual(layer.Size, sizes[i], 1e-4f);
                 }
-                Assert.That(Same(hits[5], StageColours.Good), "of no collision, rejected: " + hits[5]);
+                Assert.That(Same(hits[5], StageColours.Faint) && hits[5].a <= StageColours.FaintOpacity + 1e-4f, "of no collision, rightly rejected: noise, faint grey, never a collision's colour: " + hits[5]);
                 Assert.That(Same(hits[6], StageColours.Wrong), "collision 1's, rejected: " + hits[6]);
                 Assert.AreEqual(layer.Size * HitLayer.NoiseSize, sizes[5], 1e-4f, "what was rejected, smaller");
                 Assert.AreEqual(layer.Size * HitLayer.NoiseSize, sizes[6], 1e-4f);

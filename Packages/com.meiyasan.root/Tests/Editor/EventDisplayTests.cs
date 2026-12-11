@@ -193,8 +193,8 @@ namespace RootView.Tests
                 EventFilter.Current.Simulation = true;
                 EventFilter.NotifyChanged();
 
-                // the outreach look: white and solid as well, at the look's track width (its clean collision, off, draws them wider)
-                var look = new OutreachLook { TrackWidth = 3f, Majestic = false };
+                // the outreach look: white and solid as well, at the look's track width
+                var look = new OutreachLook { TrackWidth = 3f };
                 TrackLayer.StyleOverride = OutreachDisplay.Style(look);
                 EventQueue.Push(GeneratedPion(false));
                 Assert.That(GeneratedStyles(), Is.EqualTo(new[] { 1f }));

@@ -164,7 +164,7 @@ namespace RootView.Player.Hud
             set { if (Director != null && Director.Human != null) Director.Human.FirstPerson = value == Eyes.FirstPerson; }
         }
 
-        [Hud("Part names", Section = "Detector view"), Tooltip("The parts' names over the view: the one under the pointer, the one picked out, the others faint. Off: none (N, or the bar's Names)")]
+        [Hud("Labels", Section = "Detector view"), Tooltip("The parts' names over the view: the one under the pointer, the one picked out, the others faint. Off: none (N, or the bar's Labels)")]
         private bool PartNames
         {
             get => PlayControls.ShowNames;
@@ -230,6 +230,40 @@ namespace RootView.Player.Hud
 
         [Hud("Reconstruction", Section = "Events"), Tooltip("The reconstruction's tracks and clusters shown")]
         private bool Reconstruction { get => EventFilter.Current.Reconstruction; set { EventFilter.Current.Reconstruction = value; EventFilter.NotifyChanged(); } }
+
+        /// <summary>The stage highlighted, as the Highlight row offers it; None: every stage in its own colours.</summary>
+        public enum Highlighted { Generated, Simulation, Reconstruction, None }
+
+        [Hud("Highlight", Section = "Events"), Tooltip("The stage drawn in its colours, the other stages shown grey and faint under it; picked, it is shown if it was not. A stage the event does not hold gives way to the latest one it holds. None: every stage in its own colours")]
+        private Highlighted Highlight
+        {
+            get => StageColours.Highlight.HasValue ? (Highlighted)(int)StageColours.Highlight.Value : Highlighted.None;
+            set
+            {
+                Stage? stage = value == Highlighted.None ? (Stage?)null : (Stage)(int)value;
+                // a stage picked that the filter hides is shown, as the editor's Highlight does: else the pick falls back unseen
+                if (stage.HasValue && !EventFilter.Current.Passes(stage.Value))
+                {
+                    EventFilter.Current.Show(stage.Value);
+                    EventFilter.NotifyChanged();
+                }
+                StageColours.Highlight = stage;
+            }
+        }
+
+        /// <summary>What the colours of a reconstruction's segmentation into collisions show, as the Segmentation row offers it.</summary>
+        public enum SegmentationShown { Off, Collisions, [InspectorName("Right / wrong")] RightOrWrong, [InspectorName("Kept / dropped")] KeptOrDropped }
+
+        [Hud("Segmentation", Section = "Events"), Tooltip("What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while the reconstruction is highlighted or nothing is. Off: its stage's own colours. Collisions: each hit in the colour of the collision it was put in, what was rejected grey. Right / wrong: whether each was put in the right collision, held against the truth (where the event holds one): right green, shared orange, wrong red, noise rejected rightly grey. Kept / dropped: what the segmentation kept and what it dropped")]
+        private SegmentationShown Segmentation
+        {
+            get => !StageColours.SegmentationOn ? SegmentationShown.Off : (SegmentationShown)((int)StageColours.Segmentation + 1);
+            set
+            {
+                StageColours.SegmentationOn = value != SegmentationShown.Off;
+                if (value != SegmentationShown.Off) StageColours.Segmentation = (SegmentationColouring)((int)value - 1);
+            }
+        }
 
         [Hud("p above", Section = "Events", Min = 0f, Max = 1f), Tooltip("Particles of less momentum are left out")]
         private float MomentumAbove
@@ -347,6 +381,17 @@ namespace RootView.Player.Hud
         [Hud("Jets", Section = "Outreach display"), Tooltip("The jets as cones")]
         private bool OutreachJets { get => OutreachFlag(l => l.Jets); set => SetOutreach(l => l.Jets = value); }
 
+        [Hud("Light", Section = "Outreach display", Min = 0f, Max = 1f), Tooltip("A light where the collision happens: 0 none, 1 the strongest, brighter and larger. It flashes as the collision happens, then stays lit")]
+        private float OutreachLight
+        {
+            get => Outreach != null ? Outreach.Look.Light : OutreachLayer.DefaultLight;
+            set
+            {
+                OutreachDisplay display = Outreach;
+                if (display != null) display.SetLight(value); // the light alone drawn again
+            }
+        }
+
         [Hud("Neutrals", Section = "Outreach display"), Tooltip("The neutral particles drawn")]
         private bool OutreachNeutrals { get => OutreachFlag(l => l.Neutrals); set => SetOutreach(l => l.Neutrals = value); }
 
@@ -428,7 +473,7 @@ namespace RootView.Player.Hud
             Title("Events");
             eventsNote = Note("");
             Rows("Events", "AtTheEnd", "KeepTime");
-            Rows("Events", "SlowDown", "Tracks", "Hits", "Positive", "Negative", "Neutral", "Generator", "Simulation", "Reconstruction", "MomentumAbove");
+            Rows("Events", "SlowDown", "Tracks", "Hits", "Positive", "Negative", "Neutral", "Generator", "Simulation", "Reconstruction", "Highlight", "Segmentation", "MomentumAbove");
             var end = new VisualElement();
             end.AddToClassList("rv-line");
             Action(end, "To the end", "The event at its end, whole: every track drawn, every hit shown", () => EventPlayer.End());
@@ -457,7 +502,7 @@ namespace RootView.Player.Hud
 
             Title("Outreach display");
             outreachNote = Note("");
-            Rows("Outreach display", "OutreachOn", "OutreachCaption", "OutreachTowers", "OutreachJets", "OutreachNeutrals", "OutreachGlass", "OutreachFaces", "OutreachSolid");
+            Rows("Outreach display", "OutreachOn", "OutreachCaption", "OutreachTowers", "OutreachJets", "OutreachLight", "OutreachNeutrals", "OutreachGlass", "OutreachFaces", "OutreachSolid");
 
             Title("Keys");
             Keys();
@@ -588,7 +633,7 @@ namespace RootView.Player.Hud
 
             OutreachDisplay outreach = Outreach;
             outreachNote.text = outreach == null ? "Not set up: switch it on once in the editor (" + Where.ViewerOutreach + ")." : "Its full settings are in the editor (" + Where.ViewerOutreach + ").";
-            foreach (string member in new[] { "OutreachOn", "OutreachCaption", "OutreachTowers", "OutreachJets", "OutreachNeutrals", "OutreachGlass", "OutreachFaces", "OutreachSolid" })
+            foreach (string member in new[] { "OutreachOn", "OutreachCaption", "OutreachTowers", "OutreachJets", "OutreachLight", "OutreachNeutrals", "OutreachGlass", "OutreachFaces", "OutreachSolid" })
             {
                 Show(member, outreach != null);
                 if (member != "OutreachOn") Enable(member, outreach != null && outreach.Look.On);
@@ -988,7 +1033,7 @@ namespace RootView.Player.Hud
             Row("Fast", "Ctrl");
             Row("Through its eyes, from behind", "V");
             Row("Back to the start", "H");
-            Row("Part names", "N");
+            Row("Labels (the parts' names)", "N");
             Row("Magnetic field", "F");
             Row("Play or pause", "P");
             Row("Event before, after", "[", "]");

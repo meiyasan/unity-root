@@ -27,15 +27,22 @@ namespace RootView.Tests
         private readonly double duration = EventPlayer.Duration, speed = EventPlayer.Speed, slowDown = EventPlayer.SecondsPerMicrosecond, pace = EventPlayer.Pace;
         private readonly int capacity = EventPlayer.Capacity;
         private readonly bool skipQuiet = EventPlayer.SkipQuiet;
-        // the user's own filter, and the one standing in for it (the outreach look's clean collision), each kept
-        private readonly EventFilter filter = EventFilter.Own, standIn = EventFilter.StandIn;
+        // the user's own filter: the one in use, in either look
+        private readonly EventFilter filter = EventFilter.Own;
         private readonly ParticleStyleTable style = ParticleStyleTable.Current;
         // The outreach display, when on, stands its own style in for the user's (it hides neutrals):
         // a test's layers must see the default look, not the user's outreach.
         private readonly ParticleStyleTable styleOverride = TrackLayer.StyleOverride;
         private readonly UnityEngine.Color hitOverride = HitLayer.ColourOverride;
-        // Its clean collision draws a segmented reconstruction's hits as the segmentation has them: a test's layers draw them all.
-        private readonly bool cleanSegmentation = HitLayer.CleanSegmentation;
+        // With its towers on, it leaves the calorimeters' hits to them ("cal, zdc"): a test's layers draw every collection.
+        private readonly string[] skipCollections = HitLayer.SkipCollections;
+        // The stage highlighted greys the others: a test's layers draw every stage in its own colours (the picture most
+        // tests were written for; a test of the highlight sets it), a segmentation's hits judged where they can be.
+        private readonly Stage? highlight = StageColours.Highlight;
+        private readonly bool segmentationOn = StageColours.SegmentationOn;
+        private readonly SegmentationColouring segmentation = StageColours.Segmentation;
+        // Where the outreach look's light stands, when something chooses (a collision picked): at the interaction point.
+        private readonly Func<Event, OutreachLayer.LightPlace?> lightAt = OutreachLayer.LightAt;
         // The user may have tracks or hits switched off: a test's layers draw both.
         private readonly bool showTracks = EventDrawing.ShowTracks, showHits = EventDrawing.ShowHits;
         // The user's plots hear every event the queue publishes: a test's would be added into their
@@ -62,12 +69,15 @@ namespace RootView.Tests
             EventPlayer.Speed = 1; // forwards at speed 1, paced by time, at the default slow-down, unless a test asks otherwise
             EventPlayer.Pace = 0;
             EventPlayer.SecondsPerMicrosecond = EventPlayer.DefaultSecondsPerMicrosecond;
-            EventFilter.StandIn = null;
             EventFilter.Own = new EventFilter();
             ParticleStyleTable.Current = ParticleStyleTable.ByCharge();
             TrackLayer.StyleOverride = null;
             HitLayer.ColourOverride = UnityEngine.Color.clear;
-            HitLayer.CleanSegmentation = false;
+            HitLayer.SkipCollections = new string[0];
+            StageColours.Highlight = null;
+            StageColours.SegmentationOn = true;
+            StageColours.Segmentation = SegmentationColouring.RightOrWrong;
+            OutreachLayer.LightAt = null;
             EventDrawing.ShowTracks = EventDrawing.ShowHits = true;
         }
 
@@ -86,13 +96,16 @@ namespace RootView.Tests
             EventPlayer.Speed = speed;
             EventPlayer.Pace = pace;
             EventFilter.Own = filter;
-            EventFilter.StandIn = standIn;
             ParticleStyleTable.Current = style;
             TrackLayer.StyleOverride = styleOverride;
             EventDrawing.ShowTracks = showTracks;
             EventDrawing.ShowHits = showHits;
             HitLayer.ColourOverride = hitOverride;
-            HitLayer.CleanSegmentation = cleanSegmentation;
+            HitLayer.SkipCollections = skipCollections;
+            StageColours.Highlight = highlight;
+            StageColours.SegmentationOn = segmentationOn;
+            StageColours.Segmentation = segmentation;
+            OutreachLayer.LightAt = lightAt;
             // back before the user's events are, so that they see the event shown come back
             foreach (Plots.LiveHistogram plot in plots) plot.Listen();
             foreach (Plots.SpiderPlot spider in spiders) spider.Listen();

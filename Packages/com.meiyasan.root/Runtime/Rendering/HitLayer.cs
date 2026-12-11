@@ -53,14 +53,17 @@ namespace RootView.Rendering
         public static Color SlotColour(int slot) => slot >= 1 ? SlotColours[Mathf.Min(slot, SlotColours.Length) - 1] : UnsegmentedGrey;
 
         /// <summary>
-        /// While set (the outreach look's clean collision), the reconstructed hits of an event shown by what was measured
-        /// (<see cref="OutreachDisplay.MeasuredOnly"/>: nothing simulated) that its reconstruction separated into collisions
-        /// (<see cref="Verdict"/>) are drawn as that separation has them: one it did not score is left out (counted with
-        /// what the filter left out), one it rejected is drawn smaller and fainter (<see cref="NoiseSize"/>,
-        /// <see cref="NoiseOpacity"/>), under the rest. Only under the outreach look; an event with simulated hits is drawn
-        /// as it was.
+        /// A segmented hit's colour by what the segmentation's colours show (<see cref="StageColours.Segmentation"/>): its
+        /// collision's (rejected grey); how it was judged; or kept and dropped. <paramref name="slot"/> is its collision
+        /// (0 rejected), <paramref name="judged"/> how it was judged.
         /// </summary>
-        public static bool CleanSegmentation;
+        public static Color SegmentedColour(SegmentationColouring colouring, int slot, Segmented judged) =>
+            colouring == SegmentationColouring.RightOrWrong ? StageColours.Of(judged)
+            : colouring == SegmentationColouring.KeptOrDropped ? (slot >= 1 ? StageColours.Kept : StageColours.Dropped)
+            : SlotColour(slot);
+
+        /// <summary>What this layer drew of the event shown, by colour: what the legend and the caption's key name.</summary>
+        public ColoursDrawn Drew { get; } = new ColoursDrawn();
 
         /// <summary>The largest energy among the hits last built, GeV: the top of the palette where they are coloured by energy (0: none).</summary>
         public double EnergyHigh { get; private set; }
@@ -89,8 +92,9 @@ namespace RootView.Rendering
         /// <summary>
         /// Whether a hit layer last drew an event's segmented hits green, orange or red by whether each was put in the
         /// right collision (<see cref="SegmentationQuality"/>). With <paramref name="orCould"/>, also where it would
-        /// have with <see cref="StageColours.JudgeSegmentation"/> on: in the plain look, with the stages told apart, the
-        /// hits coloured by their particle, and a segmentation the truth can judge. The legend names these colours only then.
+        /// have with <see cref="StageColours.JudgeSegmentation"/> on: with the stages told apart, the hits coloured by
+        /// their particle (or in the outreach look's colour), and a segmentation the truth can judge. The legend names
+        /// these colours only then.
         /// </summary>
         public static bool JudgesSegmentation(Physics.Event e, bool orCould = false)
         {
@@ -230,6 +234,7 @@ namespace RootView.Rendering
                 if (transform.GetChild(i).name == DrawnName) DestroyGenerated(transform.GetChild(i).gameObject);
             Hits = Filtered = Reached = 0;
             segmentationJudgeable = segmentationJudged = false;
+            Drew.Clear(null);
             times.Clear();
         }
 
@@ -249,6 +254,7 @@ namespace RootView.Rendering
             Hits = Filtered = 0;
             times.Clear();
             segmentationJudgeable = segmentationJudged = false;
+            Drew.Clear(current);
             HitTable table = current.Hits;
             if (table.Count == 0 || !EventDrawing.ShowHits)
             {
@@ -278,7 +284,8 @@ namespace RootView.Rendering
             var when = new List<Vector2>();
             var colours = new List<Color>();
             var indices = new List<int>();
-            var quietIndices = new List<int>(); // the noise's marks, drawn first: under the others
+            var quietIndices = new List<int>(); // the noise's marks, and what a segmentation rejected: under the others
+            var faintIndices = new List<int>(); // what the highlight leaves grey: first of all, under everything
             ParticleStyleTable look = TrackLayer.StyleOverride ?? ParticleStyleTable.Current;
             bool lookOn = TrackLayer.StyleOverride != null; // the outreach look stands in: its picture is drawn as it was
             plainColours = !lookOn && ColourOverride.a <= 0f;
@@ -336,19 +343,20 @@ namespace RootView.Rendering
             // something apart: an event of several collisions. (One collision: every hit the one colour, over
             // the style's and the stage's, saying nothing.)
             bool truthSlots = truth != null && (lookOn || truth.Processes.Count >= 2);
-            // In the plain look, with the stages told apart and the hits coloured by their particle, the segmentation
-            // held against the true collisions: a segmented hit green, orange or red by whether it was put in the right
-            // collision, in place of its collision's colour; what it rejected smaller and fainter, under the rest. Green,
-            // orange and red are then its own: the simulated hits keep the stage's colour, not their collision's. (The
-            // outreach look keeps one colour per collision: the public's picture; a colour chosen for the hits stays theirs.)
-            SegmentationQuality judgeable = verdict != null && quality != null && plainColours && !ownColour ? SegmentationQuality.Of(current) : null;
-            SegmentationQuality segmented = StageColours.JudgeSegmentation ? judgeable : null;
-            segmentationJudgeable = judgeable != null;
+            // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
+            Stage? lit = StageColours.HighlightOf(current, filter);
+            // The segmented hits in the segmentation's colours, as chosen (StageColours.Segmentation): their collision's,
+            // whether each was put in the right one (held against the true collisions), or kept and dropped; what was
+            // rejected grey by collision, else smaller and fainter, under the rest. In both looks; a colour chosen for the
+            // hits stays theirs.
+            // Green, orange and red are then the judgement's own: the simulated hits keep the stage's colour, not their
+            // collision's.
+            SegmentationColouring? colouring = verdict != null && !ownColour ? StageColours.SegmentationOf(current, lit) : null;
+            SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
+            segmentationJudgeable = verdict != null && !ownColour && StageColours.CanJudgeSegmentation(current);
             segmentationJudged = segmented != null;
             // What was simulated in the one colour of its stage, where the reconstruction is held against it.
             bool keySimulation = StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle && byQuantity == null;
-            // The outreach look's clean collision of a segmented reconstruction measured alone (CleanSegmentation).
-            bool cleanFrame = CleanSegmentation && lookOn && verdict != null && OutreachDisplay.MeasuredOnly(current);
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -374,48 +382,58 @@ namespace RootView.Rendering
                         break;
                 }
                 if (ColourOverride.a > 0) colour = ColourOverride;
-                // the collision a reconstructed hit was put in (rejected: grey); a hit the segmentation does not hold keeps its colour
-                int slot = table.Stage[i] == Stage.Reconstruction ? (verdict != null ? verdict.SlotOf(current, i) : -1)
+                Stage stage = table.Stage[i];
+                bool reconstructed = stage == Stage.Reconstruction;
+                // the collision a reconstructed hit was put in (rejected: 0), or a simulated one's in the ground truth; -1 none
+                int slot = reconstructed ? (verdict != null ? verdict.SlotOf(current, i) : -1)
                     : truth != null ? truth.SlotOfHit(current, i) : -1;
-                // The outreach look's clean collision of a segmented reconstruction: what the segmentation did not score is
-                // not of its collisions (most of a time frame's silicon hits are of none), what it rejected is drawn quietly.
-                bool cleanSegmented = cleanFrame && table.Stage[i] == Stage.Reconstruction;
-                if (cleanSegmented && slot < 0)
-                {
-                    Filtered++;
-                    continue;
-                }
-                // Drawn by its collision's judgement (its colour, its switch): a reconstructed hit the segmentation holds;
-                // and one it does not hold where nothing else judges it (no simulated hits to hold it against): not judged,
-                // rather than in the reconstruction's plain colour, which is the right collision's green.
-                bool judged = segmented != null && table.Stage[i] == Stage.Reconstruction && (slot >= 0 || segmented.NotScoredNotJudged);
-                bool missed = false;
+                // Drawn in the segmentation's colours: a reconstructed hit it holds; and, held against the truth, one it does
+                // not hold where nothing else judges it (no simulated hits to hold it against): not judged, rather than in the
+                // reconstruction's plain colour, which is the right collision's green.
+                bool bySegmentation = colouring != null && reconstructed && (slot >= 0 || (segmented != null && segmented.NotScoredNotJudged));
+                Segmented judgement = segmented != null && bySegmentation ? segmented.OfHit(i) : Segmented.Unknown;
+                bool judged = segmented != null && bySegmentation;
+                bool missed = false, background = false;
+                Reconstructed made = Reconstructed.Unknown;
                 if (quality != null)
                 {
+                    made = quality.OfHit(i);
                     // a colour of the legend switched off: what was reconstructed that well, or what was missed
                     // (a hit drawn by its collision's judgement: by the colour it is drawn in, that judgement's)
-                    if (judged && !StageColours.Shows(segmented.OfHit(i))) continue;
-                    if (!judged && table.Stage[i] == Stage.Reconstruction && quality.HitsCompared && !StageColours.Shows(quality.OfHit(i))) continue;
+                    if (judged && !StageColours.Shows(judgement)) continue;
+                    if (!judged && reconstructed && quality.HitsCompared && !StageColours.Shows(made)) continue;
                     if (!StageColours.ShowMissed && quality.HitMissed(i)) continue;
                     // a simulated hit of what was merged into the event from another source (background)
-                    bool background = owned && table.Stage[i] != Stage.Reconstruction && particles.IsBackground(particle);
+                    background = owned && !reconstructed && particles.IsBackground(particle);
                     if (background && !StageColours.ShowBackground) continue;
-                    if (!ownColour) colour = StageColours.Over(colour, table.Stage[i], quality.OfHit(i), quality.HasSimulation && byQuantity == null, quality.HitsCompared, background, keySimulation);
+                    if (!ownColour) colour = StageColours.Over(colour, stage, made, quality.HasSimulation && byQuantity == null, quality.HitsCompared, background, keySimulation);
                     missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
                 }
-                // The collision before how well the hit was reconstructed. In the plain look, of the ground
-                // truth's: only a hit of a collision (what is of none — the background, the unknown — keeps its
-                // sand or its stage's colour), only in an event of several, and not while the segmentation is judged.
-                bool fromTruth = table.Stage[i] != Stage.Reconstruction;
-                // Judged (the plain look): whether it was put in the right collision.
-                if (judged) colour = StageColours.Of(segmented.OfHit(i));
-                else if (slot >= 0 && !ownColour && (lookOn || !fromTruth || (slot > 0 && truthSlots && segmented == null)))
+                else background = owned && !reconstructed && particles.IsBackground(particle);
+                // The collision before how well the hit was reconstructed. Of the ground truth's, for a simulated hit: in the
+                // outreach look each; in the plain look only a hit of a collision (what is of none — the background, the
+                // unknown — keeps its sand or its stage's colour), only in an event of several, and not while the
+                // segmentation is judged.
+                if (bySegmentation) colour = SegmentedColour(colouring.Value, slot, judgement);
+                else if (!reconstructed && slot >= 0 && !ownColour && (lookOn || (slot > 0 && truthSlots && segmented == null)))
                     colour = SlotColour(slot);
-                // the detector's own noise, and what the segmentation rejected while it is judged: there, and out of
-                // the way of what is judged
-                bool quiet = (!lookOn && quality != null && table.Stage[i] == Stage.Reconstruction
-                              && (judged ? slot == 0 : slot < 0 && quality.OfHit(i) == Reconstructed.Noise))
-                             || (cleanSegmented && slot == 0);
+                // What the segmentation rightly rejected (noise: of no collision, judged right): grey and faint, highlight or
+                // none, never in the right collision's green, which is the reconstruction's colour too.
+                bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;
+                // Under the highlight, grey and faint: another stage, the background, the detector's noise, and what is
+                // neither scored nor judged — what the segmentation did not score, what nothing could judge.
+                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background
+                    || (reconstructed && quality != null && (made == Reconstructed.Background || made == Reconstructed.Noise))
+                    || (reconstructed && colouring != null && slot < 0)
+                    || (judged && judgement == Segmented.Unknown)
+                    || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && made == Reconstructed.Unknown)));
+                // the detector's own noise, and what the segmentation rejected (or did not score, where it is judged) while
+                // its judgement or its filtering is drawn: there, and out of the way of what it kept (by collision, what it
+                // rejected is plain grey)
+                bool quiet = !faint && reconstructed
+                             && (bySegmentation ? slot <= 0 && colouring != SegmentationColouring.Collisions
+                                 : !lookOn && quality != null && slot < 0 && made == Reconstructed.Noise);
+                if (faint) colour = StageColours.Faded(colour);
                 int inPart = placing ? ExplodedPlaces.PartOfHit(current, detector, i) : -1;
                 bool inNoPart = placing && inPart < 0;
                 if (placing && inPart >= 0 && inPart < partCount && !measures[inPart])
@@ -433,12 +451,20 @@ namespace RootView.Rendering
                     colour = new Color(NoPartGrey.r, NoPartGrey.g, NoPartGrey.b, colour.a * NoPartGrey.a);
                     InNoPart++;
                 }
+                // what the legend and the caption's key may name: the colours drawn
+                if (faint)
+                {
+                    Drew.Faint++;
+                    if (reconstructed && colouring != null && slot < 0) Drew.NotScored++;
+                }
+                else if (bySegmentation) Drew.AddSegmented(colouring.Value, slot, judgement);
                 float mark = size;
                 if (quiet)
                 {
                     mark *= NoiseSize;
                     colour.a *= NoiseOpacity;
                 }
+                else if (faint) mark *= NoiseSize; // (its opacity is the faint grey's already)
                 if (picked >= 0)
                 {
                     if (particle == picked) mark = size * 1.7f;
@@ -454,7 +480,7 @@ namespace RootView.Rendering
                     when.Add(new Vector2((float)table.Time[i], missed ? -mark : mark)); // a size below zero: drawn open
                     colours.Add(colour);
                 }
-                List<int> into = quiet ? quietIndices : indices;
+                List<int> into = faint ? faintIndices : quiet ? quietIndices : indices;
                 into.Add(first); into.Add(first + 1); into.Add(first + 2);
                 into.Add(first + 1); into.Add(first + 3); into.Add(first + 2);
                 times.Add(table.Time[i]);
@@ -468,10 +494,12 @@ namespace RootView.Rendering
             mesh.SetUVs(0, corners);
             mesh.SetUVs(1, when);
             mesh.SetColors(colours);
-            if (quietIndices.Count > 0)
+            // the faint first, then the quiet, then the rest: each drawn over what is less
+            if (faintIndices.Count > 0 || quietIndices.Count > 0)
             {
-                quietIndices.AddRange(indices);
-                indices = quietIndices;
+                faintIndices.AddRange(quietIndices);
+                faintIndices.AddRange(indices);
+                indices = faintIndices;
             }
             mesh.SetTriangles(indices, 0, true);
             // A mark has no size until the shader gives it one: room for one at the edge of the view.

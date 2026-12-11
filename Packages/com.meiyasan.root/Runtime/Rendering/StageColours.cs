@@ -1,8 +1,75 @@
+using System.Runtime.CompilerServices;
 using RootView.Physics;
 using UnityEngine;
 
 namespace RootView.Rendering
 {
+    /// <summary>What the colours of a reconstruction's segmentation into collisions show (<see cref="StageColours.Segmentation"/>).</summary>
+    public enum SegmentationColouring
+    {
+        /// <summary>Each segmented hit in the colour of the collision it was put in (<see cref="HitLayer.SlotColour"/>); what was rejected grey.</summary>
+        Collisions = 0,
+        /// <summary>Each by whether it was put in the right collision, held against the truth (<see cref="SegmentationQuality"/>): right green, shared orange, wrong red.</summary>
+        RightOrWrong = 1,
+        /// <summary>The segmentation's filtering: what it kept in a collision bright (<see cref="StageColours.Kept"/>), what it rejected in a quiet colour of its own (<see cref="StageColours.Dropped"/>).</summary>
+        KeptOrDropped = 2,
+    }
+
+    /// <summary>
+    /// What a layer drew of the event shown, by colour (<see cref="HitLayer.Drew"/>, <see cref="OutreachLayer.Drew"/>), in
+    /// hits (a tower counts the hits it holds): what a legend or a caption's key names, so that it never names a colour
+    /// nothing is drawn in.
+    /// </summary>
+    public sealed class ColoursDrawn
+    {
+        /// <summary>The event these were drawn of.</summary>
+        public Physics.Event Of { get; private set; }
+        /// <summary>Drawn in the colour of the collision a segmentation put them in: [0] rejected, [1] the first, [2] the second, [3] the third and later.</summary>
+        public readonly int[] Collisions = new int[4];
+        /// <summary>Drawn by whether each was put in the right collision, by <see cref="Segmented"/> (what is drawn grey under the highlight counts with <see cref="Faint"/>).</summary>
+        public readonly int[] Judged = new int[4];
+        /// <summary>Drawn as kept in a collision, and as rejected (<see cref="SegmentationColouring.KeptOrDropped"/>).</summary>
+        public int Kept, Dropped;
+        /// <summary>Drawn grey and faint under the highlight; <see cref="NotScored"/> of them reconstructed hits a segmentation did not score.</summary>
+        public int Faint, NotScored;
+
+        /// <summary>Nothing drawn yet of an event.</summary>
+        public void Clear(Physics.Event e)
+        {
+            Of = e;
+            System.Array.Clear(Collisions, 0, Collisions.Length);
+            System.Array.Clear(Judged, 0, Judged.Length);
+            Kept = Dropped = Faint = NotScored = 0;
+        }
+
+        /// <summary>Adds what another layer drew of the same event.</summary>
+        public void Add(ColoursDrawn other)
+        {
+            if (other == null) return;
+            for (int k = 0; k < Collisions.Length; k++) Collisions[k] += other.Collisions[k];
+            for (int k = 0; k < Judged.Length; k++) Judged[k] += other.Judged[k];
+            Kept += other.Kept;
+            Dropped += other.Dropped;
+            Faint += other.Faint;
+            NotScored += other.NotScored;
+        }
+
+        /// <summary>
+        /// Counts what was drawn in a segmentation's colours: a hit's mark, or a tower of <paramref name="hits"/> hits; its
+        /// collision (0 rejected), how it was judged.
+        /// </summary>
+        public void AddSegmented(SegmentationColouring colouring, int slot, Segmented judged, int hits = 1)
+        {
+            if (colouring == SegmentationColouring.RightOrWrong) Judged[(int)judged] += hits;
+            else if (colouring == SegmentationColouring.KeptOrDropped)
+            {
+                if (slot >= 1) Kept += hits;
+                else Dropped += hits;
+            }
+            else Collisions[Mathf.Clamp(slot, 0, 3)] += hits;
+        }
+    }
+
     /// <summary>
     /// The three stages of an event told apart at a glance, whatever the particle style in use:
     /// what was generated in white; what was simulated in the style's own colours (the outreach look's
@@ -16,6 +83,10 @@ namespace RootView.Rendering
     /// In an event whose reconstruction is held against its simulation, the plain look draws what was
     /// simulated in the one colour that stands for the stage (<see cref="KeySimulation"/>): a style's red,
     /// green and blue would say two things beside the reconstruction's red and green.
+    ///
+    /// One stage is highlighted (<see cref="Highlight"/>, the latest an event holds by default): drawn in its
+    /// colours, with the other stages grey and faint under it, in both looks. The segmented hits of a
+    /// reconstruction are drawn in the colours of its segmentation, as chosen (<see cref="Segmentation"/>).
     /// </summary>
     public static class StageColours
     {
@@ -33,27 +104,175 @@ namespace RootView.Rendering
             }
         }
 
-        private static bool judgeSegmentation = true;
+        // ---- the highlight ----------------------------------------------------------------------
+
+        private static Stage? highlight = Stage.Reconstruction;
 
         /// <summary>
-        /// The reconstructed hits a reconstruction segmented into collisions (<see cref="Verdict"/>), held against the
-        /// true collisions (<see cref="SegmentationQuality"/>): green when put in the right collision, orange when they
-        /// stand for several, red when wrong (put in another collision, kept in one while of none, or rejected while a
-        /// collision's); what was rejected smaller and fainter, under the rest. Only in the plain look, with the stages
-        /// told apart (<see cref="On"/>), the hits coloured by their particle (no colour chosen for them, no
-        /// <see cref="HitLayer.ColourOverride"/>), and a truth to hold the segmentation against. Off, or wherever one of
-        /// these is missing, a segmented hit is drawn in its collision's colour (grey when rejected), or in the colour
-        /// chosen for the hits.
+        /// The stage highlighted: drawn in its own colours, and under it, grey and faint (<see cref="Faint"/>), the
+        /// other stages the filter shows, what was merged into the event from other sources (background), the
+        /// detector's noise, and what a segmentation did not score or nothing could judge — tracks, hits, towers and
+        /// jets, in both looks. A stage the event shown does not hold, or the filter does not show, gives way to the
+        /// latest one shown that it holds (<see cref="HighlightOf"/>); and the reconstruction, the default, is the latest
+        /// there is: each event is shown by its latest stage until another is picked. Null: nothing highlighted, every
+        /// stage in its own colours.
+        /// </summary>
+        public static Stage? Highlight
+        {
+            get => highlight;
+            set
+            {
+                if (highlight == value) return;
+                highlight = value;
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        // the stages from the latest: what the highlight falls back to
+        private static readonly Stage[] Latest = { Stage.Reconstruction, Stage.Simulation, Stage.Generator };
+
+        /// <summary>
+        /// The stage highlighted in an event: <see cref="Highlight"/> where the event holds it and the filter shows it;
+        /// else the latest stage it holds that the filter shows (the reconstruction, the simulation, the generator).
+        /// Null when nothing is highlighted, or nothing of the event is shown.
+        /// </summary>
+        public static Stage? HighlightOf(Physics.Event e, EventFilter filter = null) => HighlightOf(e, filter ?? EventFilter.Current, highlight);
+
+        /// <summary>The stage highlighted in an event with a stage <paramref name="picked"/> (null: none), under a filter: as <see cref="HighlightOf(Physics.Event, EventFilter)"/>.</summary>
+        public static Stage? HighlightOf(Physics.Event e, EventFilter filter, Stage? picked)
+        {
+            if (!picked.HasValue || e == null || e.IsEmpty || filter == null) return null;
+            if (filter.Passes(picked.Value) && Holds(e, picked.Value)) return picked;
+            foreach (Stage stage in Latest)
+                if (filter.Passes(stage) && Holds(e, stage)) return stage;
+            return null;
+        }
+
+        // Which stages an event holds, worked out once for it: its items do not change once it is made, and the
+        // highlight is asked for every layer built and every caption drawn.
+        private static readonly ConditionalWeakTable<Physics.Event, bool[]> held = new ConditionalWeakTable<Physics.Event, bool[]>();
+
+        /// <summary>Whether an event holds anything of a stage: particles, hits, tracks or clusters.</summary>
+        public static bool Holds(Physics.Event e, Stage stage) => e != null && !e.IsEmpty && held.GetValue(e, StagesHeld)[(int)stage];
+
+        private static bool[] StagesHeld(Physics.Event e)
+        {
+            var by = new bool[3];
+            for (int s = 0; s < by.Length; s++)
+            {
+                var stage = (Stage)s;
+                by[s] = e.Count(ItemKind.Particle, stage) > 0 || e.Count(ItemKind.Hit, stage) > 0 || e.Count(ItemKind.Track, stage) > 0 || e.Count(ItemKind.Cluster, stage) > 0;
+            }
+            return by;
+        }
+
+        /// <summary>What is drawn under the highlight: grey (its opacity a share of what it would have, <see cref="FaintOpacity"/>; a hit's mark smaller too, <see cref="HitLayer.NoiseSize"/>).</summary>
+        public static Color Faint = new Color(0.55f, 0.55f, 0.55f, 1f);
+
+        /// <summary>The share of its opacity what is drawn faint keeps.</summary>
+        public static float FaintOpacity = 0.35f;
+
+        /// <summary>A colour as drawn under the highlight: <see cref="Faint"/>, with a share of its opacity.</summary>
+        public static Color Faded(Color colour) => new Color(Faint.r, Faint.g, Faint.b, colour.a * FaintOpacity);
+
+        // ---- the segmentation's colours -----------------------------------------------------------
+
+        private static bool segmentationOn = true;
+        private static SegmentationColouring segmentation = SegmentationColouring.RightOrWrong;
+
+        /// <summary>
+        /// The reconstructed hits a reconstruction segmented into collisions (<see cref="Verdict"/>) drawn in the colours of
+        /// its segmentation, as <see cref="Segmentation"/> chooses, in both looks; towers alike. Off: in their stage's own
+        /// colours. Only while the reconstruction is highlighted, or nothing is (<see cref="SegmentationOf"/>).
+        /// </summary>
+        public static bool SegmentationOn
+        {
+            get => segmentationOn;
+            set
+            {
+                if (segmentationOn == value) return;
+                segmentationOn = value;
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        /// <summary>
+        /// What the segmentation's colours show: each hit's collision (what it rejected grey); whether it was put in the
+        /// right one, held against the truth (where the event holds none, its collision instead); or what the segmentation
+        /// kept and dropped. Judged or filtered, what it rejected is drawn smaller and fainter, under the rest; what it did
+        /// not score, grey and faint under the highlight.
+        /// </summary>
+        public static SegmentationColouring Segmentation
+        {
+            get => segmentation;
+            set
+            {
+                if (segmentation == value) return;
+                segmentation = value;
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        /// <summary>
+        /// Whether the segmented hits are drawn by whether each was put in the right collision
+        /// (<see cref="SegmentationColouring.RightOrWrong"/>, the segmentation's colours on): the plain look's switch of
+        /// old, now one of the <see cref="Segmentation"/> choices. Set on, it switches the colours on too; set off, it
+        /// chooses the collisions' colours.
         /// </summary>
         public static bool JudgeSegmentation
         {
-            get => judgeSegmentation;
+            get => segmentationOn && segmentation == SegmentationColouring.RightOrWrong;
             set
             {
-                if (judgeSegmentation == value) return;
-                judgeSegmentation = value;
-                EventQueue.NotifyStyleChanged();
+                if (value)
+                {
+                    SegmentationOn = true;
+                    Segmentation = SegmentationColouring.RightOrWrong;
+                }
+                else if (segmentation == SegmentationColouring.RightOrWrong) Segmentation = SegmentationColouring.Collisions;
             }
+        }
+
+        /// <summary>Whether an event's segmentation can be held against a truth: the stages told apart (<see cref="On"/>) and a truth that judges it (<see cref="SegmentationQuality.Of"/>).</summary>
+        public static bool CanJudgeSegmentation(Physics.Event e) => on && e != null && SegmentationQuality.Of(e) != null;
+
+        /// <summary>
+        /// What an event's segmented hits are drawn by, with the stage <paramref name="highlighted"/> in it
+        /// (<see cref="HighlightOf"/>): <see cref="Segmentation"/>, the collisions' colours in place of the judgement
+        /// where nothing can judge it. Null where they are not drawn so: the colours off, no segmentation, or another
+        /// stage highlighted (the reconstruction is drawn faint then).
+        /// </summary>
+        public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted) =>
+            SegmentationOf(e, highlighted, segmentationOn ? segmentation : (SegmentationColouring?)null);
+
+        /// <summary>What an event's segmented hits are drawn by with <paramref name="chosen"/> (null: the colours off): as <see cref="SegmentationOf(Physics.Event, Stage?)"/>.</summary>
+        public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted, SegmentationColouring? chosen)
+        {
+            if (!chosen.HasValue || e == null || e.IsEmpty) return null;
+            if (highlighted.HasValue && highlighted.Value != Stage.Reconstruction) return null;
+            Verdict verdict = Verdict.Of(e);
+            if (verdict == null || !verdict.HasSegmentation) return null;
+            if (chosen.Value == SegmentationColouring.RightOrWrong && !CanJudgeSegmentation(e)) return SegmentationColouring.Collisions;
+            return chosen;
+        }
+
+        /// <summary>A segmented hit the segmentation kept in a collision, while its filtering is shown (<see cref="SegmentationColouring.KeptOrDropped"/>).</summary>
+        public static Color Kept = new Color(1.00f, 0.88f, 0.30f, 1f);
+
+        /// <summary>One it rejected: a quiet colour of its own, drawn smaller and fainter, under the rest.</summary>
+        public static Color Dropped = new Color(0.85f, 0.32f, 0.62f, 1f);
+
+        /// <summary>What every layer drew of an event, by colour: hits and towers together; nothing where none drew it.</summary>
+        public static ColoursDrawn Drawn(Physics.Event e)
+        {
+            var all = new ColoursDrawn();
+            all.Clear(e);
+            if (e == null) return all;
+            foreach (HitLayer layer in HitLayer.All)
+                if (layer != null && ReferenceEquals(layer.Drew.Of, e)) all.Add(layer.Drew);
+            foreach (OutreachLayer layer in OutreachLayer.All)
+                if (layer != null && ReferenceEquals(layer.Drew.Of, e)) all.Add(layer.Drew);
+            return all;
         }
 
         public static Color Generated = new Color(0.97f, 0.97f, 0.97f, 1f);

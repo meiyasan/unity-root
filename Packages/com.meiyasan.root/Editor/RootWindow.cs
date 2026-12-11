@@ -20,7 +20,7 @@ namespace RootView.EditorTools
     ///
     /// Above them, always in sight: Read and Fire, the one thing still missing, what runs, the event shown
     /// and what is drawn of it, playing it, the legend and what is shown. What a page draws is the code of
-    /// windows that are never shown themselves (<see cref="HostedPages"/>).
+    /// pages shared with the Inspector and the Scene view (<see cref="HostedPages"/>).
     /// </summary>
     public sealed class RootWindow : RootViewWindow
     {
@@ -116,8 +116,8 @@ namespace RootView.EditorTools
         }
 
         // What stays in sight above the sections: the one thing missing, what Read and Fire take from (or
-        // what runs, or what failed), the event shown and what is drawn of it, playing it, its legend and
-        // what of it is shown.
+        // what runs, or what failed), the event shown and what is drawn of it, playing it, the stage highlighted
+        // (and the segmentation's colours), its legend and what of it is shown.
         protected override bool TopRows()
         {
             NextStep();
@@ -129,6 +129,7 @@ namespace RootView.EditorTools
             EventsWindow.PlayRow(current, ref playingOpen);
             if (playingOpen) EventsWindow.PlayingOptions(current);
             EditorGUILayout.Space(2);
+            EventsWindow.HighlightRows(current);
             EventsWindow.StageSwitches(current);
             EventsWindow.ShowSwitches();
             return true;
@@ -325,7 +326,7 @@ namespace RootView.EditorTools
                     OutreachDisplay display = OutreachTools.Current;
                     if (display == null) return "no detector shown";
                     if (!display.Look.On) return "off";
-                    return "on" + (display.Look.Majestic ? " · Majestic" : "") + (display.Look.Towers ? " · Towers" : "") + (display.Look.Jets ? " · Jets" : "");
+                    return "on" + (display.Look.Light > 0f ? $" · Light {display.Look.Light:0.##}" : "") + (display.Look.Towers ? " · Towers" : "") + (display.Look.Jets ? " · Jets" : "");
                 }
                 case Section.Geometry:
                 {
@@ -524,7 +525,7 @@ namespace RootView.EditorTools
                     break;
                 }
                 case Section.Plots:
-                    HostedPages.Instance<PlotsWindow>().DrawContent(true);
+                    HostedPages.Instance<PlotsPage>().DrawContent(true);
                     break;
                 case Section.Filter:
                     pages.FilterPage();
@@ -837,9 +838,6 @@ namespace RootView.EditorTools
                 int section;
                 if (one is EventDisplayWindow display) section = (int)display.Replacement;
                 else if (one is Geant4Window geant4) section = (int)geant4.Replacement;
-                else if (one is EventsWindow) section = (int)RootWindow.Section.Events;
-                else if (one is GeometryWindow) section = (int)RootWindow.Section.Geometry;
-                else if (one is FieldWindow) section = (int)RootWindow.Section.Field;
                 else continue;
                 RootViewWindow.OpenInPlaceOf<RootWindow>(one, section);
                 one.Close();

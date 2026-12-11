@@ -17,8 +17,11 @@ namespace RootView.EditorTools
     /// The tree is read from the bundle as it is opened, one level at a time: a calorimeter's
     /// hundred thousand cells cost nothing until their parent is opened, and then only the first
     /// few hundred are listed.
+    ///
+    /// The ROOT Viewer's Geometry section (and the Inspector's) draws it: a <see cref="HostedPage"/>, not a
+    /// window, whatever its name says.
     /// </summary>
-    public sealed class GeometryWindow : EditorWindow
+    public sealed class GeometryWindow : HostedPage
     {
         private const int RowsPerLevel = 150;
 
@@ -55,22 +58,6 @@ namespace RootView.EditorTools
         {
             RootWindow.Open(onTab == StyleTab ? RootWindow.Section.Style : onTab == FieldsTab ? RootWindow.Section.Field : onTab == ScoredTab ? RootWindow.Section.Maps : RootWindow.Section.Geometry);
         }
-
-        private void OnEnable() => titleContent = new GUIContent("Geometry", "The detector's geometry: its file, its parts, its materials, the changes made to it.");
-
-        // Never shown as a window of its own any more: its page is the ROOT Viewer's Geometry section. One
-        // brought back by an old layout opens the viewer there and closes.
-        private void OnGUI()
-        {
-            EditorApplication.delayCall += () =>
-            {
-                if (this == null) return;
-                RootViewWindow.OpenInPlaceOf<RootWindow>(this, (int)RootWindow.Section.Geometry);
-                Close();
-            };
-        }
-
-        private void OnInspectorUpdate() => Repaint();
 
         private static DetectorRenderer Shown => DetectorImport.Shown;
 
@@ -475,7 +462,7 @@ namespace RootView.EditorTools
                     SceneView.RepaintAll();
                 }));
             }
-            pills.Add(PanelStyle.Pill.Switch("Part names", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", DetectorLabels.Enabled, () => { DetectorLabels.Enabled = !DetectorLabels.Enabled; SceneView.RepaintAll(); }));
+            pills.Add(PanelStyle.Pill.Switch("Labels", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", DetectorLabels.Enabled, () => { DetectorLabels.Enabled = !DetectorLabels.Enabled; SceneView.RepaintAll(); }));
             if (DetectorKinds.Problem != null) PanelStyle.Warning(DetectorKinds.Problem);
             PanelStyle.Pills(new GUIContent("Show"), pills);
         }
@@ -912,11 +899,11 @@ namespace RootView.EditorTools
                 }
         }
 
-        // The outreach look's row: what it shows — the clean collision, towers, jets — attract mode, and its
-        // settings in the Inspector. The look is put on elsewhere (the eye on the Viewer's Outreach bar, the
+        // The outreach look's row: what it shows — towers, jets — attract mode, and its settings in the Inspector;
+        // under it, the light at the collision. The look is put on elsewhere (the eye on the Viewer's Outreach bar, the
         // Inspector's switch); these are set while it is off too, for when it is on.
-        /// <summary>What the outreach look's clean collision does, for its switches.</summary>
-        public const string MajesticTip = "The event as a clean collision: a bright point where it happens, the particles leaving it as clear, wider tracks with their hits, the towers and the beams; showers, curling low-momentum tracks, background and the reconstruction left out. An event with a reconstruction and nothing simulated (a time frame of the reconstruction read alone) shows what was measured instead: its hits and towers in the colours of the collisions the reconstruction separated them into, what it did not score left out. Its own filter stands in for yours; off, yours is back as it was.";
+        /// <summary>What the outreach look's light does, for its sliders.</summary>
+        public const string LightTip = "A light where the collision happens, in the outreach look: 0 none, 1 the strongest, brighter and larger as it goes up. It flashes when the clock reaches the collision, then stays lit as a steady glow. Not a lamp of the scene: a glow drawn over the picture.";
 
         public static void OutreachRow(bool settingsButton = true)
         {
@@ -924,10 +911,9 @@ namespace RootView.EditorTools
             bool on = display != null && display.On;
             OutreachLook look = display != null ? display.Look : null;
             OutreachLayer drawn = display != null ? display.GetComponent<OutreachLayer>() : null;
-            bool majestic = look != null && look.Majestic, towers = look != null && look.Towers, jets = look != null && look.Jets;
+            bool towers = look != null && look.Towers, jets = look != null && look.Jets;
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("Majestic", MajesticTip, majestic, () => { look.Majestic = !look.Majestic; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
                 PanelStyle.Pill.Switch(on && drawn != null && towers ? $"Towers ({drawn.Towers})" : "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", towers, () => { look.Towers = !look.Towers; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
                 PanelStyle.Pill.Switch(on && drawn != null && jets ? $"Jets ({drawn.Jets})" : "Jets", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", jets, () => { look.Jets = !look.Jets; OutreachTools.Changed(display); SceneView.RepaintAll(); }, look != null),
                 PanelStyle.Pill.Switch("Attract", "Attract mode: the simulated events kept, played one after another in a random order, in the outreach look with towers and jets, each in the time given, then the next. The view is left as it is. A pause, End or a choice of what happens at the end ends it; off, everything is as it was.",
@@ -940,7 +926,7 @@ namespace RootView.EditorTools
                     foreach (DetectorRenderer renderer in DetectorRenderer.All)
                         if (renderer != null) { DetectorViewPanel.Show(DetectorImport.ViewOf(renderer), ViewPanelKind.Outreach); break; }
                 }));
-            PanelStyle.Pills(new GUIContent("Outreach", "The public's view: the detector as glass, the event in one colour, towers, jets, a logo and a caption; attract mode plays the events in it by themselves. Set while the look is off too: it shows them once it is on."), pills);
+            PanelStyle.Pills(new GUIContent("Outreach", "The public's view: the detector as glass, the event in one colour, towers, jets, a light at the collision, a logo and a caption; attract mode plays the events in it by themselves. Set while the look is off too: it shows them once it is on."), pills);
             if (AttractMode.On)
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -951,6 +937,21 @@ namespace RootView.EditorTools
                     GUILayout.Label("s", GUILayout.ExpandWidth(false));
                     GUILayout.FlexibleSpace();
                 }
+            LightRow(display);
+        }
+
+        /// <summary>The outreach look's light, a slider in the switches' column: dragged, the light alone is drawn again.</summary>
+        public static void LightRow(OutreachDisplay display)
+        {
+            OutreachLook look = display != null ? display.Look : null;
+            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUI.DisabledScope(look == null))
+            {
+                GUILayout.Label(new GUIContent("Light", LightTip), GUILayout.Width(PanelStyle.NameWidth));
+                EditorGUI.BeginChangeCheck();
+                float light = EditorGUILayout.Slider(look != null ? look.Light : OutreachLayer.DefaultLight, 0f, 1f);
+                if (EditorGUI.EndChangeCheck() && look != null) OutreachTools.LightChanged(display, light);
+            }
         }
     }
 }

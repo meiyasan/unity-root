@@ -22,8 +22,9 @@ namespace RootView.Rendering
     {
         public bool On;
 
-        [Tooltip("The event as a clean collision: a bright point where it happens, the particles that leave it as clear, wider tracks with their hits, the calorimeters' towers and the beams; what the detector made of them (showers, curling low-momentum tracks), background laid over the collision and the reconstruction left out. An event that holds a reconstruction and nothing simulated (a time frame of the reconstruction read alone) shows what was measured instead: its reconstructed hits and towers, in the colours of the collisions the reconstruction separated them into, what it did not score left out. Its own filter stands in for yours while it is on; off, yours is back as it was.")]
-        public bool Majestic = true;
+        // (A look kept before had a "Majestic" switch here: read back, it is left out and the light takes its default.)
+        [Tooltip("A light where the collision happens: 0 none, 1 the strongest, brighter and larger. It flashes when the clock reaches the collision and stays lit after, as a steady glow.")]
+        [Range(0f, 1f)] public float Light = OutreachLayer.DefaultLight;
 
         public Color Background = new Color(0.015f, 0.02f, 0.045f, 1f);
 
@@ -95,7 +96,7 @@ namespace RootView.Rendering
 
         public bool Caption = true;
         public string Title = string.Empty;
-        [Tooltip("One line each. {process} {reconstructed} {collisions} {kinematics} {beams} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title; without {reconstructed}, what the reconstruction took the event for goes under the process; without {collisions}, the colours of the collisions it separated the hits into go under that; without {kinematics} or {beams}, the collision's Q², x, y and its beams go under them.")]
+        [Tooltip("One line each. {process} {reconstructed} {collisions} {kinematics} {beams} {runevent} {run} {event} {file} {date} {time} {particles} {hits} {view}. A line whose every field is unknown is left out. Without {view}, how the detector is cut or taken apart goes under the title; without {reconstructed}, what the reconstruction took the event for goes under the process; without {collisions}, the key of the colours its segmentation into collisions is drawn in goes under that; without {kinematics} or {beams}, the collision's Q², x, y and its beams go under them.")]
         [TextArea(2, 6)] public string Lines = "{process}\n{reconstructed}\n{collisions}\n{kinematics}\n{beams}\n{runevent}\n{date}\n{file}";
         [Tooltip("The process named when the event does not name one.")]
         public string Process = string.Empty;
@@ -116,8 +117,10 @@ namespace RootView.Rendering
     /// <summary>
     /// The detector shown as experiments show their events to the public: on black, the detector
     /// as tinted glass, tracks in one bright colour, hits as green points, calorimeter energy as
-    /// blue towers, jets as orange cones — and a caption with the experiment's logo and what the
-    /// event is (process, run and event, when, from which file).
+    /// blue towers, jets as orange cones, a light where the collision happens — and a caption with
+    /// the experiment's logo and what the event is (process, run and event, when, from which file).
+    /// What is drawn is what the user's own filter shows, the stage highlighted in its colours
+    /// (<see cref="StageColours.Highlight"/>).
     ///
     /// It changes nothing the user has set up: the style table, the hit colours, the stage's
     /// background are stood in for while it is on, and are as they were when it is off. Works the
@@ -164,7 +167,6 @@ namespace RootView.Rendering
         {
             if (!active.Contains(this)) active.Add(this);
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
-            EventQueue.Published += OnPublished;
             Apply();
         }
 
@@ -192,23 +194,8 @@ namespace RootView.Rendering
         private void OnDisable()
         {
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
-            EventQueue.Published -= OnPublished;
             Undo();
             active.Remove(this);
-        }
-
-        // The style this display stands in for the user's (TrackLayer.StyleOverride), while it does: only that one is
-        // made again for each event shown, never one something else stands in.
-        [System.NonSerialized] private ParticleStyleTable styleStood;
-
-        // A new event is shown, before the layers are told of it: a clean collision's stages follow it (CleanStages),
-        // and so does its style (Style), so that each event is drawn by what it holds. The user's own filter is not
-        // touched: only the clean collision's, while it stands in.
-        private void OnPublished(Physics.Event shown)
-        {
-            if (!look.On || !look.Majestic || !isActiveAndEnabled) return;
-            if (clean != null && ReferenceEquals(EventFilter.StandIn, clean)) CleanStages(clean, shown);
-            if (styleStood != null && ReferenceEquals(TrackLayer.StyleOverride, styleStood)) TrackLayer.StyleOverride = styleStood = Style(look, shown);
         }
 
         /// <summary>Takes another look and shows it.</summary>
@@ -235,6 +222,20 @@ namespace RootView.Rendering
         private void Reset() => look.OwnGrade = true;
 #endif
 
+        /// <summary>
+        /// Sets the light's strength (<see cref="OutreachLook.Light"/>) and draws the light again, alone: what a slider
+        /// dragged calls, without building the rest of the picture again.
+        /// </summary>
+        public void SetLight(float light)
+        {
+            look.Light = Mathf.Clamp01(light);
+            if (!On) return;
+            OutreachLayer layer = GetComponent<OutreachLayer>();
+            if (layer == null || !layer.enabled) return;
+            layer.Light = look.Light;
+            layer.RebuildLight();
+        }
+
         /// <summary>Brings what is drawn in line with the look. Call after changing <see cref="Look"/> in place.</summary>
         public void Apply()
         {
@@ -255,24 +256,12 @@ namespace RootView.Rendering
             Shader.SetGlobalVector(GlassTintId, look.GlassTint);
             Shader.SetGlobalFloat(GlassFaceId, look.FaceOpacity);
 
-            // the clean collision's filter in place of the user's (kept as it was, back when this is off)
-            if (look.Majestic)
-            {
-                // made once while it stands: what is changed in it meanwhile (the Filter page edits it) stays; its
-                // stages follow each event shown (OnPublished)
-                if (clean == null || EventFilter.StandIn == null || oneStageStands)
-                {
-                    oneStageStands = false;
-                    EventFilter.StandIn = clean = CleanCollision(EventQueue.Current);
-                }
-            }
-            else if (!oneStageStands) TakeFilterBack(); // (the user's own kept to one stage stays: KeepOneStage)
-            TrackLayer.StyleOverride = styleStood = Style(look, EventQueue.Current);
+            // what is drawn is what the user's own filter shows; the look stands in for the style alone
+            TrackLayer.StyleOverride = Style(look);
             TrackLayer.Glow = true;
             TrackLayer.BeamColour = look.BeamColour;
             HitLayer.ColourOverride = look.HitColour;
             HitLayer.SkipCollections = look.Towers ? Names(look.Calorimeters) : new string[0];
-            HitLayer.CleanSegmentation = look.Majestic;
 
             var stage = GetComponent<DetectorStage>();
             if (stage != null)
@@ -292,16 +281,12 @@ namespace RootView.Rendering
                 layer.hideFlags = HideFlags.DontSave;
             }
             layer.ShowTowers = look.Towers;
-            layer.TowersOfEveryParticle = look.Majestic;
-            layer.CleanSegmentation = look.Majestic;
-            layer.ShowVertex = look.Majestic;
-            layer.VertexPixels = MajesticVertexPixels;
-            layer.VertexColour = Color.Lerp(look.TrackColour, Color.white, 0.35f);
+            layer.Light = Mathf.Clamp01(look.Light);
+            layer.LightColour = Color.Lerp(look.TrackColour, Color.white, 0.35f);
             layer.TowersInside = look.TowersInside;
             layer.TowerColour = look.TowerColour;
             layer.TowerMetresPerGeV = look.TowerMetresPerGeV;
-            // a clean collision's towers hold every particle of its showers: only the cells with real energy in them, not a cloud of crumbs
-            layer.TowerMinimumGeV = look.Majestic ? Mathf.Max(look.TowerMinimumGeV, MajesticLeastTowerGeV) : look.TowerMinimumGeV;
+            layer.TowerMinimumGeV = look.TowerMinimumGeV;
             layer.Calorimeters = Names(look.Calorimeters);
             layer.ShowJets = look.Jets;
             layer.JetColour = look.JetColour;
@@ -366,13 +351,10 @@ namespace RootView.Rendering
             Shader.SetGlobalVector(GlassId, Vector4.zero);
             bool was = TrackLayer.StyleOverride != null;
             TrackLayer.StyleOverride = null;
-            styleStood = null;
             TrackLayer.Glow = false;
             TrackLayer.BeamColour = Color.clear;
             HitLayer.ColourOverride = Color.clear;
             HitLayer.SkipCollections = new string[0];
-            HitLayer.CleanSegmentation = false;
-            TakeFilterBack();
             var stage = GetComponent<DetectorStage>();
             if (stage != null && stageTaken) stage.Background = stageBackground;
             stageTaken = false;
@@ -384,152 +366,6 @@ namespace RootView.Rendering
             fieldTaken = false;
             if (was) ParticleStyleTable.NotifyChanged();
         }
-
-        // The filter the clean collision stands in with, while it does.
-        private static EventFilter clean;
-        // Whether what stands in is a copy of the user's own filter kept to one stage (KeepOneStage), not the clean collision's.
-        private static bool oneStageStands;
-
-        private static void TakeFilterBack()
-        {
-            // (what stands in may have been replaced meanwhile, "Show all" say: it goes all the same; nothing
-            // but this look stands a filter in)
-            EventFilter.StandIn = null;
-            clean = null;
-            oneStageStands = false;
-        }
-
-        /// <summary>
-        /// One stage at a time under the look, for the public (named in its caption: the generator's truth, a
-        /// simulation and a reconstruction drawn together would be taken for one picture) — in a copy of the
-        /// user's filter, which stands in for it while the look is on: the user's own keeps its stages, and is
-        /// back as it was when the look goes. Where a filter stands in already (the clean collision's, or that
-        /// copy), that one is kept to one stage; but the clean collision's picture of what was measured is one picture
-        /// already (<see cref="CleanStages"/>), and with all three stages it is brought back to that picture. True if what
-        /// is drawn changed (the layers are told).
-        /// </summary>
-        public static bool KeepOneStage(Physics.Event e)
-        {
-            if (EventFilter.StandIn != null)
-            {
-                EventFilter standing = EventFilter.StandIn;
-                if (ReferenceEquals(standing, clean) && MeasuredOnly(e))
-                {
-                    // the generator's collision with the hits its reconstruction measured: what a clean collision shows of a
-                    // frame; with the simulation switched on too (it holds nothing here), brought back to that picture rather
-                    // than to the reconstruction alone, whose tracks it leaves out (Style)
-                    if (standing.Generator && !standing.Simulation && standing.Reconstruction) return false;
-                    if (standing.StagesShown == 3)
-                    {
-                        CleanStages(standing, e);
-                        EventFilter.NotifyChanged();
-                        return true;
-                    }
-                }
-                if (!standing.KeepOneStage(e)) return false;
-                EventFilter.NotifyChanged();
-                return true;
-            }
-            EventFilter own = EventFilter.Own;
-            if (own.StagesShown <= 1 || (!own.Reconstruction && own.StagesShown == 2)) return false; // one picture already: nothing to stand in for
-            EventFilter copy = JsonUtility.FromJson<EventFilter>(JsonUtility.ToJson(own));
-            if (copy == null || !copy.KeepOneStage(e)) return false;
-            oneStageStands = true;
-            EventFilter.StandIn = copy; // (tells the layers)
-            return true;
-        }
-
-        /// <summary>
-        /// The filter of a clean collision: the particles from the vertex alone — no shower, no particle
-        /// the detector made — above a transverse momentum that keeps them from curling up in the field;
-        /// the generation and its simulation, not the reconstruction; and only what happens about the
-        /// collision's time, which leaves out the background a time frame lays over it. The beams stay.
-        /// </summary>
-        public static EventFilter CleanCollision()
-        {
-            var filter = new EventFilter { PrimariesOnly = true, TimeWindow = true, TimeAtImpact = true, TimeHalfWidth = 50 };
-            filter.ShowWhatHappened();
-            foreach (QuantityRange range in filter.Ranges)
-                if (range.Quantity == "pT")
-                {
-                    range.On = true;
-                    range.Min = MajesticLeastPt;
-                    range.Max = 1e6;
-                }
-            return filter;
-        }
-
-        /// <summary>The filter of a clean collision with its stages for an event (<see cref="CleanStages"/>).</summary>
-        public static EventFilter CleanCollision(Physics.Event shown)
-        {
-            EventFilter filter = CleanCollision();
-            CleanStages(filter, shown);
-            return filter;
-        }
-
-        /// <summary>
-        /// Sets a clean collision's stages for the event shown, and nothing else of its filter: the generator's
-        /// interaction and the simulation's transport (<see cref="EventFilter.ShowWhatHappened"/>); or, for an event
-        /// shown by what was measured (<see cref="MeasuredOnly"/>), the generator's interaction and the reconstruction:
-        /// its hits are the collision measured, the generator's primaries its tracks from the vertex. (Its simulation
-        /// holds nothing a clean collision draws then: no hits, and particles made in the detector.) True if a stage changed.
-        /// </summary>
-        public static bool CleanStages(EventFilter filter, Physics.Event shown)
-        {
-            if (filter == null) return false;
-            bool measured = MeasuredOnly(shown);
-            bool changed = !filter.Generator || filter.Simulation == measured || filter.Reconstruction != measured;
-            if (measured)
-            {
-                filter.Generator = filter.Reconstruction = true;
-                filter.Simulation = false;
-            }
-            else filter.ShowWhatHappened();
-            return changed;
-        }
-
-        // Whether the event last asked about is shown by what was measured: asked for every event shown, and by the caption.
-        private static Physics.Event measuredOf;
-        private static bool measuredOnly;
-
-        /// <summary>
-        /// Whether a clean collision shows an event by what was measured: it holds a reconstruction's hits and no simulated
-        /// hit — a time frame of an experiment's reconstruction read alone, whose simulation is not in its file.
-        /// </summary>
-        public static bool MeasuredOnly(Physics.Event e)
-        {
-            if (e == null || e.IsEmpty) return false;
-            if (ReferenceEquals(e, measuredOf)) return measuredOnly;
-            bool reconstructed = false, simulated = false;
-            HitTable hits = e.Hits;
-            for (int i = 0; i < hits.Count && !simulated; i++)
-            {
-                if (hits.Stage[i] == Stage.Reconstruction) reconstructed = true;
-                else if (hits.Stage[i] == Stage.Simulation) simulated = true;
-            }
-            measuredOf = e;
-            return measuredOnly = reconstructed && !simulated;
-        }
-
-        // Whether an event holds primaries of its own collision from the generator (not background merged into it):
-        // the tracks a clean collision draws the collision with, from its vertex.
-        private static bool HoldsOwnPrimaries(Physics.Event e)
-        {
-            if (e == null) return false;
-            ParticleTable p = e.Particles;
-            for (int i = 0; i < p.Count; i++)
-                if (p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i)) return true;
-            return false;
-        }
-
-        /// <summary>GeV: a particle from the vertex with less transverse momentum curls up in a solenoid's field instead of reaching out; left out of a clean collision.</summary>
-        public const double MajesticLeastPt = 0.1;
-
-        /// <summary>The vertex point's glow across, in the view's pixels; its white core is an eighth of it.</summary>
-        public const float MajesticVertexPixels = 80f;
-
-        /// <summary>GeV: the least a tower of a clean collision holds.</summary>
-        public const float MajesticLeastTowerGeV = 0.3f;
 
         private void ShowFigure(bool show)
         {
@@ -548,26 +384,15 @@ namespace RootView.Rendering
         }
 
         /// <summary>The style tracks are drawn with in the outreach look: one colour for charged particles; neutral ones faint and dashed, or not at all.</summary>
-        public static ParticleStyleTable Style(OutreachLook look) => Style(look, null);
-
-        /// <summary>
-        /// The style tracks are drawn with in the outreach look, for the event shown (<see cref="Style(OutreachLook)"/>).
-        /// A clean collision of what was measured (<see cref="MeasuredOnly"/>) draws the collision's tracks with the
-        /// generator's primaries, from its vertex and at its time: the reconstruction's tracks and particles, which
-        /// would draw it a second time, are left out (its hits stay). Without such primaries they are drawn.
-        /// </summary>
-        public static ParticleStyleTable Style(OutreachLook look, Physics.Event shown)
+        public static ParticleStyleTable Style(OutreachLook look)
         {
-            // a clean collision's few tracks drawn wider, so that each reads on its own
-            float width = look.Majestic ? Mathf.Max(5f, 2.5f * look.TrackWidth) : look.TrackWidth;
+            float width = look.TrackWidth;
             var rules = new List<StyleRule>
             {
                 new StyleRule { Name = "neutral", Charge = ChargeSign.Neutral, Colour = look.NeutralColour, Width = Mathf.Max(0.5f, 0.7f * width), LineStyle = 2, Visible = look.Neutrals },
                 // The generated particles' paths: solid, in a colour of their own (white), so that they read as tracks and are told from the simulated ones.
                 new StyleRule { Name = "generator", OneStage = true, Stage = Stage.Generator, Colour = look.GeneratedColour.a > 0 ? look.GeneratedColour : look.TrackColour, Width = width },
             };
-            if (look.Majestic && MeasuredOnly(shown) && HoldsOwnPrimaries(shown))
-                rules.Insert(0, new StyleRule { Name = "reconstructed", OneStage = true, Stage = Stage.Reconstruction, Colour = look.TrackColour, Width = width, Visible = false });
             return new ParticleStyleTable
             {
                 Name = "Outreach",
@@ -640,6 +465,13 @@ namespace RootView.Rendering
             return logo;
         }
 
+        // A run number a file says: neither 0 nor a 32-bit field left at -1 (4294967295 read unsigned).
+        private static bool RunSaid(long run) => run > 0 && run != uint.MaxValue;
+
+        // A time stamp that is a date: in seconds since 1970, from 2000 to 2100; files that leave it unset or fill it
+        // with a counter (a date in January 1970) say none.
+        private static bool DateSaid(long seconds) => seconds >= 946684800L && seconds < 4102444800L;
+
         /// <summary>What the caption says about an event, line by line.</summary>
         public static List<string> CaptionLines(OutreachLook look, Physics.Event shown, double clock)
         {
@@ -657,16 +489,16 @@ namespace RootView.Rendering
             Kinematics kinematics = any ? Kinematics.Of(shown) : null;
             string file = any ? SourceInShort(header.Source) : string.Empty;
             long number = header.Number != 0 ? header.Number : header.Entry;
-            string run = any && header.Run != 0 ? "Run " + header.Run : string.Empty;
+            string run = any && RunSaid(header.Run) ? "Run " + header.Run : string.Empty;
             string eventNumber = any && number >= 0 ? number.ToString() : string.Empty;
             string runEvent = eventNumber.Length == 0 ? run : (run.Length > 0 ? run + "  ·  " : string.Empty) + "Event " + eventNumber;
-            string date = any && header.Timestamp > 0 ? DateTimeOffset.FromUnixTimeSeconds(header.Timestamp).UtcDateTime.ToString("yyyy-MM-dd  HH:mm:ss") + " UTC" : string.Empty;
+            string date = any && DateSaid(header.Timestamp) ? DateTimeOffset.FromUnixTimeSeconds(header.Timestamp).UtcDateTime.ToString("yyyy-MM-dd  HH:mm:ss") + " UTC" : string.Empty;
             string time = any && shown.TimeMax > shown.TimeMin ? $"t = {clock - shown.TimeMin:F1} ns" : string.Empty;
             string view = ViewDescription(), stage = StageDescription(shown);
             if (stage.Length > 0) view = view.Length > 0 ? stage + "  ·  " + view : stage;
             var fields = new Dictionary<string, string>
             {
-                { "{process}", process }, { "{runevent}", runEvent }, { "{run}", any && header.Run != 0 ? header.Run.ToString() : string.Empty },
+                { "{process}", process }, { "{runevent}", runEvent }, { "{run}", any && RunSaid(header.Run) ? header.Run.ToString() : string.Empty },
                 { "{event}", eventNumber }, { "{file}", file }, { "{date}", date }, { "{time}", time },
                 { "{particles}", any ? shown.Particles.Count + " particles" : string.Empty }, { "{hits}", any && shown.Hits.Count > 0 ? shown.Hits.Count + " hits" : string.Empty },
                 { "{view}", view }, { "{reconstructed}", reconstructed }, { "{collisions}", collisions },
@@ -754,13 +586,26 @@ namespace RootView.Rendering
             return string.Join("  ·  ", parts);
         }
 
-        /// <summary>Which stage of the event is shown, in words for the public ("Reconstructed event", "Simulated event (Geant4)"); empty if none or several.</summary>
+        /// <summary>
+        /// Which stage of the event is shown, in words for the public ("Reconstructed event", "Simulated event (Geant4)");
+        /// with a stage highlighted over others (<see cref="StageColours.Highlight"/>), which they are ("Reconstructed
+        /// event, the generated in grey"); empty if none, or several drawn alike.
+        /// </summary>
         public static string StageDescription(Physics.Event shown)
         {
             EventFilter f = EventFilter.Current;
+            // The stage highlighted, and the others drawn grey and faint under it: said, so that nobody takes the one for the other.
+            Stage? lit = StageColours.HighlightOf(shown, f);
+            if (lit.HasValue)
+            {
+                var grey = new List<string>();
+                foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+                    if (stage != lit.Value && f.Passes(stage) && StageColours.Holds(shown, stage))
+                        grey.Add(stage == Stage.Generator ? "generated" : stage == Stage.Simulation ? "simulated" : "reconstructed");
+                if (grey.Count > 0) return StageName(lit.Value, shown) + ", the " + string.Join(" and ", grey) + " in grey";
+            }
             // The generator's interaction with the simulation's transport is one picture: the simulated event.
-            if (f.Generator && f.Simulation && !f.Reconstruction)
-                return "Simulated event" + (shown != null && !string.IsNullOrEmpty(shown.Header.Source) && shown.Header.Source.StartsWith("Geant4") ? " (Geant4)" : "");
+            if (f.Generator && f.Simulation && !f.Reconstruction) return StageName(Stage.Simulation, shown);
             if (f.StagesShown == 0) return string.Empty;
             // Several stages over one another: said, so that nobody takes the one for the other.
             // (Only when a reconstruction really is drawn over something else of the event.)
@@ -770,29 +615,16 @@ namespace RootView.Rendering
                 string observed = Observed(shown);
                 return observed.Contains(" + ") && observed.EndsWith("reconstructed", StringComparison.Ordinal) ? observed + ", overlaid" : string.Empty;
             }
-            if (f.Reconstruction) return "Reconstructed event";
-            if (f.Simulation) return "Simulated event" + (shown != null && !string.IsNullOrEmpty(shown.Header.Source) && shown.Header.Source.StartsWith("Geant4") ? " (Geant4)" : "");
-            return "Generated event (before the detector)";
+            if (f.Reconstruction) return StageName(Stage.Reconstruction, shown);
+            if (f.Simulation) return StageName(Stage.Simulation, shown);
+            return StageName(Stage.Generator, shown);
         }
 
-        // Which stages the event last asked about holds: an event's items do not change once it is made, and the
-        // caption asks on every frame.
-        private static Physics.Event heldBy;
-        private static readonly bool[] held = new bool[3];
-
-        private static bool Holds(Physics.Event shown, Stage stage)
-        {
-            if (!ReferenceEquals(shown, heldBy))
-            {
-                for (int k = 0; k < held.Length; k++)
-                {
-                    var s = (Stage)k;
-                    held[k] = shown.Count(ItemKind.Particle, s) > 0 || shown.Count(ItemKind.Hit, s) > 0 || shown.Count(ItemKind.Track, s) > 0 || shown.Count(ItemKind.Cluster, s) > 0;
-                }
-                heldBy = shown;
-            }
-            return held[(int)stage];
-        }
+        // A stage in words for the public: "Reconstructed event", "Simulated event (Geant4)", "Generated event (before the detector)".
+        private static string StageName(Stage stage, Physics.Event shown) =>
+            stage == Stage.Reconstruction ? "Reconstructed event"
+            : stage == Stage.Simulation ? "Simulated event" + (shown != null && !string.IsNullOrEmpty(shown.Header.Source) && shown.Header.Source.StartsWith("Geant4") ? " (Geant4)" : "")
+            : "Generated event (before the detector)";
 
         /// <summary>
         /// What is being looked at, in words that always say something: the stages that are switched on and that
@@ -802,7 +634,7 @@ namespace RootView.Rendering
         {
             EventFilter f = EventFilter.Current;
             if (shown == null || shown.IsEmpty) return "No event";
-            bool Has(Stage s) => Holds(shown, s);
+            bool Has(Stage s) => StageColours.Holds(shown, s);
             var parts = new List<string>();
             if (f.Generator && Has(Stage.Generator)) parts.Add("generated");
             if (f.Simulation && Has(Stage.Simulation)) parts.Add("simulated");
@@ -812,18 +644,22 @@ namespace RootView.Rendering
             return char.ToUpperInvariant(said[0]) + said.Substring(1);
         }
 
-        /// <summary>A colour the outreach look draws reconstructed hits in by the collision their reconstruction put them in.</summary>
-        public readonly struct CollisionColour
+        /// <summary>A colour of the caption's key of a segmentation: what it stands for, and how many of the event's hits it holds.</summary>
+        public readonly struct KeyColour
         {
-            /// <summary>The collision's number as said: "1", "2", "3" ("3+" when later ones share its colour); or "rejected".</summary>
+            /// <summary>
+            /// What it stands for, as said: a collision's number ("1", "2", "3"; "3+" when later ones share its colour) or
+            /// "rejected"; "right", "shared", "wrong" or "not judged"; "kept" or "dropped".
+            /// </summary>
             public readonly string Name;
-            /// <summary>The collision's number, 3 for the third and later; 0 for what was rejected.</summary>
+            /// <summary>The collision it is the colour of (3 for the third and later), 0 for what was rejected; -1 for a colour of the judgement or of the filtering.</summary>
             public readonly int Slot;
             public readonly Color Colour;
             /// <summary>How many of the event's reconstructed hits it holds.</summary>
             public readonly int Hits;
 
-            public CollisionColour(string name, int slot, Color colour, int hits)
+            /// <summary>A colour of the key: what it stands for, its collision (or -1), the colour, how many hits it holds.</summary>
+            public KeyColour(string name, int slot, Color colour, int hits)
             {
                 Name = name;
                 Slot = slot;
@@ -833,49 +669,78 @@ namespace RootView.Rendering
         }
 
         /// <summary>
-        /// The colours the outreach look draws an event's reconstructed hits and towers in by the collision its
-        /// reconstruction separated them into (<see cref="Verdict"/>, <see cref="HitLayer.SlotColour"/>): the first, the
-        /// second, the third and later, and what it rejected — those the event has, in that order, with how many hits
-        /// each holds. Empty when they are not drawn so: no segmentation, or the reconstruction not shown.
+        /// The colours an event's segmented hits and towers are drawn in (<see cref="StageColours.SegmentationOf"/>) and
+        /// that something is drawn in (<see cref="StageColours.Drawn"/>), in order, with how many hits each holds: the
+        /// collisions' (the first, the second, the third and later, what was rejected); right, shared, wrong (and not
+        /// judged, where it is not drawn grey); or kept and dropped. Empty when none is drawn so: no segmentation, its
+        /// colours off, another stage highlighted, or nothing of it drawn.
         /// </summary>
-        public static List<CollisionColour> CollisionColours(Physics.Event shown)
+        public static List<KeyColour> SegmentationKey(Physics.Event shown)
         {
-            var colours = new List<CollisionColour>();
-            if (shown == null || shown.IsEmpty || !EventFilter.Current.Reconstruction) return colours;
+            var key = new List<KeyColour>();
+            if (shown == null || shown.IsEmpty) return key;
+            EventFilter filter = EventFilter.Current;
+            if (!filter.Reconstruction) return key;
+            SegmentationColouring? colouring = StageColours.SegmentationOf(shown, StageColours.HighlightOf(shown, filter));
             int[] held = SlotCounts(shown);
-            if (held == null) return colours;
-            for (int slot = 1; slot <= 3; slot++)
+            if (colouring == null || held == null) return key;
+            ColoursDrawn drawn = StageColours.Drawn(shown);
+            switch (colouring.Value)
             {
-                int hits = slot < 3 ? held[slot] : held[3] + held[4];
-                if (hits > 0) colours.Add(new CollisionColour(slot < 3 || held[4] == 0 ? slot.ToString() : "3+", slot, HitLayer.SlotColour(slot), hits));
+                case SegmentationColouring.RightOrWrong:
+                {
+                    SegmentationQuality s = SegmentationQuality.Of(shown);
+                    if (s == null) break;
+                    if (drawn.Judged[(int)Segmented.Right] > 0) key.Add(new KeyColour("right", -1, StageColours.Good, s.Right));
+                    if (drawn.Judged[(int)Segmented.Shared] > 0) key.Add(new KeyColour("shared", -1, StageColours.Ambiguous, s.Shared));
+                    if (drawn.Judged[(int)Segmented.Wrong] > 0) key.Add(new KeyColour("wrong", -1, StageColours.Wrong, s.Wrong));
+                    if (drawn.Judged[(int)Segmented.Unknown] > 0) key.Add(new KeyColour("not judged", -1, StageColours.NotJudged, s.NotJudged + (s.NotScoredNotJudged ? s.NotScored : 0)));
+                    break;
+                }
+                case SegmentationColouring.KeptOrDropped:
+                    if (drawn.Kept > 0) key.Add(new KeyColour("kept", -1, StageColours.Kept, held[1] + held[2] + held[3] + held[4]));
+                    if (drawn.Dropped > 0) key.Add(new KeyColour("dropped", -1, StageColours.Dropped, held[0]));
+                    break;
+                default:
+                    for (int slot = 1; slot <= 3; slot++)
+                    {
+                        int hits = slot < 3 ? held[slot] : held[3] + held[4];
+                        if (hits > 0 && drawn.Collisions[slot] > 0) key.Add(new KeyColour(slot < 3 || held[4] == 0 ? slot.ToString() : "3+", slot, HitLayer.SlotColour(slot), hits));
+                    }
+                    if (held[0] > 0 && drawn.Collisions[0] > 0) key.Add(new KeyColour("rejected", 0, HitLayer.SlotColour(0), held[0]));
+                    break;
             }
-            if (held[0] > 0) colours.Add(new CollisionColour("rejected", 0, HitLayer.SlotColour(0), held[0]));
-            return colours;
+            return key;
         }
 
         /// <summary>
-        /// "The GNN's collisions: 1 · 2 · rejected": the colours of <see cref="CollisionColours"/> in words, with what made
-        /// them as the experiment's layout names it ("The reconstruction's collisions: …" when it names nothing); empty
-        /// when the event's hits are not drawn by their collision. The caption draws it with each colour beside its name.
+        /// "The GNN's collisions: 1 · 2 · rejected": the colours of <see cref="SegmentationKey"/> in words, after what made
+        /// the segmentation as the experiment's layout names it ("The reconstruction's collisions: …" when it names
+        /// nothing); "The GNN's collisions against the truth: right · wrong"; "The GNN's filtering: kept · dropped".
+        /// Empty when nothing is drawn so. The caption draws it with each colour beside its name.
         /// </summary>
-        public static string CollisionsLine(Physics.Event shown)
+        public static string SegmentationLine(Physics.Event shown)
         {
-            List<CollisionColour> colours = CollisionColours(shown);
+            List<KeyColour> colours = SegmentationKey(shown);
             if (colours.Count == 0) return string.Empty;
             var names = new List<string>();
-            foreach (CollisionColour c in colours) names.Add(c.Name);
-            return CollisionsWords(shown) + " " + string.Join("  ·  ", names);
+            foreach (KeyColour c in colours) names.Add(c.Name);
+            return SegmentationWords(shown) + " " + string.Join("  ·  ", names);
         }
 
-        // The collisions' line of a look's caption: said while the look is on, whose picture it describes (the plain look
-        // draws the hits otherwise, and a look that is off draws no caption).
-        private static string CaptionCollisions(OutreachLook look, Physics.Event shown) => look.On ? CollisionsLine(shown) : string.Empty;
+        // The segmentation's line of a look's caption: said while the look is on, whose picture it describes (a look that
+        // is off draws no caption).
+        private static string CaptionCollisions(OutreachLook look, Physics.Event shown) => look.On ? SegmentationLine(shown) : string.Empty;
 
-        /// <summary>"The GNN's collisions:", the words before the colours of <see cref="CollisionsLine"/>: what made the segmentation as the layout names it.</summary>
-        public static string CollisionsWords(Physics.Event shown)
+        /// <summary>"The GNN's collisions:", the words before the colours of <see cref="SegmentationLine"/>: what made the segmentation as the layout names it, and what its colours show.</summary>
+        public static string SegmentationWords(Physics.Event shown)
         {
             string by = Verdict.Of(shown)?.By ?? string.Empty;
-            return "The " + (by.Length > 0 ? by : "reconstruction") + "'s collisions:";
+            string whose = "The " + (by.Length > 0 ? by : "reconstruction") + "'s";
+            SegmentationColouring? colouring = shown == null ? null : StageColours.SegmentationOf(shown, StageColours.HighlightOf(shown));
+            return colouring == SegmentationColouring.KeptOrDropped ? whose + " filtering:"
+                : colouring == SegmentationColouring.RightOrWrong ? whose + " collisions against the truth:"
+                : whose + " collisions:";
         }
 
         // How many of an event's reconstructed hits its segmentation rejected (0) and put in the first, second, third and
@@ -928,8 +793,8 @@ namespace RootView.Rendering
             // the collisions' line is drawn with a square of each colour before its name
             Physics.Event shown = EventQueue.Current;
             string keyLine = CaptionCollisions(look, shown);
-            List<CollisionColour> key = keyLine.Length > 0 ? CollisionColours(shown) : null;
-            string keyWords = key != null ? CollisionsWords(shown) : string.Empty;
+            List<KeyColour> key = keyLine.Length > 0 ? SegmentationKey(shown) : null;
+            string keyWords = key != null ? SegmentationWords(shown) : string.Empty;
             foreach (string line in CaptionLines(look, shown, EventQueue.Clock)) rows.Add((line, lineStyle, new Color(0.86f, 0.89f, 0.95f), key != null && line == keyLine));
 
             Texture2D picture = look.Logo ? LoadLogo(look.LogoPath) : null;
@@ -972,16 +837,16 @@ namespace RootView.Rendering
         private const float KeyGap = 0.6f, KeySquare = 0.5f, KeyNameGap = 0.25f;
 
         // The collisions' line of the caption: its words, then each colour's square and name, side by side.
-        private static Vector2 KeySize(string words, List<CollisionColour> key, GUIStyle style)
+        private static Vector2 KeySize(string words, List<KeyColour> key, GUIStyle style)
         {
             Vector2 size = style.CalcSize(new GUIContent(words));
-            foreach (CollisionColour c in key)
+            foreach (KeyColour c in key)
                 size.x += (KeyGap + KeySquare + KeyNameGap) * size.y + style.CalcSize(new GUIContent(c.Name)).x;
             return size;
         }
 
         // Draws the collisions' line from the top of a rect, at its right end for a caption on the right; its height.
-        private static float DrawKey(Rect rect, bool right, string words, List<CollisionColour> key, GUIStyle style, Color colour, float scale)
+        private static float DrawKey(Rect rect, bool right, string words, List<KeyColour> key, GUIStyle style, Color colour, float scale)
         {
             Vector2 size = KeySize(words, key, style);
             float line = size.y, side = KeySquare * line;
@@ -990,7 +855,7 @@ namespace RootView.Rendering
             float wordsWidth = style.CalcSize(said).x;
             Shadowed(new Rect(x, rect.y, wordsWidth, line), said, style, colour, scale);
             x += wordsWidth;
-            foreach (CollisionColour c in key)
+            foreach (KeyColour c in key)
             {
                 x += KeyGap * line;
                 var square = new Rect(x, rect.y + 0.5f * (line - side), side, side);

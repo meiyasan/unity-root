@@ -13,8 +13,7 @@ namespace RootView.Tests
     /// its legend shows. The style's, the stages' and the palette's numbers are decoded by the shaders (the
     /// outreach look's are used as they are); what was simulated is one blue where the reconstruction is
     /// held against it; the detector's noise is out of the way of what is judged; the ground truth's
-    /// collisions colour the hits only where there are several; a colour chosen for the hits is theirs. And
-    /// the outreach look's one picture at a time is kept in a copy of the user's filter, never in it.
+    /// collisions colour the hits only where there are several; a colour chosen for the hits is theirs.
     /// </summary>
     public sealed class PlainLookTests
     {
@@ -409,57 +408,6 @@ namespace RootView.Tests
                 TrackLayer.StyleOverride = OutreachDisplay.Style(new OutreachLook());
                 ParticleStyleTable.NotifyChanged();
                 Assert.That(Same(Hits(host)[6].Colour, StageColours.Good));
-            }
-        }
-
-        [Test]
-        public void TheLooksOnePictureAtATimeIsKeptInACopyOfTheUsersFilter()
-        {
-            using (var plain = new Plain())
-            {
-                Event e = Simulated(true);
-                var mine = new EventFilter { Selection = "pT > 0.5" };
-                EventFilter.Own = mine;
-                Assert.AreEqual(3, mine.StagesShown);
-                GameObject host = plain.Host("RootView test one picture");
-                var display = host.AddComponent<OutreachDisplay>();
-                display.Set(new OutreachLook { On = true, Majestic = false });
-                Assert.IsNull(EventFilter.StandIn, "not the clean collision: the user's filter is in use");
-
-                Assert.IsTrue(OutreachDisplay.KeepOneStage(e));
-                Assert.IsNotNull(EventFilter.StandIn, "a copy stands in");
-                Assert.AreNotSame(mine, EventFilter.Current);
-                Assert.AreEqual("pT > 0.5", EventFilter.Current.Selection, "the user's filter, but for the stages");
-                Assert.AreEqual(1, EventFilter.Current.StagesShown);
-                Assert.IsTrue(EventFilter.Current.Reconstruction, "the event holds a reconstruction: that is the picture");
-                Assert.AreEqual(3, mine.StagesShown, "the user's own is not narrowed");
-                Assert.IsFalse(OutreachDisplay.KeepOneStage(e), "one picture already");
-                display.Apply();
-                Assert.AreEqual(1, EventFilter.Current.StagesShown, "it stays while the look is on");
-
-                // the clean collision takes its place, and goes with it
-                display.Look.Majestic = true;
-                display.Apply();
-                Assert.IsTrue(EventFilter.Current.PrimariesOnly, "the clean collision's filter");
-                display.Look.Majestic = false;
-                display.Apply();
-                Assert.IsNull(EventFilter.StandIn);
-                Assert.AreSame(mine, EventFilter.Current);
-                Assert.AreEqual(3, mine.StagesShown);
-
-                // the look switched off: the user's filter as it was, three stages and all
-                Assert.IsTrue(OutreachDisplay.KeepOneStage(e));
-                Assert.AreEqual(1, EventFilter.Current.StagesShown);
-                display.Look.On = false;
-                display.Apply();
-                Assert.IsNull(EventFilter.StandIn, "nothing stands in without the look");
-                Assert.AreSame(mine, EventFilter.Current);
-                Assert.AreEqual(3, EventFilter.Current.StagesShown);
-
-                // generator and simulation together are one picture: nothing to stand in for
-                mine.Reconstruction = false;
-                Assert.IsFalse(OutreachDisplay.KeepOneStage(e));
-                Assert.IsNull(EventFilter.StandIn);
             }
         }
 

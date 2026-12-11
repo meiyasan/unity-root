@@ -162,11 +162,9 @@ namespace RootView.EditorTools
         // Redrawn when a setting changes (the overlay asks for it), not all the time: a panel that
         // repaints constantly has the whole editor updating some two hundred times a second.
         // (While an event plays, its panel and the plots follow it.)
-        // What a window shows, shown here: the same code and the same settings, in the Inspector.
-        // The window object is made but never opened; if the user opens that window from the menu
-        // it is this one that appears, with what was set here.
-        // the one hidden instance of each window whose pages the panels draw, shared with the ROOT window
-        private static T Hosted<T>() where T : EditorWindow => HostedPages.Instance<T>();
+        // What a window shows, shown here: the same code and the same settings, in the Inspector (the one
+        // page of each kind, HostedPages, shared with the ROOT Viewer).
+        private static T Hosted<T>() where T : HostedPage => HostedPages.Instance<T>();
 
         public override void OnInspectorGUI()
         {
@@ -436,7 +434,7 @@ namespace RootView.EditorTools
                 else if (view.ExplodeAxisResolved != view.LongestAxis)
                     PanelStyle.Note("Nested parts slide across each other along this axis.", "The detector is longest along " + "xyz"[view.LongestAxis] + ". Taken apart along " + "xyz"[view.ExplodeAxisResolved] + ", parts that sit one inside another slide across each other instead of coming out of each other.");
             }
-            DetectorLabels.Enabled = EditorGUILayout.Toggle(new GUIContent("Part names", "Show the name of each part."), DetectorLabels.Enabled);
+            DetectorLabels.Enabled = EditorGUILayout.Toggle(new GUIContent("Labels", "The name of each part of the detector written on it."), DetectorLabels.Enabled);
         }
 
         private static void Axis(DetectorView view)

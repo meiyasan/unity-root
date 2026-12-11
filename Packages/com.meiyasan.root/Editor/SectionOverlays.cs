@@ -9,9 +9,9 @@ using UnityEngine.UIElements;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// What is drawn, in the Scene view: which stages of the event, what of it is shown, the magnetic
-    /// field, the outreach look and attract mode (as the Viewer's Filter, Style, Outreach and Field
-    /// sections have them).
+    /// What is drawn, in the Scene view: which stages of the event, the one highlighted, what of it is
+    /// shown, the magnetic field, the outreach look, its light and attract mode (as the Viewer's Filter,
+    /// Style, Outreach and Field sections and the Player have them).
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class DisplayOverlay : Overlay
@@ -26,23 +26,14 @@ namespace RootView.EditorTools
             "Reconstruction: what the experiment's reconstruction found — its hits, clusters and particles.",
         };
 
-        /// <summary>A stage's switch pressed: for the public (outreach on) one picture at a time — the reconstruction alone, or the generator and simulation — otherwise each stage its own.</summary>
+        // The stages as the highlight names them.
+        private static readonly string[] HighlightNames = { "Generated", "Simulation", "Reconstruction" };
+
+        /// <summary>A stage's switch pressed: the stage shown or hidden, in either look. (Which one is drawn in its colours, the others grey under it, is the highlight's.)</summary>
         public static void ToggleStage(Stage stage)
         {
             EventFilter f = EventFilter.Current;
-            OutreachDisplay display = OutreachTools.Current;
-            bool forPublic = display != null && display.On;
-            if (forPublic && stage == Stage.Reconstruction)
-            {
-                if (f.Reconstruction) f.Reconstruction = false;
-                else f.ShowOnly(stage);
-            }
-            else if (forPublic)
-            {
-                if (f.Reconstruction) { f.Reconstruction = false; f.Generator = f.Simulation = false; }
-                if (stage == Stage.Generator) f.Generator = !f.Generator; else f.Simulation = !f.Simulation;
-            }
-            else if (stage == Stage.Generator) f.Generator = !f.Generator;
+            if (stage == Stage.Generator) f.Generator = !f.Generator;
             else if (stage == Stage.Simulation) f.Simulation = !f.Simulation;
             else f.Reconstruction = !f.Reconstruction;
             EventFilter.NotifyChanged();
@@ -54,8 +45,8 @@ namespace RootView.EditorTools
             var rows = new OverlayRows(controls);
 
             // Three sections: the event, the field, the outreach look.
-            VisualElement stagesRow = rows.Row("Event", "The event drawn: its stages, and what of it and of the detector is shown.");
-            OverlayRows.SubWord(stagesRow, "stages", "Which stages of the event are drawn.");
+            VisualElement stagesRow = rows.Row("Event", "The event drawn: its stages, the one highlighted, and what of it and of the detector is shown.");
+            OverlayRows.SubWord(stagesRow, "show", "Which stages of the event are drawn at all.");
             var stageButtons = new Button[3];
             for (int k = 0; k < 3; k++)
             {
@@ -63,8 +54,25 @@ namespace RootView.EditorTools
                 stageButtons[k] = OverlayRows.Pill(stagesRow, StageNames[k], StageTips[k], () => ToggleStage(mine));
             }
 
+            // the stage drawn in its colours, the others shown grey and faint under it (the Player's Highlight)
+            VisualElement highlightRow = rows.SubRow("highlight", "The stage drawn in its colours: the other stages shown are drawn grey and faint under it, with the background, the detector's noise and what a segmentation did not score. By default the latest stage each event holds.");
+            var highlightButtons = new Button[4];
+            for (int k = 0; k < 3; k++)
+            {
+                Stage mine = (Stage)k;
+                highlightButtons[k] = OverlayRows.Pill(highlightRow, HighlightNames[k], HighlightNames[k] + ": drawn in its own colours, the other stages shown grey and faint under it.", () => EventsWindow.SetHighlight(mine));
+            }
+            highlightButtons[3] = OverlayRows.Pill(highlightRow, "None", "Nothing highlighted: every stage in its own colours.", () => EventsWindow.SetHighlight(null));
+
+            // what the colours of a reconstruction's segmentation into collisions show (the Player's Segmentation)
+            VisualElement segmentationRow = rows.SubRow("segmentation", "What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while the reconstruction is highlighted or nothing is. For an event with a segmentation.");
+            Button segmentationOff = OverlayRows.Pill(segmentationRow, "Off", "The segmented hits and towers in their stage's own colours.", () => EventsWindow.SetSegmentation(null));
+            Button byCollision = OverlayRows.Pill(segmentationRow, "Collisions", "Each segmented hit in the colour of the collision it was put in; what was rejected grey.", () => EventsWindow.SetSegmentation(SegmentationColouring.Collisions));
+            Button rightOrWrong = OverlayRows.Pill(segmentationRow, "Right / wrong", "Whether each segmented hit was put in the right collision, held against the truth: right green, shared orange, wrong red; noise rejected rightly grey.", () => EventsWindow.SetSegmentation(SegmentationColouring.RightOrWrong));
+            Button keptOrDropped = OverlayRows.Pill(segmentationRow, "Kept / dropped", "The segmentation's filtering: what it kept in a collision, and what it dropped.", () => EventsWindow.SetSegmentation(SegmentationColouring.KeptOrDropped));
+
             // what of it is shown
-            VisualElement showRow = rows.SubRow("show", "What of the event and the detector is drawn.");
+            VisualElement showRow = rows.SubRow("draw", "What of the event and the detector is drawn.");
             Button tracks = OverlayRows.Pill(showRow, "Tracks", "Draw the tracks, the incoming beams among them.", () => EventDrawing.ShowTracks = !EventDrawing.ShowTracks);
             Button hits = OverlayRows.Pill(showRow, "Hits", "Draw the hits. (Calorimeter towers are the outreach look's.)", () => EventDrawing.ShowHits = !EventDrawing.ShowHits);
             Button passive = OverlayRows.Pill(showRow, "Passive material", "Hits in passive material: parts that hold no sensitive detector (magnets, beam pipe, supports). Off: only hits in parts that measure.", () => EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial);
@@ -126,6 +134,17 @@ namespace RootView.EditorTools
             Button towers = OverlayRows.Pill(outreachRow, "Towers", "Calorimeter towers: the calorimeters' hits summed in cells of η and φ, pointing away from the vertex, as long as their energy.", () => LookChanged(l => l.Towers = !l.Towers));
             Button cones = OverlayRows.Pill(outreachRow, "Jets", "Jet cones from a simple cone finder on the stage shown — a picture, not an analysis.", () => LookChanged(l => l.Jets = !l.Jets));
             Button attract = OverlayRows.Pill(outreachRow, "Attract", "Attract mode: the simulated events one after another in a random order, in the outreach look. A pause, End or a choice of what happens at the end ends it.", () => AttractMode.Switch(!AttractMode.On));
+            // the light at the collision: dragged, it alone is drawn again
+            VisualElement lightRow = rows.SubRow("light", GeometryWindow.LightTip);
+            var light = new Slider(0f, 1f) { tooltip = GeometryWindow.LightTip, style = { width = 140 } };
+            light.RegisterValueChangedCallback(e =>
+            {
+                OutreachTools.LightChanged(OutreachTools.Current, e.newValue);
+                SceneView.RepaintAll();
+            });
+            lightRow.Add(light);
+            var lightValue = new Label { tooltip = GeometryWindow.LightTip, style = { unityTextAlign = TextAnchor.MiddleLeft, opacity = 0.8f } };
+            lightRow.Add(lightValue);
 
             rows.EvenSpacing();
 
@@ -147,6 +166,16 @@ namespace RootView.EditorTools
                     OverlayRows.Light(stageButtons[k], on[k], items > 0);
                     stageButtons[k].tooltip = StageTips[k] + (items > 0 ? (on[k] ? " Shown: click to hide." : " Hidden: click to show.") : " The event shown has none.");
                 }
+                Stage? lit = StageColours.HighlightOf(current, f);
+                for (int k = 0; k < 3; k++) OverlayRows.Light(highlightButtons[k], lit == (Stage)k, StageColours.Holds(current, (Stage)k));
+                OverlayRows.Light(highlightButtons[3], !StageColours.Highlight.HasValue);
+                Verdict verdict = current.IsEmpty ? null : Verdict.Of(current);
+                bool segmented = verdict != null && verdict.HasSegmentation;
+                bool coloured = StageColours.SegmentationOn;
+                OverlayRows.Light(segmentationOff, !coloured, segmented);
+                OverlayRows.Light(byCollision, coloured && StageColours.Segmentation == SegmentationColouring.Collisions, segmented);
+                OverlayRows.Light(rightOrWrong, coloured && StageColours.Segmentation == SegmentationColouring.RightOrWrong, segmented && StageColours.CanJudgeSegmentation(current));
+                OverlayRows.Light(keptOrDropped, coloured && StageColours.Segmentation == SegmentationColouring.KeptOrDropped, segmented);
                 OverlayRows.Light(tracks, EventDrawing.ShowTracks);
                 OverlayRows.Light(hits, EventDrawing.ShowHits);
                 OverlayRows.Light(passive, EventDrawing.PassiveMaterial);
@@ -182,8 +211,11 @@ namespace RootView.EditorTools
                 towers.text = showing && display.Look.Towers && energy != null ? $"Towers ({energy.Towers})" : "Towers";
                 cones.text = showing && display.Look.Jets && energy != null ? $"Jets ({energy.Jets})" : "Jets";
                 OverlayRows.Light(attract, AttractMode.On, EventPlayer.Events.Count > 0);
-                // for the public one stage at a time, whenever outreach is on
-                if (showing && OutreachDisplay.KeepOneStage(current)) SceneView.RepaintAll();
+                light.SetEnabled(display != null);
+                lightValue.SetEnabled(display != null);
+                float strength = display != null ? display.Look.Light : OutreachLayer.DefaultLight;
+                light.SetValueWithoutNotify(strength);
+                lightValue.text = strength <= 0f ? "none" : strength.ToString("0.00");
             }).Every(100);
             return root;
         }
@@ -338,7 +370,7 @@ namespace RootView.EditorTools
                 DetectorKinds.ShowEvery();
                 d.ShowAllSubsystems();
             });
-            Button partNames = OverlayRows.Pill(geometryRow, "Part names", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", () => DetectorLabels.Enabled = !DetectorLabels.Enabled);
+            Button partNames = OverlayRows.Pill(geometryRow, "Labels", "The name of each part of the detector written on it: faint, solid for the part under the pointer.", () => DetectorLabels.Enabled = !DetectorLabels.Enabled);
             OverlayRows.Pill(geometryRow, "Geometry…", "The geometry: its file, its parts and systems, materials, changes: " + Where.ViewerGeometry + ".", () => RootWindow.Open(RootWindow.Section.Geometry));
             OverlayRows.OneLine(geometryRow, geometryNote);
 

@@ -270,6 +270,7 @@ namespace RootView.Rendering
             var style = new List<Vector2>();
             var colours = new List<Color>();
             var indices = new List<int>();
+            var faintIndices = new List<int>(); // what the highlight leaves grey: drawn first, under the rest
             ParticleStyleTable look = StyleOverride ?? ParticleStyleTable.Current;
             plainColours = StyleOverride == null;
             EventFilter filter = EventFilter.Current;
@@ -284,6 +285,8 @@ namespace RootView.Rendering
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
             // What was simulated in the one colour of its stage, where the reconstruction is held against it.
             bool keySimulation = StageColours.KeySimulation(quality) && colourBy == null;
+            // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
+            Stage? lit = StageColours.HighlightOf(current, filter);
             var run = new List<int>();
             var placed = new List<Physics.Vec3>();
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
@@ -352,6 +355,17 @@ namespace RootView.Rendering
                             width = Mathf.Max(width * 2.5f, 5f);
                             lineStyle = 1f; // solid, whatever the generator's own paths are drawn with
                             if (StyleOverride != null && BeamColour.a > 0) colour = BeamColour;
+                        }
+                        // Under the highlight, grey and faint: another stage, the background, and a track nothing could
+                        // judge (or that stands for the background or the noise alone).
+                        bool faint = false;
+                        if (lit.HasValue)
+                        {
+                            Reconstructed made = quality != null && owner.Kind == ItemKind.Track && quality.TracksLinked ? quality.OfTrack(owner.Index) : Reconstructed.Good;
+                            faint = table.Stage[start] != lit.Value
+                                    || (owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index))
+                                    || made == Reconstructed.Unknown || made == Reconstructed.Background || made == Reconstructed.Noise;
+                            if (faint) colour = StageColours.Faded(colour);
                         }
                         // A particle picked out is drawn heavier, and the rest fainter; so is the track
                         // reconstructed from it.
@@ -446,8 +460,9 @@ namespace RootView.Rendering
                             }
                             if (k == 0) continue;
                             int a = first + 2 * (k - 1);
-                            indices.Add(a); indices.Add(a + 1); indices.Add(a + 2);
-                            indices.Add(a + 1); indices.Add(a + 3); indices.Add(a + 2);
+                            List<int> into = faint ? faintIndices : indices;
+                            into.Add(a); into.Add(a + 1); into.Add(a + 2);
+                            into.Add(a + 1); into.Add(a + 3); into.Add(a + 2);
                         }
                         Tracks++;
                         Points += count;
@@ -481,6 +496,11 @@ namespace RootView.Rendering
             mesh.SetUVs(1, when);
             mesh.SetUVs(2, style);
             mesh.SetColors(colours);
+            if (faintIndices.Count > 0)
+            {
+                faintIndices.AddRange(indices);
+                indices = faintIndices;
+            }
             mesh.SetTriangles(indices, 0, true);
             // The ribbon has no width until the shader gives it one: a box with some room, so that a
             // line along the edge of the view is not culled.

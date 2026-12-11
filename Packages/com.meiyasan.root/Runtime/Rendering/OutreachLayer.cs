@@ -17,6 +17,8 @@ namespace RootView.Rendering
     /// <see cref="Calorimeters"/>) summed in cells of pseudorapidity and azimuth, each cell a box at
     /// its energy-weighted place, pointing away from the vertex, as long as its energy says. Jets:
     /// <see cref="ConeJets"/> on the final state of the stage shown — a picture, not an analysis.
+    /// Both follow the stage highlighted (<see cref="StageColours.Highlight"/>) and a segmentation's colours
+    /// as the hits do. And a light where the collision happens (<see cref="Light"/>).
     /// </summary>
     [ExecuteAlways]
     [DisallowMultipleComponent]
@@ -53,6 +55,11 @@ namespace RootView.Rendering
         /// </summary>
         public string[] Calorimeters = { "cal", "zdc" };
 
+        private static readonly List<OutreachLayer> active = new List<OutreachLayer>();
+
+        /// <summary>The layers enabled now.</summary>
+        public static IReadOnlyList<OutreachLayer> All => active;
+
         /// <summary>How each collection of the event shown was decided, for a panel: "place", "name" or "no".</summary>
         public IReadOnlyList<string> CalorimeterDecisions => calorimeterDecisions;
         private string[] calorimeterDecisions = new string[0];
@@ -60,31 +67,100 @@ namespace RootView.Rendering
         public bool ShowTowers = true, ShowJets = true;
 
         /// <summary>
-        /// The towers hold all that a calorimeter measured of the collision, whatever particle of a
-        /// shower made it; off, only what the filter's particles made. On where the filter keeps the
-        /// particles from the vertex alone (a clean collision): their showers are made of secondaries,
-        /// and without them the calorimeters would look empty.
+        /// The light where the collision happens: 0 none, 1 the strongest — brighter and larger with it. It lights when
+        /// the clock reaches the collision, with a flash that settles in about <see cref="FlashSeconds"/>, and stays lit
+        /// after, as a steady glow of this strength. Placed by <see cref="LightAt"/>, at the interaction point by default.
         /// </summary>
-        public bool TowersOfEveryParticle;
+        public float Light = DefaultLight;
+
+        /// <summary>The light's strength unless one is chosen: clearly seen, with room above it.</summary>
+        public const float DefaultLight = 0.6f;
+
+        /// <summary>The light's colour about its white core.</summary>
+        public Color LightColour = new Color(1f, 0.9f, 0.6f, 1f);
+
+        /// <summary>About how long the flash over the steady glow lasts as the event plays, seconds (at the pace it is played).</summary>
+        public float FlashSeconds = 0.5f;
+
+        /// <summary>The light's diameter on screen at the least strength and at the most, pixels (its white core an eighth of it).</summary>
+        public const float LeastLightPixels = 40f, MostLightPixels = 280f;
+
+        /// <summary>The light's diameter on screen for a strength, pixels: from <see cref="LeastLightPixels"/> to <see cref="MostLightPixels"/>.</summary>
+        public static float LightPixels(float light) => Mathf.Lerp(LeastLightPixels, MostLightPixels, Mathf.Clamp01(light));
+
+        /// <summary>Where the light stands and when it lights: a point (detector frame, cm) and a time (ns).</summary>
+        public readonly struct LightPlace
+        {
+            /// <summary>Where it stands: a point of the detector's frame, cm.</summary>
+            public readonly Vec3 Point;
+            /// <summary>When it lights, ns of the event.</summary>
+            public readonly double Time;
+
+            /// <summary>A light at a point (cm), lit at a time (ns).</summary>
+            public LightPlace(Vec3 point, double time)
+            {
+                Point = point;
+                Time = time;
+            }
+        }
 
         /// <summary>
-        /// The towers of an event its reconstruction separated into collisions (<see cref="Verdict"/>) are coloured as its
-        /// hits are (<see cref="HitLayer.SlotColour"/>): each cell's hits of one collision make a tower in that collision's
-        /// colour, those it rejected a grey one. With this on (the clean collision), in an event shown by what was measured
-        /// (<see cref="OutreachDisplay.MeasuredOnly"/>) the reconstructed hits it did not score make none, and what it
-        /// rejected is fainter (<see cref="HitLayer.CleanSegmentation"/>).
+        /// Where the light of an event stands, and when it lights, when something chooses (a collision picked among the
+        /// several of a time frame, say); null, or null for an event: <see cref="DefaultLightPlace"/>. Call
+        /// <see cref="RebuildLights"/> after changing what it says (the light alone is drawn again).
         /// </summary>
-        public bool CleanSegmentation;
+        public static Func<Physics.Event, LightPlace?> LightAt;
 
-        /// <summary>A small glowing point where the collision happens (<see cref="InteractionPoint"/>): a flash when the clock reaches it, dying away in about <see cref="VertexSeconds"/>.</summary>
-        public bool ShowVertex;
-        public Color VertexColour = new Color(1f, 0.9f, 0.6f, 1f);
-        /// <summary>The glow's diameter on screen, pixels; its white core is an eighth of it.</summary>
-        public float VertexPixels = 80f;
-        /// <summary>About how long the flash lasts as the event plays, seconds (at the pace it is played).</summary>
-        public float VertexSeconds = 0.5f;
+        /// <summary>Every enabled layer's light drawn again, alone: after what <see cref="LightAt"/> says has changed.</summary>
+        public static void RebuildLights()
+        {
+            foreach (OutreachLayer layer in active)
+                if (layer != null) layer.RebuildLight();
+        }
 
-        private static readonly int GlowFadeId = Shader.PropertyToID("_RVGlowFade");
+        /// <summary>The light drawn again, alone, the towers and cones as they are: after <see cref="Light"/> or its place changed.</summary>
+        public void RebuildLight() => BuildVertex();
+
+        /// <summary>
+        /// The light's place unless <see cref="LightAt"/> says otherwise: with one of a frame's collisions chosen
+        /// (<see cref="EventFilter.ChosenCollision"/>), its vertex at its time; else the interaction point
+        /// (<see cref="InteractionPoint.TryFind"/>, the candidate's collision of a frame of several) at the collision's time
+        /// (<see cref="EventFilter.ImpactTime"/>). A collision chosen whose vertex is not known lights at the interaction
+        /// point at its own time. False if there is none.
+        /// </summary>
+        public static bool DefaultLightPlace(Physics.Event e, out LightPlace place)
+        {
+            place = default;
+            if (e == null) return false;
+            FrameCollisions.Collision chosen = EventFilter.Current.ChosenCollision(e);
+            if (chosen != null && chosen.HasVertex)
+            {
+                place = new LightPlace(chosen.Vertex, chosen.Time);
+                return true;
+            }
+            if (!InteractionPoint.TryFind(e, out Vec3 point)) return false;
+            place = new LightPlace(point, chosen != null ? chosen.Time : EventFilter.ImpactTime(e));
+            return true;
+        }
+
+        /// <summary>The light's place for an event: what <see cref="LightAt"/> says, else <see cref="DefaultLightPlace"/>. False if there is none.</summary>
+        public static bool LightPlaceOf(Physics.Event e, out LightPlace place)
+        {
+            LightPlace? chosen = LightAt != null && e != null ? LightAt(e) : null;
+            if (chosen.HasValue)
+            {
+                place = chosen.Value;
+                return true;
+            }
+            return DefaultLightPlace(e, out place);
+        }
+
+        /// <summary>Whether the light is drawn for the event shown.</summary>
+        public bool LightShown { get; private set; }
+        /// <summary>Where and when the light of the event shown stands (meaningful while <see cref="LightShown"/>).</summary>
+        public LightPlace LightShownAt { get; private set; }
+
+        private static readonly int GlowFadeId = Shader.PropertyToID("_RVGlowFade"), GlowLightId = Shader.PropertyToID("_RVGlowLight");
 
         // The flash's fading in nanoseconds of the event: the seconds asked for at the pace the event is
         // played (a nanosecond is a tenth of a second at the slow-down set first), within a quarter of it.
@@ -95,7 +171,7 @@ namespace RootView.Rendering
                 double span = current.TimeMax - current.TimeMin;
                 double perSecond = EventPlayer.SecondsPerMicrosecond > 0 ? System.Math.Abs(EventPlayer.Speed) * 1000.0 / EventPlayer.SecondsPerMicrosecond
                     : span > 0 ? span / System.Math.Max(EventPlayer.Duration, 0.05) : 10.0;
-                double fade = VertexSeconds / 2.0 * perSecond; // gone by about twice its fade
+                double fade = FlashSeconds / 2.0 * perSecond; // settled by about twice its fade
                 if (span > 0) fade = System.Math.Min(fade, 0.25 * span);
                 return (float)System.Math.Max(0.05, fade);
             }
@@ -114,6 +190,9 @@ namespace RootView.Rendering
         /// <summary>What was drawn for the event shown.</summary>
         public int Towers { get; private set; }
         public int Jets { get; private set; }
+
+        /// <summary>The towers of the event shown by colour: what the legend and the caption's key name.</summary>
+        public ColoursDrawn Drew { get; } = new ColoursDrawn();
 
         // Whether the detector was taken apart when the towers and cones were built; when that changes they are built again.
         private bool builtExploded;
@@ -135,10 +214,16 @@ namespace RootView.Rendering
         private Material vertexMaterial;
         private const string VertexName = "Vertex point (generated)";
 
-        private void OnEnable() => EventQueue.Register(this);
+        private void OnEnable()
+        {
+            if (!active.Contains(this)) active.Add(this);
+            EventQueue.Register(this);
+        }
 
         private void OnDisable()
         {
+            active.Remove(this);
+            Drew.Clear(null);
             EventQueue.Unregister(this);
             EventPlayer.Forget(this);
             Discard();
@@ -158,6 +243,7 @@ namespace RootView.Rendering
             {
                 vertexMaterial.SetFloat(ClockId, (float)clock);
                 vertexMaterial.SetFloat(GlowFadeId, FadeNs);
+                vertexMaterial.SetFloat(GlowLightId, Mathf.Clamp01(Light));
             }
         }
 
@@ -204,6 +290,7 @@ namespace RootView.Rendering
         {
             Towers = Jets = 0;
             TowerGeV = 0;
+            Drew.Clear(current);
             TowerRecords.Clear();
             ConeRecords.Clear();
             positions.Clear();
@@ -217,8 +304,14 @@ namespace RootView.Rendering
             builtExploded = view != null && view.Exploded;
             if (!builtExploded)
             {
-                if (ShowTowers) BuildTowers();
-                if (ShowJets) BuildJets();
+                // what the highlight leaves grey first, under the rest: the faint towers, the jets if they are faint, then
+                // the quiet towers and the others, then the jets
+                List<Cell> cells = ShowTowers ? TowerCells() : new List<Cell>();
+                bool faintJets = JetsFaint();
+                BuildTowers(cells, faint: true);
+                if (ShowJets && faintJets) BuildJets(true);
+                BuildTowers(cells, faint: false);
+                if (ShowJets && !faintJets) BuildJets(false);
             }
             // when towers and cones appear paces the skipping of quiet time, as the hits and tracks do
             var appear = new List<double>(TowerRecords.Count + ConeRecords.Count);
@@ -255,17 +348,20 @@ namespace RootView.Rendering
             material.SetFloat(ClockId, (float)clock);
         }
 
-        // The collision's point: one quad the shader turns to face the view and sizes in pixels. Not a
-        // light and nothing with an icon: a light would draw its bulb over the point in the Scene view.
+        // The light where the collision happens: one quad the shader turns to face the view and sizes in pixels. Not a
+        // Unity light and nothing with an icon: a light would draw its bulb over the point in the Scene view.
         private void BuildVertex()
         {
-            bool show = ShowVertex && !builtExploded && InteractionPoint.TryFind(current, out _);
-            if (!show)
+            LightShown = false;
+            LightShownAt = default;
+            float light = Mathf.Clamp01(Light);
+            if (light <= 0f || builtExploded || !LightPlaceOf(current, out LightPlace place))
             {
                 if (vertexDrawn != null) vertexDrawn.SetActive(false);
                 return;
             }
-            InteractionPoint.TryFind(current, out Vec3 point);
+            LightShown = true;
+            LightShownAt = place;
             Shader shader = Resources.Load<Shader>("RootView/VertexGlow");
             if (shader == null) return;
             if (vertexDrawn == null)
@@ -281,13 +377,15 @@ namespace RootView.Rendering
                 meshRenderer.receiveShadows = false;
             }
             vertexDrawn.SetActive(true);
-            Vector3 at = DetectorFrame.Point(point);
-            float time = (float)EventFilter.ImpactTime(current);
+            Vector3 at = DetectorFrame.Point(place.Point);
+            float time = (float)place.Time;
+            // its size on screen with its strength; how bright it is, the shader's (_RVGlowLight)
+            float pixels = LightPixels(light);
             vertexMesh.Clear();
             vertexMesh.SetVertices(new List<Vector3> { at, at, at, at });
             vertexMesh.SetUVs(0, new List<Vector2> { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(-1, 1), new Vector2(1, 1) });
-            vertexMesh.SetUVs(1, new List<Vector2> { new Vector2(time, VertexPixels), new Vector2(time, VertexPixels), new Vector2(time, VertexPixels), new Vector2(time, VertexPixels) });
-            vertexMesh.SetColors(new List<Color> { VertexColour, VertexColour, VertexColour, VertexColour });
+            vertexMesh.SetUVs(1, new List<Vector2> { new Vector2(time, pixels), new Vector2(time, pixels), new Vector2(time, pixels), new Vector2(time, pixels) });
+            vertexMesh.SetColors(new List<Color> { LightColour, LightColour, LightColour, LightColour });
             vertexMesh.SetTriangles(new[] { 0, 1, 2, 1, 3, 2 }, 0, true);
             // the quad has no size until the shader gives it one: a box with some room, so that it is not culled
             Bounds local = vertexMesh.bounds;
@@ -295,6 +393,7 @@ namespace RootView.Rendering
             vertexMesh.bounds = local;
             vertexMaterial.SetFloat(ClockId, (float)clock);
             vertexMaterial.SetFloat(GlowFadeId, FadeNs);
+            vertexMaterial.SetFloat(GlowLightId, light);
         }
 
         private bool NamedCalorimeter(string collection)
@@ -309,12 +408,20 @@ namespace RootView.Rendering
         // description can say (up to 64 hits of each, evenly spaced: a calorimeter's if at least half
         // of those in any part are in a calorimeter), by name otherwise.
         // The decision kept with the event (with what it was decided by: the detector's lookups and the
-        // names), so that showing an event again, or one prepared ahead of time, costs nothing.
+        // names), so that showing an event again, or one prepared ahead of time, costs nothing. Each hit
+        // asked is a walk down the detector's volumes (some 30 µs in the editor; 2,800 of them, 90 ms, for
+        // an event of 36,000 hits in 44 collections): prepared ahead of time, a few at each editor tick, the
+        // decision is made in slices, where it was left off, and comes out the same.
         private sealed class CalorimeterChoice
         {
             public bool[] Result;
             public string[] Decisions;
             public object By;
+            // While it is being decided: each collection's hits, the collection and the hit asked next, and the
+            // counts of the collection asked so far.
+            public bool Done;
+            public List<int>[] ByCollection;
+            public int Collection, Next, InPart, InCalorimeter;
         }
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, CalorimeterChoice> calorimeterChoices = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, CalorimeterChoice>();
@@ -323,72 +430,99 @@ namespace RootView.Rendering
         private object ChoiceKey() => (CalorimeterAt, PartAt, string.Join(",", Calorimeters ?? new string[0]));
 
         /// <summary>True if which of an event's collections are a calorimeter's is already known (showing its towers will not wait for that).</summary>
-        public bool IsPrepared(Physics.Event e) => e != null && calorimeterChoices.TryGetValue(e, out CalorimeterChoice c) && Equals(c.By, ChoiceKey());
+        public bool IsPrepared(Physics.Event e) => e != null && calorimeterChoices.TryGetValue(e, out CalorimeterChoice c) && c.Done && Equals(c.By, ChoiceKey());
 
         /// <summary>Works out ahead of time which of an event's collections are a calorimeter's.</summary>
-        public void Prepare(Physics.Event e)
+        public void Prepare(Physics.Event e) => Prepare(e, double.MaxValue);
+
+        /// <summary>
+        /// Works out ahead of time which of an event's collections are a calorimeter's, for at most
+        /// <paramref name="budgetMs"/> milliseconds; call again to go on from there. True once it is known.
+        /// </summary>
+        public bool Prepare(Physics.Event e, double budgetMs)
         {
-            if (e != null) CalorimeterCollections(e);
+            if (e == null) return true;
+            CalorimeterChoice choice = ChoiceFor(e);
+            return choice.Done || Decide(e, choice, budgetMs);
         }
 
         private bool[] CalorimeterCollections(Physics.Event e)
         {
+            CalorimeterChoice choice = ChoiceFor(e);
+            if (!choice.Done) Decide(e, choice, double.MaxValue);
+            calorimeterDecisions = choice.Decisions;
+            return choice.Result;
+        }
+
+        // The event's decision, made or begun with what decides it now; begun afresh if that has changed.
+        private CalorimeterChoice ChoiceFor(Physics.Event e)
+        {
             object key = ChoiceKey();
             if (calorimeterChoices.TryGetValue(e, out CalorimeterChoice kept))
             {
-                if (Equals(kept.By, key))
-                {
-                    calorimeterDecisions = kept.Decisions;
-                    return kept.Result;
-                }
+                if (Equals(kept.By, key)) return kept;
                 calorimeterChoices.Remove(e);
             }
-            bool[] made = DecideCalorimeters(e);
-            calorimeterChoices.Add(e, new CalorimeterChoice { Result = made, Decisions = calorimeterDecisions, By = key });
-            return made;
+            int n = e.Collections.Count;
+            var choice = new CalorimeterChoice { Result = new bool[n], Decisions = new string[n], By = key };
+            calorimeterChoices.Add(e, choice);
+            return choice;
         }
 
-        private bool[] DecideCalorimeters(Physics.Event e)
+        // Goes on deciding where it was left off, collection by collection and hit by hit, until all are decided
+        // (true) or the time is up (false).
+        private bool Decide(Physics.Event e, CalorimeterChoice choice, double budgetMs)
         {
-            int n = e.Collections.Count;
-            var result = new bool[n];
-            calorimeterDecisions = new string[n];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool timed = budgetMs < double.MaxValue;
+            int n = choice.Result.Length;
             HitTable hits = e.Hits;
-            var byCollection = new List<int>[n];
-            for (int i = 0; i < hits.Count; i++)
+            if (choice.ByCollection == null)
             {
-                int c = hits.Collection[i];
-                if (c < 0 || c >= n) continue;
-                (byCollection[c] ?? (byCollection[c] = new List<int>())).Add(i);
-            }
-            for (int c = 0; c < n; c++)
-            {
-                List<int> of = byCollection[c];
-                bool decided = false;
-                if (CalorimeterAt != null && of != null && of.Count > 0)
+                var byCollection = new List<int>[n];
+                for (int i = 0; i < hits.Count; i++)
                 {
-                    const int sample = 64;
-                    int step = Math.Max(1, of.Count / sample), inPart = 0, inCalorimeter = 0;
-                    for (int k = 0; k < of.Count; k += step)
+                    int c = hits.Collection[i];
+                    if (c < 0 || c >= n) continue;
+                    (byCollection[c] ?? (byCollection[c] = new List<int>())).Add(i);
+                }
+                choice.ByCollection = byCollection;
+            }
+            Func<Vec3, int> calorimeterAt = CalorimeterAt, partAt = PartAt;
+            const int sample = 64;
+            for (; choice.Collection < n; choice.Collection++)
+            {
+                int c = choice.Collection;
+                List<int> of = choice.ByCollection[c];
+                bool decided = false;
+                if (calorimeterAt != null && of != null && of.Count > 0)
+                {
+                    int step = Math.Max(1, of.Count / sample);
+                    while (choice.Next < of.Count)
                     {
-                        Vec3 at = hits.Position[of[k]];
-                        if (CalorimeterAt(at) >= 0) { inCalorimeter++; inPart++; }
-                        else if (PartAt == null || PartAt(at) >= 0) inPart++;
+                        Vec3 at = hits.Position[of[choice.Next]];
+                        if (calorimeterAt(at) >= 0) { choice.InCalorimeter++; choice.InPart++; }
+                        else if (partAt == null || partAt(at) >= 0) choice.InPart++;
+                        choice.Next += step;
+                        if (timed && clock.Elapsed.TotalMilliseconds > budgetMs) return false; // on from the next hit at the next call
                     }
-                    if (inPart > 0)
+                    if (choice.InPart > 0)
                     {
-                        result[c] = 2 * inCalorimeter >= inPart;
-                        calorimeterDecisions[c] = result[c] ? "place" : "no";
+                        choice.Result[c] = 2 * choice.InCalorimeter >= choice.InPart;
+                        choice.Decisions[c] = choice.Result[c] ? "place" : "no";
                         decided = true;
                     }
                 }
                 if (!decided)
                 {
-                    result[c] = NamedCalorimeter(e.Collections[c]);
-                    calorimeterDecisions[c] = result[c] ? "name" : "no";
+                    choice.Result[c] = NamedCalorimeter(e.Collections[c]);
+                    choice.Decisions[c] = choice.Result[c] ? "name" : "no";
                 }
+                choice.Next = choice.InPart = choice.InCalorimeter = 0;
             }
-            return result;
+            choice.Done = true;
+            choice.ByCollection = null; // not needed once decided
+            return true;
         }
 
         /// <summary>Which part of the detector a point is in (or −1), when a detector can say; the editor sets it beside <see cref="CalorimeterAt"/>.</summary>
@@ -402,6 +536,10 @@ namespace RootView.Rendering
             public long Eta, Phi;
             public int Slot;
             public List<int> Hits;
+            // how its hits are drawn, which they share: its colour, faint or quiet, and what the legend counts it as
+            public Color Colour;
+            public bool Faint, Quiet, NotScored, BySegmentation;
+            public Segmented Judged;
         }
 
         /// <summary>A tower as drawn, and what went into it: its cell, its collection, its hits.</summary>
@@ -417,6 +555,10 @@ namespace RootView.Rendering
             /// <summary>The collision its hits were put in by the event's reconstruction (3 the third and later), 0 rejected; -1 none (no segmentation, or hits it does not hold).</summary>
             public int Slot = -1;
             public List<int> Hits;
+            /// <summary>The colour it is drawn in: the towers' own, a segmentation's (<see cref="HitLayer.SegmentedColour"/>), or the highlight's grey.</summary>
+            public Color Colour;
+            /// <summary>Drawn grey and faint under the highlight (<see cref="StageColours.Faded"/>); or smaller in opacity, what a segmentation rejected.</summary>
+            public bool Faint, Quiet;
         }
 
         /// <summary>A cone as drawn, and the jet it stands for.</summary>
@@ -425,6 +567,8 @@ namespace RootView.Rendering
             public Vector3 Apex, Axis;
             public float Length, HalfAngle;
             public Jet Jet;
+            /// <summary>Drawn grey and faint under the highlight: its jet is of another stage.</summary>
+            public bool Faint;
         }
 
         /// <summary>The towers and cones of the event shown, as drawn (for picking and saying what is in them).</summary>
@@ -433,38 +577,85 @@ namespace RootView.Rendering
         /// <summary>The event the towers and cones were made from.</summary>
         public Physics.Event Shown => current;
 
-        private void BuildTowers()
+        // where the towers of the event shown point from
+        private Vec3 towerVertex;
+
+        // The cells of the calorimeters' hits the filter lets through (the stage shown, the collections on: a
+        // reconstructed view's towers are the reconstructed hits', not the simulation's), each cell split by the
+        // collision its hits were put in and by how they are drawn: as the hits are (HitLayer), in the stage's own
+        // colour (the towers'), a segmentation's colours, or grey and faint under the highlight.
+        private List<Cell> TowerCells()
         {
+            var made = new List<Cell>();
             HitTable hits = current.Hits;
-            if (hits.Count == 0) return;
-            Vec3 vertex = InteractionPoint.TryFind(current, out Vec3 found) ? found : default;
+            if (hits.Count == 0) return made;
+            towerVertex = InteractionPoint.TryFind(current, out Vec3 found) ? found : default;
             bool[] isCalorimeter = CalorimeterCollections(current);
-            // The hits the filter lets through: the stage shown, the collections on. A reconstructed
-            // view's towers are the reconstructed hits', not the simulation's.
             EventFilter filter = EventFilter.Current;
             // the collisions the reconstruction separated its hits into, when its file says: a tower for each collision of a cell
             Verdict verdict = Verdict.Of(current);
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
-            // the clean collision of what was measured: what was not scored makes no tower, what was rejected a quiet one
-            bool cleanFrame = CleanSegmentation && verdict != null && OutreachDisplay.MeasuredOnly(current);
+            Stage? lit = StageColours.HighlightOf(current, filter);
+            SegmentationColouring? colouring = verdict != null ? StageColours.SegmentationOf(current, lit) : null;
+            SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
+            RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
+            ParticleTable particles = current.Particles;
             var cells = new Dictionary<long, Cell>();
             for (int i = 0; i < hits.Count; i++)
             {
                 int collection = hits.Collection[i];
                 if (collection < 0 || collection >= isCalorimeter.Length || !isCalorimeter[collection]) continue;
-                if (TowersOfEveryParticle ? !filter.Passes(hits.Stage[i]) || !filter.PassesCollection(current, ItemKind.Hit, i) || !filter.PassesTime(current, hits.Time[i])
-                                          : !filter.PassesHit(current, i)) continue;
+                if (!filter.PassesHit(current, i)) continue;
                 double energy = hits.Energy[i];
                 if (!(energy > 0)) continue;
-                bool segmented = verdict != null && hits.Stage[i] == Stage.Reconstruction;
-                int slot = segmented ? Math.Min(verdict.SlotOf(current, i), 3) : -1;
-                if (segmented && slot < 0 && cleanFrame) continue; // not scored: not of the collisions
-                Vec3 from = hits.Position[i] - vertex;
+                Stage stage = hits.Stage[i];
+                bool reconstructed = stage == Stage.Reconstruction;
+                int slot = reconstructed && verdict != null ? Math.Min(verdict.SlotOf(current, i), 3) : -1;
+                // drawn as the hit layer draws the hit (HitLayer.Rebuild)
+                bool bySegmentation = colouring != null && reconstructed && (slot >= 0 || (segmented != null && segmented.NotScoredNotJudged));
+                bool judged = segmented != null && bySegmentation;
+                Segmented judgement = judged ? segmented.OfHit(i) : Segmented.Unknown;
+                int particle = hits.Particle[i];
+                bool background = !reconstructed && particle >= 0 && particle < particles.Count && particles.IsBackground(particle);
+                Reconstructed of = quality != null && reconstructed ? quality.OfHit(i) : Reconstructed.Good;
+                bool notScored = reconstructed && colouring != null && slot < 0;
+                // what the segmentation rightly rejected (noise), grey and faint, as the hits
+                bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;
+                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background || of == Reconstructed.Background || of == Reconstructed.Noise || notScored
+                                              || (judged && judgement == Segmented.Unknown)
+                                              || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && of == Reconstructed.Unknown)));
+                bool quiet = !faint && bySegmentation && slot <= 0 && colouring != SegmentationColouring.Collisions; // as the hits
+                // one number for each way of drawing: the highlight's grey (what was not scored apart, for the legend), the
+                // towers' own colour, a collision's, a judgement's (quiet apart), kept, dropped
+                int paint = faint ? (notScored ? 1 : 0) : !bySegmentation ? 2
+                    : colouring == SegmentationColouring.RightOrWrong ? 7 + 2 * (int)judgement + (quiet ? 1 : 0)
+                    : colouring == SegmentationColouring.KeptOrDropped ? (slot >= 1 ? 15 : 16)
+                    : 3 + Math.Max(slot, 0);
+                Vec3 from = hits.Position[i] - towerVertex;
                 long eta = (long)Math.Floor(from.Eta / CellEta);
                 long phi = (long)Math.Floor((Math.Atan2(from.Y, from.X) + Math.PI) / (2 * Math.PI) * CellsPhi);
-                long key = (((collection * 100003L) + eta) * 1009L + phi) * 5L + slot + 1;
+                long key = ((((collection * 100003L) + eta) * 1009L + phi) * 5L + slot + 1) * 32L + paint;
                 cells.TryGetValue(key, out Cell cell);
-                if (cell.Hits == null) { cell.Hits = new List<int>(); cell.Collection = collection; cell.Eta = eta; cell.Phi = phi; cell.Slot = slot; }
+                if (cell.Hits == null)
+                {
+                    cell.Hits = new List<int>();
+                    cell.Collection = collection;
+                    cell.Eta = eta;
+                    cell.Phi = phi;
+                    cell.Slot = slot;
+                    cell.Faint = faint;
+                    cell.Quiet = quiet;
+                    cell.NotScored = notScored;
+                    cell.BySegmentation = bySegmentation && !faint;
+                    cell.Judged = judgement;
+                    if (faint) cell.Colour = StageColours.Faded(TowerColour);
+                    else if (!bySegmentation) cell.Colour = TowerColour;
+                    else
+                    {
+                        Color by = HitLayer.SegmentedColour(colouring.Value, slot, judgement);
+                        cell.Colour = new Color(by.r, by.g, by.b, quiet ? by.a * HitLayer.NoiseOpacity : TowerColour.a);
+                    }
+                }
                 cell.Hits.Add(i);
                 if (cell.Energy == 0) cell.Time = hits.Time[i];
                 cell.Energy += energy;
@@ -472,10 +663,24 @@ namespace RootView.Rendering
                 cell.Weighted += hits.Position[i] * energy;
                 cells[key] = cell;
             }
+            made.AddRange(cells.Values);
+            // the quiet before the rest: drawn under them
+            made.Sort((a, b) => (a.Quiet ? 0 : 1).CompareTo(b.Quiet ? 0 : 1));
+            segmentationOf = colouring;
+            return made;
+        }
+
+        // what the segmented towers of the event shown are coloured by (TowerCells), for the legend's count
+        private SegmentationColouring? segmentationOf;
+
+        // The towers of the cells, the faint ones or the rest: a box for each cell with enough energy, pointing away from the vertex.
+        private void BuildTowers(List<Cell> cells, bool faint)
+        {
+            Vec3 vertex = towerVertex;
             float cellAngle = (float)(2 * Math.PI / Math.Max(8, CellsPhi));
-            foreach (Cell cell in cells.Values)
+            foreach (Cell cell in cells)
             {
-                if (cell.Energy < TowerMinimumGeV) continue;
+                if (cell.Faint != faint || cell.Energy < TowerMinimumGeV) continue;
                 Vec3 at = cell.Weighted * (1.0 / cell.Energy);
                 Vector3 start = DetectorFrame.Point(at);
                 Vector3 outward = (start - DetectorFrame.Point(vertex)).normalized;
@@ -500,30 +705,36 @@ namespace RootView.Rendering
                         length = Mathf.Max(0.03f, (float)(inside / 100));
                     }
                 }
-                Box(start, outward, width, length, TowerColourOf(cell.Slot, cleanFrame), (float)cell.Time);
+                Box(start, outward, width, length, cell.Colour, (float)cell.Time);
                 double phiStep = 360.0 / CellsPhi;
                 TowerRecords.Add(new TowerRecord
                 {
                     Start = start, Axis = outward, Width = width, Length = length, Energy = cell.Energy, Time = cell.Time,
                     EtaLow = cell.Eta * CellEta, EtaHigh = (cell.Eta + 1) * CellEta, PhiLow = cell.Phi * phiStep - 180, PhiHigh = (cell.Phi + 1) * phiStep - 180,
-                    Collection = cell.Collection, Slot = cell.Slot, Hits = cell.Hits,
+                    Collection = cell.Collection, Slot = cell.Slot, Hits = cell.Hits, Colour = cell.Colour, Faint = cell.Faint, Quiet = cell.Quiet,
                 });
                 Towers++;
                 TowerGeV += cell.Energy;
+                // what the legend and the caption's key may name: the colours drawn
+                if (cell.Faint)
+                {
+                    Drew.Faint += cell.Hits.Count;
+                    if (cell.NotScored) Drew.NotScored += cell.Hits.Count;
+                }
+                else if (cell.BySegmentation && segmentationOf.HasValue) Drew.AddSegmented(segmentationOf.Value, cell.Slot, cell.Judged, cell.Hits.Count);
             }
         }
 
-        /// <summary>
-        /// The colour of a tower by the collision its hits were put in (<see cref="TowerRecord.Slot"/>): the collision's, at
-        /// the towers' opacity; grey for what was rejected, fainter when <paramref name="quiet"/> (the clean collision of what
-        /// was measured, <see cref="CleanSegmentation"/>); for none, <see cref="TowerColour"/>.
-        /// </summary>
-        public Color TowerColourOf(int slot, bool quiet)
+        // Whether the jets are of a stage other than the one highlighted: drawn grey and faint then. They are the
+        // reconstruction's where the filter shows it alone, else the generator's final state, the one the simulation takes
+        // over (ConeJets): theirs while the generator or the simulation is highlighted.
+        private bool JetsFaint()
         {
-            if (slot < 0) return TowerColour;
-            Color by = HitLayer.SlotColour(slot);
-            if (slot >= 1) return new Color(by.r, by.g, by.b, TowerColour.a);
-            return new Color(by.r, by.g, by.b, quiet ? by.a * HitLayer.NoiseOpacity : by.a);
+            EventFilter filter = EventFilter.Current;
+            Stage? lit = StageColours.HighlightOf(current, filter);
+            if (!lit.HasValue) return false;
+            bool reconstructed = filter.Reconstruction && !filter.Generator && !filter.Simulation;
+            return reconstructed ? lit.Value != Stage.Reconstruction : lit.Value == Stage.Reconstruction;
         }
 
         private void Box(Vector3 start, Vector3 axis, float width, float length, Color colour, float appears)
@@ -562,9 +773,10 @@ namespace RootView.Rendering
         /// <summary>The jets of the event shown, as the cones are drawn from.</summary>
         public List<Jet> FindJets() => ConeJets.Find(current, JetRadius, JetMinimumGeV, JetsWithLeptons, EventFilter.Current, JetLeastParticles, JetRho);
 
-        private void BuildJets()
+        private void BuildJets(bool faint)
         {
             const int around = 32;
+            Color colour = faint ? StageColours.Faded(JetColour) : JetColour;
             foreach (Jet jet in FindJets())
             {
                 Vector3 apex = DetectorFrame.Point(jet.Vertex);
@@ -575,7 +787,7 @@ namespace RootView.Rendering
                 // for every jet: ΔR is not an angle, and the same ΔR is a few degrees wide forward
                 float halfAngle = Mathf.Clamp((float)jet.Opening, NarrowestJet, 0.7f);
                 float radius = length * Mathf.Tan(halfAngle);
-                ConeRecords.Add(new ConeRecord { Apex = apex, Axis = axis, Length = length, HalfAngle = halfAngle, Jet = jet });
+                ConeRecords.Add(new ConeRecord { Apex = apex, Axis = axis, Length = length, HalfAngle = halfAngle, Jet = jet, Faint = faint });
                 Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
                 Vector3 v = Vector3.Cross(axis, u);
                 Vector3 end = apex + axis * length;
@@ -593,7 +805,7 @@ namespace RootView.Rendering
                         Vector3 radial = Mathf.Cos(angle) * u + Mathf.Sin(angle) * v;
                         positions.Add(apex + axis * (length * f) + radial * (radius * f));
                         normals.Add((radial * length - axis * radius).normalized);
-                        colours.Add(JetColour);
+                        colours.Add(colour);
                         when.Add(new Vector2(t0, slant * f));
                     }
                 }
@@ -609,14 +821,14 @@ namespace RootView.Rendering
                 int centre = positions.Count;
                 positions.Add(end);
                 normals.Add(axis);
-                colours.Add(JetColour);
+                colours.Add(colour);
                 when.Add(new Vector2(t0, length));
                 for (int k = 0; k <= around; k++)
                 {
                     float angle = 2f * Mathf.PI * k / around;
                     positions.Add(end + (Mathf.Cos(angle) * u + Mathf.Sin(angle) * v) * radius);
                     normals.Add(axis);
-                    colours.Add(JetColour);
+                    colours.Add(colour);
                     when.Add(new Vector2(t0, slant));
                 }
                 for (int k = 0; k < around; k++)

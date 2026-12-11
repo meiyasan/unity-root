@@ -270,7 +270,7 @@ namespace RootView.Player.Hud
             viewing.Add(cameras);
             viewing.Add(Gap());
             drawn = new HudSwitches { name = "drawn" };
-            drawn.Add("Names", () => PlayControls.ShowNames, () => PlayControls.ShowNames = !PlayControls.ShowNames,
+            drawn.Add("Labels", () => PlayControls.ShowNames, () => PlayControls.ShowNames = !PlayControls.ShowNames,
                 "The parts' names over the picture: the one under the pointer, the one picked out, the others faint (N)");
             fieldSwitch = drawn.Add("Field", () => PlayControls.FieldShown, () => PlayControls.FieldShown = !PlayControls.FieldShown,
                 "The magnetic field drawn on the detector: its volume, its lines, its magnets (F)");
