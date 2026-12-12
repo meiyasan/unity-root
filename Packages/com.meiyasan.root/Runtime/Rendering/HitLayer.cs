@@ -73,7 +73,11 @@ namespace RootView.Rendering
         public int InPassive { get; private set; }
         // Whether the detector's geometry was there to place the hits in when they were last built.
         private bool placedWithDetector;
-        /// <summary>Collections whose name contains any of these are not drawn as hits (the outreach display draws calorimeters as towers). Empty: all are.</summary>
+        /// <summary>
+        /// Collections whose name contains any of these are not drawn as hits (the outreach display draws calorimeters as
+        /// towers); but a step of the reconstruction or a repeat of another collection (<see cref="CollectionRoles"/>), which
+        /// makes no tower, is, once switched on. Empty: all are.
+        /// </summary>
         public static string[] SkipCollections = new string[0];
         private static readonly int TimeId = Shader.PropertyToID("_RVHitTime"), FlareId = Shader.PropertyToID("_RVHitFlare");
         private static readonly int HiddenOpacityId = Shader.PropertyToID("_RVHiddenOpacity");
@@ -293,11 +297,18 @@ namespace RootView.Rendering
             // not overruled by the stage's or the collision's.
             bool ownColour = colourBy != HitColour.Particle && !lookOn;
             EventFilter filter = EventFilter.Current;
+            // The collections the outreach look draws as towers left to them (SkipCollections); but a step of the
+            // reconstruction or a repeat of another collection (CollectionRoles), which makes no tower, drawn here once
+            // switched on: else it would be drawn nowhere.
+            IReadOnlyList<CollectionRole> roles = CollectionRoles.In(current);
             var skipped = new bool[current.Collections.Count];
             for (int c = 0; c < skipped.Length; c++)
+            {
+                if (c < roles.Count && roles[c] != CollectionRole.Own) continue;
                 foreach (string part in SkipCollections)
                     if (!string.IsNullOrEmpty(part) && current.Collections[c] != null && current.Collections[c].IndexOf(part, System.StringComparison.OrdinalIgnoreCase) >= 0) skipped[c] = true;
-            bool filtering = !filter.IsOpen;
+            }
+            bool filtering = !filter.IsOpenFor(current);
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
             placedFor = ExplodedPlaces.Version(detector);
             // A hit lying in no part of the detector (a simulation's deposit in the air of the world,
@@ -345,6 +356,11 @@ namespace RootView.Rendering
             bool truthSlots = truth != null && (lookOn || truth.Processes.Count >= 2);
             // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
             Stage? lit = StageColours.HighlightOf(current, filter);
+            // Or the background (StageColours.BackgroundHighlightedIn): in its colour, everything else grey and faint.
+            bool litBackground = StageColours.BackgroundHighlightedIn(current);
+            // The reconstructed hits that stand for the background alone, known wherever it is left out or highlighted, the
+            // stages told apart by colour or not.
+            RecoQuality known = quality ?? (StageColours.HasBackground(current) && (litBackground || !StageColours.ShowBackground) ? RecoQuality.Of(current) : null);
             // The segmented hits in the segmentation's colours, as chosen (StageColours.Segmentation): their collision's,
             // whether each was put in the right one (held against the true collisions), or kept and dropped; what was
             // rejected grey by collision, else smaller and fainter, under the rest. In both looks; a colour chosen for the
@@ -357,6 +373,8 @@ namespace RootView.Rendering
             segmentationJudged = segmented != null;
             // What was simulated in the one colour of its stage, where the reconstruction is held against it.
             bool keySimulation = StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle && byQuantity == null;
+            // The collections the experiment says are steps of the reconstruction on its way (roles, above): neither the
+            // simulation nor what was made of it, grey and faint under any highlight, never lit as its stage.
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -409,7 +427,15 @@ namespace RootView.Rendering
                     if (!ownColour) colour = StageColours.Over(colour, stage, made, quality.HasSimulation && byQuantity == null, quality.HitsCompared, background, keySimulation);
                     missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
                 }
-                else background = owned && !reconstructed && particles.IsBackground(particle);
+                else
+                {
+                    background = owned && !reconstructed && particles.IsBackground(particle);
+                    // the background left out with the stages not told apart too: a simulated hit of it, a reconstructed one of it
+                    // alone (one drawn by its collision's judgement goes with that, as above)
+                    if (!StageColours.ShowBackground && (background || (!judged && reconstructed && known != null && known.OfHit(i) == Reconstructed.Background))) continue;
+                }
+                // of the background: a simulated hit of what was merged into the event, a reconstructed one that stands for it alone
+                bool ofBackground = background || (reconstructed && known != null && known.OfHit(i) == Reconstructed.Background);
                 // The collision before how well the hit was reconstructed. Of the ground truth's, for a simulated hit: in the
                 // outreach look each; in the plain look only a hit of a collision (what is of none — the background, the
                 // unknown — keeps its sand or its stage's colour), only in an event of several, and not while the
@@ -420,13 +446,16 @@ namespace RootView.Rendering
                 // What the segmentation rightly rejected (noise: of no collision, judged right): grey and faint, highlight or
                 // none, never in the right collision's green, which is the reconstruction's colour too.
                 bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;
-                // Under the highlight, grey and faint: another stage, the background, the detector's noise, and what is
-                // neither scored nor judged — what the segmentation did not score, what nothing could judge.
-                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background
+                // Under the highlight, grey and faint: another stage, the background, the detector's noise, what is
+                // neither scored nor judged — what the segmentation did not score, what nothing could judge — and a step of
+                // the reconstruction switched on.
+                bool step = collection >= 0 && collection < roles.Count && roles[collection] == CollectionRole.Step;
+                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background || step
                     || (reconstructed && quality != null && (made == Reconstructed.Background || made == Reconstructed.Noise))
                     || (reconstructed && colouring != null && slot < 0)
                     || (judged && judgement == Segmented.Unknown)
-                    || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && made == Reconstructed.Unknown)));
+                    || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && made == Reconstructed.Unknown)))
+                    || (litBackground && (!ofBackground || step)); // the background highlighted: all that is not of it
                 // the detector's own noise, and what the segmentation rejected (or did not score, where it is judged) while
                 // its judgement or its filtering is drawn: there, and out of the way of what it kept (by collision, what it
                 // rejected is plain grey)
@@ -434,6 +463,8 @@ namespace RootView.Rendering
                              && (bySegmentation ? slot <= 0 && colouring != SegmentationColouring.Collisions
                                  : !lookOn && quality != null && slot < 0 && made == Reconstructed.Noise);
                 if (faint) colour = StageColours.Faded(colour);
+                // the background highlighted, what is of it in its colour (a colour chosen for the hits stays theirs)
+                else if (litBackground && !ownColour) colour = StageColours.AsBackground(colour);
                 int inPart = placing ? ExplodedPlaces.PartOfHit(current, detector, i) : -1;
                 bool inNoPart = placing && inPart < 0;
                 if (placing && inPart >= 0 && inPart < partCount && !measures[inPart])

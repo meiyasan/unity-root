@@ -189,6 +189,16 @@ namespace RootView.Player.Hud
             set => PlayControls.EndChoice = (EventPlayer.EndAction)(int)value;
         }
 
+        /// <summary>The grace time at an event's end, as the hold row offers it: <see cref="EventPlayer.HoldChoices"/>, in their order.</summary>
+        public enum GraceTime { None, [InspectorName("1 s")] One, [InspectorName("3 s")] Three, [InspectorName("5 s")] Five, [InspectorName("10 s")] Ten }
+
+        [Hud("  hold", Section = "Events"), Tooltip(EventPlayer.HoldTip + " Kept for next time.")]
+        private GraceTime HoldAtTheEnd
+        {
+            get => (GraceTime)EventPlayer.HoldChoiceIndex;
+            set => PlayControls.HoldChoice = EventPlayer.HoldChoices[Mathf.Clamp((int)value, 0, EventPlayer.HoldChoices.Length - 1)];
+        }
+
         [Hud("Keep time", Section = "Events"), Tooltip("The event before or after is shown at the same time into it")]
         private bool KeepTime
         {
@@ -213,6 +223,10 @@ namespace RootView.Player.Hud
         [Hud("Hits", Section = "Events"), Tooltip("The detector's hits drawn")]
         private bool Hits { get => EventDrawing.ShowHits; set => EventDrawing.ShowHits = value; }
 
+        // what was merged into the event from other sources: the same switch as the editor's legend chip and Show > Background
+        [Hud("Background", Section = "Events"), Tooltip(ShowBackgroundTip + ". For an event that holds known background")]
+        private bool ShowBackground { get => StageColours.ShowBackground; set => StageColours.ShowBackground = value; }
+
         [Hud("Charge +", Section = "Events"), Tooltip("Positive particles shown")]
         private bool Positive { get => EventFilter.Current.Positive; set { EventFilter.Current.Positive = value; EventFilter.NotifyChanged(); } }
 
@@ -231,15 +245,24 @@ namespace RootView.Player.Hud
         [Hud("Reconstruction", Section = "Events"), Tooltip("The reconstruction's tracks and clusters shown")]
         private bool Reconstruction { get => EventFilter.Current.Reconstruction; set { EventFilter.Current.Reconstruction = value; EventFilter.NotifyChanged(); } }
 
-        /// <summary>The stage highlighted, as the Highlight row offers it; None: every stage in its own colours.</summary>
-        public enum Highlighted { Generated, Simulation, Reconstruction, None }
+        /// <summary>
+        /// The stage highlighted, as the Highlight row offers it, or the background (in an event that holds some); None:
+        /// every stage in its own colours.
+        /// </summary>
+        public enum Highlighted { Generated, Simulation, Reconstruction, Background, None }
 
-        [Hud("Highlight", Section = "Events"), Tooltip("The stage drawn in its colours, the other stages shown grey and faint under it; picked, it is shown if it was not. A stage the event does not hold gives way to the latest one it holds. None: every stage in its own colours")]
+        [Hud("Highlight", Section = "Events"), Tooltip("The stage drawn in its colours, the other stages shown grey and faint under it; picked, it is shown if it was not. A stage the event does not hold gives way to the latest one it holds. Background: what was merged into the event from other sources in its colour, everything else grey and faint (for an event that holds known background). None: every stage in its own colours")]
         private Highlighted Highlight
         {
-            get => StageColours.Highlight.HasValue ? (Highlighted)(int)StageColours.Highlight.Value : Highlighted.None;
+            get => StageColours.HighlightBackground ? Highlighted.Background : StageColours.Highlight.HasValue ? (Highlighted)(int)StageColours.Highlight.Value : Highlighted.None;
             set
             {
+                // the background: no stage then, and the background drawn if it was not (StageColours.HighlightBackground)
+                if (value == Highlighted.Background)
+                {
+                    StageColours.HighlightBackground = true;
+                    return;
+                }
                 Stage? stage = value == Highlighted.None ? (Stage?)null : (Stage)(int)value;
                 // a stage picked that the filter hides is shown, as the editor's Highlight does: else the pick falls back unseen
                 if (stage.HasValue && !EventFilter.Current.Passes(stage.Value))
@@ -472,8 +495,8 @@ namespace RootView.Player.Hud
             // Events
             Title("Events");
             eventsNote = Note("");
-            Rows("Events", "AtTheEnd", "KeepTime");
-            Rows("Events", "SlowDown", "Tracks", "Hits", "Positive", "Negative", "Neutral", "Generator", "Simulation", "Reconstruction", "Highlight", "Segmentation", "MomentumAbove");
+            Rows("Events", "AtTheEnd", "HoldAtTheEnd", "KeepTime");
+            Rows("Events", "SlowDown", "Tracks", "Hits", "ShowBackground", "Positive", "Negative", "Neutral", "Generator", "Simulation", "Reconstruction", "Highlight", "Segmentation", "MomentumAbove");
             var end = new VisualElement();
             end.AddToClassList("rv-line");
             Action(end, "To the end", "The event at its end, whole: every track drawn, every hit shown", () => EventPlayer.End());
@@ -619,6 +642,9 @@ namespace RootView.Player.Hud
 
             int kept = PlayControls.Kept;
             eventsNote.text = kept == 0 ? "None yet. Read an event file or fire the gun in the editor (" + Where.ReadOrFire + "): those events are played here." : "Event " + PlayControls.EventText + ".";
+            // a grace time is for Loop and Next: Stop holds the event at its end for good
+            Enable("HoldAtTheEnd", PlayControls.EndChoice != EventPlayer.EndAction.Stop);
+            RefreshBackground();
 
             FieldVolume field = Field;
             bool there = field != null && field.Field != null;
@@ -645,6 +671,30 @@ namespace RootView.Player.Hud
             RefreshGeometry();
             RefreshPlots();
         }
+
+        // The background's switch and its highlight: offered for an event that holds known background, else greyed and said why.
+        private void RefreshBackground()
+        {
+            bool merged = StageColours.HasBackground(EventQueue.Current);
+            const string why = " Not for this event. " + StageColours.NoBackgroundTip;
+            VisualElement show = RowOf("ShowBackground");
+            if (show != null)
+            {
+                if (show.enabledSelf != merged) show.SetEnabled(merged);
+                show.tooltip = merged ? ShowBackgroundTip : ShowBackgroundTip + "." + why;
+            }
+            // the Highlight row's buttons, one a choice in the enum's order
+            VisualElement highlight = RowOf("Highlight");
+            if (highlight != null && highlight.childCount > (int)Highlighted.Background)
+            {
+                VisualElement background = highlight[(int)Highlighted.Background];
+                if (background.enabledSelf != merged) background.SetEnabled(merged);
+                background.tooltip = merged ? HighlightBackgroundTip : HighlightBackgroundTip + why;
+            }
+        }
+
+        private const string ShowBackgroundTip = "What was merged into the event from other sources (beam gas, synchrotron radiation, other collisions) drawn: its tracks, its hits, what was reconstructed of it alone";
+        private const string HighlightBackgroundTip = "Background: what was merged into the event from other sources in its own colour, at every stage; everything else grey and faint under it.";
 
         private void SectionReadouts()
         {
@@ -783,11 +833,12 @@ namespace RootView.Player.Hud
                 }
                 var line = new VisualElement();
                 line.AddToClassList("rv-line");
-                Action(line, "All on", "Every collection shown", () => { EventFilter.Current.HiddenCollections.Clear(); EventFilter.NotifyChanged(); });
-                Action(line, "All off", "Every collection hidden", () =>
+                // "only" acts on the groups the rows are built from: it knows its group as the very one listed
+                Action(line, "All on", "Every collection shown, the steps and the repeats of the reconstruction too, in every event", () => { EventCollections.AllOn(EventFilter.Current); EventFilter.NotifyChanged(); });
+                Action(line, "All off", "Every collection hidden; the steps and the repeats off at first again", () =>
                 {
                     Physics.Event now = EventQueue.Current;
-                    foreach (EventCollections.Group g in EventCollections.Groups(now, EventFilter.Current)) EventCollections.Set(EventFilter.Current, g, false);
+                    EventCollections.AllOff(EventFilter.Current, EventCollections.Groups(now, EventFilter.Current));
                     EventFilter.NotifyChanged();
                 });
                 collections.Add(line);
@@ -810,7 +861,7 @@ namespace RootView.Player.Hud
                         collectionToggles.Add((all, () => g.AllOn(EventFilter.Current)));
                         var only = new Button(() =>
                         {
-                            EventCollections.Only(EventFilter.Current, EventCollections.Groups(EventQueue.Current, EventFilter.Current), g);
+                            EventCollections.Only(EventFilter.Current, groups, g);
                             EventFilter.NotifyChanged();
                         }) { text = "only", tooltip = "This one alone shown", focusable = false };
                         only.AddToClassList("rv-button");
@@ -821,12 +872,12 @@ namespace RootView.Player.Hud
                     foreach (EventCollections.Entry entry in g.Entries)
                     {
                         string name = entry.Name;
-                        var one = new Toggle { text = EventCollections.Describe(entry) };
+                        var one = new Toggle { text = EventCollections.Describe(entry), tooltip = EventCollections.Tip(entry) };
                         one.AddToClassList("hud-toggle");
                         if (grouped) one.AddToClassList("rv-sub");
                         one.RegisterValueChangedCallback(e => { EventCollections.Set(EventFilter.Current, name, e.newValue); EventFilter.NotifyChanged(); });
                         list.Add(one);
-                        collectionToggles.Add((one, () => !EventFilter.Current.HiddenCollections.Contains(name)));
+                        collectionToggles.Add((one, () => EventFilter.Current.ShowsCollection(name)));
                     }
                 }
                 collections.Add(list);

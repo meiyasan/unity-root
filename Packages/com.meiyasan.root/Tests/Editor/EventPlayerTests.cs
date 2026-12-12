@@ -185,7 +185,8 @@ namespace RootView.Tests
                 Assert.That(PlayThrough(), Is.EqualTo(10).Within(0.05), "evenly: the whole 10 s");
 
                 EventPlayer.SkipQuiet = true;
-                // with 202 points and its two ends, 99 % is reached among the first hits: then the end
+                // the action, then the two stragglers: a short tail (0.3 s of play, its quiet stretches skipped, within
+                // EventPlayer.TailSeconds), played, the clock going to just before each
                 double played = PlayThrough();
                 Assert.That(played, Is.LessThan(0.5), "the action, then the end");
                 Assert.That(EventQueue.Clock, Is.EqualTo(1000).Within(1e-6), "and the end is the whole event");

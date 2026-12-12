@@ -28,7 +28,12 @@ namespace RootView.Physics
     ///                 number in it.
     ///   truth:        the same forms (<see cref="TruthCollection"/>, <see cref="TruthSlotField"/>): the
     ///                 collision each hit truly belongs to, as the reconstruction numbers its own; 0 none
-    ///                 of the event's (background, or a collision of another frame).
+    ///                 of the candidate's (the background, or a collision the candidate does not list).
+    ///   collisions:   the collisions the file lists for the event, in the order the statuses' slots number
+    ///                 them (<see cref="GeneratorStatusCode.SlotStep"/>): a number of a field
+    ///                 (<see cref="CollisionsCollection"/>, <see cref="CollisionsField"/>: "weights[25]") is how
+    ///                 many there are, and after it come two numbers for each in turn, collision 1 first: its
+    ///                 time, ns, and what made it, a status without its code (<see cref="CollisionStatusStep"/>).
     /// </summary>
     [Serializable]
     public sealed class VerdictLayout
@@ -56,19 +61,47 @@ namespace RootView.Physics
         /// <summary>The field of each hit's true collision ("trueSlot", "weights"), as <see cref="SlotField"/> is the segmentation's.</summary>
         public string TruthSlotField = string.Empty;
 
+        /// <summary>
+        /// Where the file lists the event's collisions (<see cref="Verdict.ListedCollisions"/>): the collection, whose first element
+        /// holds them; empty if it lists none. Collision k of the list is the one a status's slot k names.
+        /// </summary>
+        public string CollisionsCollection = string.Empty;
+        /// <summary>The number of a field that says how many collisions are listed ("weights[25]"): two numbers for each follow it.</summary>
+        public string CollisionsField = string.Empty;
+        /// <summary>
+        /// What a listed collision's second number is multiplied by to be the status of its particles, their code left out
+        /// (<see cref="GeneratorStatusCode"/>): 1000 where a status is 1000 × that number + the generator's code; 1, the status itself.
+        /// </summary>
+        public int CollisionStatusStep = 1;
+
         /// <summary>The collections to read from a file for it (what the reader is asked for), each once.</summary>
         public IEnumerable<string> Collections
         {
             get
             {
                 var named = new List<string>();
-                foreach (string c in new[] { ClassCollection, SegmentationCollection, TruthCollection })
+                foreach (string c in new[] { ClassCollection, SegmentationCollection, TruthCollection, CollisionsCollection })
                     if (!string.IsNullOrEmpty(c) && !named.Contains(c))
                     {
                         named.Add(c);
                         yield return c;
                     }
             }
+        }
+    }
+
+    /// <summary>A collision the file lists for an event (<see cref="VerdictLayout.CollisionsCollection"/>): when it happens and what made it.</summary>
+    public readonly struct ListedCollision
+    {
+        /// <summary>When it happens, ns, as the file lists it.</summary>
+        public readonly double Time;
+        /// <summary>The status of its particles, their code left out: what made it, for the scheme to read (<see cref="GeneratorStatusCode"/>).</summary>
+        public readonly int Status;
+
+        public ListedCollision(double time, int status)
+        {
+            Time = time;
+            Status = status;
         }
     }
 
@@ -146,7 +179,7 @@ namespace RootView.Physics
             if (layout == null || values == null || values.Columns.Count == 0) return null;
             var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
             ReadClass(values, layout, verdict);
-            List<ItemKey> inOrder = null; // the hits of SegmentationHits in order, found once for both
+            List<(ItemKey Key, bool Copy)> inOrder = null; // the hits of SegmentationHits in order, found once for both
             string segmentation = ReadSlots(e, values, layout, layout.SegmentationCollection, layout.SlotField, verdict.Slots, ref inOrder);
             string truth = ReadSlots(e, values, layout, layout.TruthCollection, layout.TruthSlotField, verdict.TrueSlots, ref inOrder);
             verdict.Mismatch = segmentation.Length > 0 && truth.Length > 0 ? segmentation + "; " + truth : segmentation + truth;
@@ -190,6 +223,30 @@ namespace RootView.Physics
             string field = FieldAt(named, out int place);
             ValueColumn c = values.Find(collection, field);
             return c != null && place < c.Values.Length ? c.Values[place] : double.NaN;
+        }
+
+        /// <summary>
+        /// The collisions an event's file lists for it (<see cref="VerdictLayout.CollisionsCollection"/>), collision 1 first: the
+        /// numbers the statuses' slots give them. Null when the layout names no list or the event holds none, or the numbers there
+        /// are not one (a count that is no whole number, or more collisions than numbers follow it); empty when it lists none.
+        /// </summary>
+        public static IReadOnlyList<ListedCollision> ListedCollisions(Event e, VerdictLayout layout)
+        {
+            EventValues values = e?.Header.Values;
+            if (layout == null || values == null || string.IsNullOrEmpty(layout.CollisionsCollection) || !values.Has(layout.CollisionsCollection)) return null;
+            string field = FieldAt(layout.CollisionsField, out int place);
+            ValueColumn c = values.Find(layout.CollisionsCollection, field);
+            if (c == null || place >= c.Values.Length) return null;
+            double count = c.Values[place];
+            if (!(count >= 0) || count != Math.Floor(count) || count > (c.Values.Length - place - 1) / 2) return null;
+            long step = Math.Max(1, layout.CollisionStatusStep);
+            var listed = new List<ListedCollision>((int)count);
+            for (int k = 0; k < (int)count; k++)
+            {
+                double made = c.Values[place + 2 + 2 * k] * step;
+                listed.Add(new ListedCollision(c.Values[place + 1 + 2 * k], made >= 0 && made <= int.MaxValue ? (int)Math.Round(made) : -1));
+            }
+            return listed;
         }
 
         private static void ReadClass(EventValues values, VerdictLayout layout, Verdict verdict)
@@ -249,7 +306,7 @@ namespace RootView.Physics
         // Each hit's collision number from a collection (the segmentation's, or the truth's): by the hit each
         // element relates to; or, numbers that relate to no hit, one for each hit of SegmentationHits in order.
         // What does not add up in the second form ("Segmentation: 7 numbers for 5 hits in order, 2 left over"), else empty.
-        private static string ReadSlots(Event e, EventValues values, VerdictLayout layout, string collection, string field, Dictionary<ItemKey, int> into, ref List<ItemKey> inOrder)
+        private static string ReadSlots(Event e, EventValues values, VerdictLayout layout, string collection, string field, Dictionary<ItemKey, int> into, ref List<(ItemKey Key, bool Copy)> inOrder)
         {
             if (string.IsNullOrEmpty(collection) || !values.Has(collection)) return string.Empty;
             ValueColumn slots = values.Find(collection, field ?? string.Empty);
@@ -274,8 +331,15 @@ namespace RootView.Physics
             if (layout.SegmentationHits == null || layout.SegmentationHits.Length == 0) return string.Empty;
             if (inOrder == null) inOrder = HitsInOrder(e, layout.SegmentationHits);
             int count = Math.Min(inOrder.Count, slots.Values.Length);
+            bool copies = false;
             for (int i = 0; i < count; i++)
-                if (Held(slots.Values[i], out int slot)) into[inOrder[i]] = slot;
+            {
+                if (inOrder[i].Copy) copies = true;
+                else if (Held(slots.Values[i], out int slot)) into[inOrder[i].Key] = slot;
+            }
+            // a hit left out as an exact repeat gives its number to the copy kept only when that one has none of its own
+            for (int i = 0; copies && i < count; i++)
+                if (inOrder[i].Copy && Held(slots.Values[i], out int slot) && !into.ContainsKey(inOrder[i].Key)) into[inOrder[i].Key] = slot;
             int numbers = slots.Values.Length, hits = inOrder.Count;
             if (numbers == hits) return string.Empty;
             return collection + ": " + Counted(numbers, "number") + " for " + Counted(hits, "hit") + " in order, "
@@ -285,8 +349,10 @@ namespace RootView.Physics
         // "1 hit", "1,203 hits".
         private static string Counted(int n, string what) => n.ToString("N0", CultureInfo.InvariantCulture) + " " + what + (n == 1 ? string.Empty : "s");
 
-        // The hits of some collections, collection by collection in the order named, each one's by their number in it.
-        private static List<ItemKey> HitsInOrder(Event e, string[] collections)
+        // The hits of some collections, collection by collection in the order named, each one's by their number in it. A hit
+        // left out as an exact repeat of one kept (ExactRepeats) keeps its place, under the key of the one kept, as a copy:
+        // the numbers after it stay on their hits.
+        private static List<(ItemKey Key, bool Copy)> HitsInOrder(Event e, string[] collections)
         {
             var of = new Dictionary<string, List<long>>(StringComparer.Ordinal);
             foreach (string c in collections)
@@ -294,13 +360,21 @@ namespace RootView.Physics
             HitTable hits = e.Hits;
             for (int i = 0; i < hits.Count; i++)
                 if (of.TryGetValue(e.CollectionName(ItemKind.Hit, i), out List<long> ids)) ids.Add(hits.Id[i]);
-            var inOrder = new List<ItemKey>(hits.Count);
+            var keptFor = new Dictionary<(string, long), long>();
+            RepeatsLeftOut repeats = e.Header.Repeats;
+            for (int k = 0; repeats != null && k < repeats.Count; k++)
+                if (of.TryGetValue(repeats.Collection(k), out List<long> ids) && keptFor.TryAdd((repeats.Collection(k), repeats.Id(k)), repeats.KeptId(k)))
+                    ids.Add(repeats.Id(k));
+            var inOrder = new List<(ItemKey Key, bool Copy)>(hits.Count + keptFor.Count);
             foreach (string c in collections)
             {
                 if (string.IsNullOrEmpty(c)) continue;
                 List<long> ids = of[c];
                 ids.Sort();
-                foreach (long id in ids) inOrder.Add(new ItemKey(ItemKind.Hit, c, id));
+                foreach (long id in ids)
+                    inOrder.Add(keptFor.Count > 0 && keptFor.TryGetValue((c, id), out long kept)
+                        ? (new ItemKey(ItemKind.Hit, c, kept), true)
+                        : (new ItemKey(ItemKind.Hit, c, id), false));
             }
             return inOrder;
         }

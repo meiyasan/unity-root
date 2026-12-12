@@ -51,7 +51,8 @@ namespace RootView.Physics
 
         /// <summary>
         /// At an event's end: stop there, play it again, or go on to the next (after the last, the
-        /// first) — <see cref="Loop"/> and <see cref="Continuous"/> as one choice.
+        /// first) — <see cref="Loop"/> and <see cref="Continuous"/> as one choice. Again or on, after
+        /// the grace time (<see cref="HoldSeconds"/>), the event whole at its end meanwhile.
         /// </summary>
         public static EndAction AtTheEnd
         {
@@ -68,7 +69,8 @@ namespace RootView.Physics
         /// Long stretches where nothing new appears are not waited through: when the next point or
         /// hit is more than <see cref="QuietSeconds"/> of play away, the clock goes to just before it
         /// (<see cref="LeadSeconds"/>); and once <see cref="Tail"/> of the event's points and hits
-        /// have appeared, to the end, where the rest is shown at once. While things happen the
+        /// have appeared, to the end, where the rest is shown at once, if the rest is a long tail: more
+        /// than <see cref="TailSeconds"/> of play, its quiet stretches skipped. While things happen the
         /// slow-down sets the pace as before. (A 15 µs frame of a file has 99 % of its activity in its
         /// first 2 µs, then late neutrons, one every few hundred nanoseconds.)
         /// </summary>
@@ -77,8 +79,15 @@ namespace RootView.Physics
         public const double QuietSeconds = 0.5;
         /// <summary>Seconds of play before the next thing that a skip arrives at.</summary>
         public const double LeadSeconds = 0.15;
-        /// <summary>The share of an event's points and hits after which the rest is shown at once.</summary>
+        /// <summary>The share of an event's points and hits after which the rest is shown at once, if it is a long tail (<see cref="TailSeconds"/>).</summary>
         public const double Tail = 0.99;
+        /// <summary>
+        /// The most play, seconds at the pace set, that what is left after the <see cref="Tail"/> may take and still be
+        /// played, its quiet stretches skipped as anywhere: a short event's last stragglers are seen arriving, its end
+        /// reached by playing (the clock jumped to the end from two thirds of the bar). Longer, the tail is not waited
+        /// for: the hundreds of late neutrons of a 15 µs frame, microseconds apart, are shown at once at its end.
+        /// </summary>
+        public const double TailSeconds = 2;
 
         /// <summary>How long an event plays at speed 1, seconds, with quiet stretches skipped (<see cref="DurationOf"/> without).</summary>
         public static double PlayedSecondsOf(Event e)
@@ -88,7 +97,8 @@ namespace RootView.Physics
             double[] a = Activity(e);
             if (a.Length <= 2) return whole; // nothing drawn: nothing skipped
             double perNs = whole / (e.TimeMax - e.TimeMin);
-            double tail = a[(int)(Tail * (a.Length - 1))], played = 0;
+            // (a short tail is played to the end of the run, the last of the activity)
+            double tail = Math.Min(TailFrom(a, perNs), a[a.Length - 1]), played = 0;
             for (int i = 1; i < a.Length && a[i - 1] < tail; i++)
             {
                 double gap = (Math.Min(a[i], tail) - a[i - 1]) * perNs;
@@ -97,7 +107,7 @@ namespace RootView.Physics
             return Math.Max(0.05, played);
         }
 
-        // Where the clock goes instead, playing forwards at progress p: past the tail, to the end; with
+        // Where the clock goes instead, playing forwards at progress p: past a long tail, to the end; with
         // nothing for a while, to just before the next thing. p itself when neither.
         private static double SkipFrom(Event e, double p)
         {
@@ -108,15 +118,42 @@ namespace RootView.Physics
             // turn the player ran through them one a frame. The event plays out in its own time instead.
             if (a.Length <= 2) return p;
             double now = ClockAt(e, p);
-            if (now >= a[(int)(Tail * (a.Length - 1))]) return 1;
+            double perNs = DurationOf(e) / (e.TimeMax - e.TimeMin) / Math.Max(Math.Abs(Speed), 1e-9);
+            if (now >= TailFrom(a, perNs)) return 1;
             int j = Array.BinarySearch(a, now);
             j = j < 0 ? ~j : j + 1;
             while (j < a.Length && a[j] <= now) j++;
             if (j >= a.Length) return 1;
-            double perNs = DurationOf(e) / (e.TimeMax - e.TimeMin) / Math.Max(Math.Abs(Speed), 1e-9);
             if ((a[j] - now) * perNs <= QuietSeconds) return p;
             return Math.Max(p, ProgressAt(e, a[j] - LeadSeconds / perNs));
         }
+
+        // Where a long tail begins, ns: the time by which Tail of the activity a (sorted, the run's ends in it) has
+        // appeared, when what is left after it would take more than TailSeconds of play at perNs seconds a nanosecond,
+        // its quiet stretches skipped as Advance skips them; else +∞, a short tail being played. Kept for the activity
+        // and the pace last asked about: it is asked at every frame of play.
+        private static double TailFrom(double[] a, double perNs)
+        {
+            if (ReferenceEquals(a, tailOf) && perNs == tailPerNs) return tailFrom;
+            int at = (int)(Tail * (a.Length - 1));
+            double left = 0, from = double.PositiveInfinity;
+            for (int i = at + 1; i < a.Length; i++)
+            {
+                double gap = (a[i] - a[i - 1]) * perNs;
+                left += gap > QuietSeconds ? LeadSeconds : gap;
+                if (left > TailSeconds)
+                {
+                    from = a[at];
+                    break;
+                }
+            }
+            tailOf = a;
+            tailPerNs = perNs;
+            return tailFrom = from;
+        }
+
+        private static double[] tailOf;
+        private static double tailPerNs, tailFrom;
 
         /// <summary>The choices of <see cref="AtTheEnd"/> in words.</summary>
         public static readonly string[] EndActionNames = { "Stop", "Loop", "Next event" };
@@ -333,6 +370,10 @@ namespace RootView.Physics
         private static void OnPublished(Event published)
         {
             if (showing) return; // one of ours, shown again
+            // Another event shown (fired, a run's result): it has not played through, and a hold at its end is its own,
+            // whole, whatever was left of one when it came (as Show does for the events gone to).
+            playedThrough = false;
+            holdLeft = -1;
             if (published == null || published.IsEmpty)
             {
                 Index = -1;
@@ -541,12 +582,60 @@ namespace RootView.Physics
         public static bool Shuffle;
         /// <summary>Which events a shuffle draws from; null: all.</summary>
         public static Func<Event, bool> ShuffleAmong;
-        /// <summary>In turn: how long an event stays, whole, at its end before the next one begins (seconds of real time).</summary>
-        public static double HoldSeconds;
+
+        /// <summary>The grace time to begin with, seconds: a few seconds to see the event whole at its end.</summary>
+        public const double DefaultHoldSeconds = 3;
+
+        /// <summary>The grace times offered, seconds; 0: none, the next begins at once.</summary>
+        public static readonly double[] HoldChoices = { 0, 1, 3, 5, 10 };
+
+        private static double holdSeconds = DefaultHoldSeconds;
+
+        /// <summary>
+        /// A grace time, in seconds of real time: how long an event that has played to its end stays there, whole —
+        /// the knob at the end of the bar, the clock at the event's end — before the next one begins (in turn) or the
+        /// same one begins again (<see cref="Loop"/>). 0: at once. (Stop holds the event at its end for good.) Set, it
+        /// is what happens at the end that is chosen: a mode that drives the player stands down (<see cref="TakenOver"/>).
+        /// </summary>
+        public static double HoldSeconds
+        {
+            get => holdSeconds;
+            set
+            {
+                double seconds = double.IsNaN(value) ? 0 : Math.Max(0, value);
+                if (seconds == holdSeconds) return;
+                TakenOver?.Invoke();
+                holdSeconds = seconds;
+            }
+        }
+
+        /// <summary>Which of <see cref="HoldChoices"/> is nearest the grace time in use.</summary>
+        public static int HoldChoiceIndex
+        {
+            get
+            {
+                int best = 0;
+                for (int i = 1; i < HoldChoices.Length; i++)
+                    if (Math.Abs(HoldChoices[i] - holdSeconds) < Math.Abs(HoldChoices[best] - holdSeconds)) best = i;
+                return best;
+            }
+        }
+
+        /// <summary>A grace time in words, short enough for a button: "None", "1 s", "3 s".</summary>
+        public static string HoldText(double seconds) => seconds <= 0 ? "None" : seconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " s";
+
+        /// <summary>What the grace time is, for a tooltip beside the end choice.</summary>
+        public const string HoldTip = "How long the event stays whole at its end before it begins again (Loop) or the next one begins (Next): a grace time to see it whole. None: at once.";
+
+        // What is left of the grace time at the end of the event shown, seconds; -1 while it is not held there.
         private static double holdLeft = -1;
         private static readonly Random shuffleRandom = new Random();
 
+        // In turn (the next at the end, not Loop), with another event of the list of the one shown to go on to.
+        private static bool GoesOn => !Loop && Continuous && events.Count > 1 && Beside(+1) >= 0;
+
         // In turn: the next event from its beginning, after the last the first — or, shuffling, any other at random.
+        // Running backwards, from its end: where it begins as it is played.
         private static bool NextRound()
         {
             if (events.Count == 0) return false;
@@ -560,7 +649,11 @@ namespace RootView.Physics
                 if (among.Count == 0) return false;
                 next = among[shuffleRandom.Next(among.Count)];
             }
-            return next >= 0 && Show(next, false);
+            if (next < 0 || !Show(next, false)) return false;
+            // (shown at its beginning, the clock at its TimeMin: played backwards from there, it was at its end already,
+            // held there for the grace time and never played)
+            if (Speed < 0) SetProgress(EventQueue.Current, 1);
+            return true;
         }
 
         /// <summary>The event before; from the first, round to the last. False only with no other event to go to.</summary>
@@ -621,6 +714,7 @@ namespace RootView.Physics
             Index = -1;
             Playing = false;
             playedThrough = false;
+            holdLeft = -1;
             EventQueue.Clear();
         }
 
@@ -635,11 +729,24 @@ namespace RootView.Physics
             if (events.Count > 0) Show(Math.Min(Math.Max(index, 0), events.Count - 1), false);
         }
 
+        /// <summary>
+        /// Plays the event shown from where its clock is; from its beginning if it stands at its end (running backwards,
+        /// from its end if it stands at its beginning). Played in turn, an event that played through and stands whole at
+        /// its end (paused in the grace time, say) is not played again: the next one begins, from its beginning, as the
+        /// run would have gone on.
+        /// </summary>
         public static void Play()
         {
             AtEnd = false;
-            playedThrough = false;
             Event current = EventQueue.Current;
+            bool goOn = playedThrough && !current.IsEmpty && EventQueue.Clock >= current.TimeMax && GoesOn;
+            playedThrough = false;
+            holdLeft = -1;
+            if (goOn && NextRound())
+            {
+                Playing = true;
+                return;
+            }
             if (current.TimeMax <= current.TimeMin) return;
             // At the end already: from the beginning (or, running backwards, from the end).
             if (Speed >= 0 && EventQueue.Clock >= current.TimeMax) EventQueue.SetClock(current.TimeMin);
@@ -665,6 +772,7 @@ namespace RootView.Physics
         {
             AtEnd = false;
             playedThrough = false;
+            holdLeft = -1;
             Event current = EventQueue.Current;
             EventQueue.SetClock(Math.Min(Math.Max(timeNs, current.TimeMin), current.TimeMax));
         }
@@ -674,6 +782,7 @@ namespace RootView.Physics
         {
             AtEnd = false;
             playedThrough = false;
+            holdLeft = -1;
             SetProgress(EventQueue.Current, progress);
         }
 
@@ -689,6 +798,7 @@ namespace RootView.Physics
         {
             AtEnd = false;
             playedThrough = false;
+            holdLeft = -1;
             EventQueue.SetClock(EventQueue.Current.TimeMin);
         }
 
@@ -701,6 +811,7 @@ namespace RootView.Physics
             TakenOver?.Invoke();
             Playing = false;
             playedThrough = false;
+            holdLeft = -1;
             AtEnd = true;
             EventQueue.SetClock(EventQueue.Current.TimeMax);
         }
@@ -751,10 +862,16 @@ namespace RootView.Physics
             if (!Playing || seconds <= 0) return false;
             Event current = EventQueue.Current;
             double span = current.TimeMax - current.TimeMin;
+            bool goesOn = GoesOn; // in turn, with another event of its list to go on to
             if (span <= 0)
             {
-                // Nothing to play in this one: on to the next if events follow one another.
-                if (!Loop && Continuous && NextRound()) return true;
+                // Nothing to play in this one: shown whole for the grace time, then on to the next if events follow one another.
+                if (goesOn && Held(seconds))
+                {
+                    playedThrough = true;
+                    return true;
+                }
+                if (goesOn && NextRound()) return true;
                 Playing = false;
                 playedThrough = true;
                 return true;
@@ -772,21 +889,20 @@ namespace RootView.Physics
                 bool forwards = Speed >= 0;
                 if ((forwards && progress >= 1) || (!forwards && progress <= 0))
                 {
-                    // In turn with a hold: the event stays whole for a while before the next.
-                    if (!Loop && Continuous && events.Count > 1 && HoldSeconds > 0)
+                    // Going on to the next, or round again: the event stays whole at its end for the grace time first,
+                    // the knob at the end of the bar, the clock at the event's end (never on from the middle of the bar).
+                    if ((goesOn || Loop) && Held(seconds))
                     {
-                        if (holdLeft < 0) holdLeft = HoldSeconds;
-                        holdLeft -= seconds;
-                        if (holdLeft > 0)
-                        {
-                            SetProgress(current, forwards ? 1 : 0);
-                            playedThrough = forwards; // held whole at its end: gone from by hand, the next starts at its beginning
-                            return true;
-                        }
-                        holdLeft = -1;
+                        SetProgress(current, forwards ? 1 : 0);
+                        playedThrough = forwards; // held whole at its end: gone from by hand, the next starts at its beginning
+                        return true;
                     }
-                    if (!Loop && Continuous && events.Count > 1 && NextRound()) return true; // in turn, each from its beginning
-                    if (Loop) progress = forwards ? 0 : 1; // the same event again
+                    if (goesOn && NextRound()) return true; // in turn, each from its beginning
+                    if (Loop)
+                    {
+                        progress = forwards ? 0 : 1; // the same event again
+                        playedThrough = false; // (held at its end meanwhile: playing again, no longer there)
+                    }
                     else
                     {
                         progress = forwards ? 1 : 0;
@@ -795,8 +911,31 @@ namespace RootView.Physics
                     }
                 }
             }
+            else
+            {
+                // Playing within the event: neither held at its end nor played through. A hold at its end begins afresh,
+                // whatever was left of one when the clock was moved (another time window, another collision).
+                holdLeft = -1;
+                playedThrough = false;
+            }
             SetProgress(current, progress);
             return true;
+        }
+
+        // Whether the event shown is still held at its end, seconds having passed: the grace time begins with the frame
+        // that reached the end (whose seconds went to playing) and runs over the frames after it; once over, let go of.
+        private static bool Held(double seconds)
+        {
+            if (HoldSeconds <= 0)
+            {
+                holdLeft = -1;
+                return false;
+            }
+            if (holdLeft < 0) holdLeft = HoldSeconds;
+            else holdLeft = Math.Min(holdLeft, HoldSeconds) - seconds; // (a shorter one chosen meanwhile: at most that)
+            if (holdLeft > 1e-9) return true;
+            holdLeft = -1;
+            return false;
         }
 
         /// <summary>One line about an event: where it came from and what is in it.</summary>
@@ -807,6 +946,8 @@ namespace RootView.Physics
             string source = string.IsNullOrEmpty(header.Source) ? "event" : header.Source;
             string what = one.Particles.Count + (one.Particles.Count == 1 ? " particle" : " particles");
             if (one.Hits.Count > 0) what += ", " + one.Hits.Count + " hits";
+            int repeats = ExactRepeats.Of(one);
+            if (repeats > 0) what += " (" + ExactRepeats.Said(repeats) + ")";
             if (one.Tracks.Count > 0) what += ", " + one.Tracks.Count + " tracks";
             return $"{source} #{header.Entry}: {what}";
         }

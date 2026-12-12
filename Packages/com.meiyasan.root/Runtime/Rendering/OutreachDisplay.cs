@@ -404,7 +404,8 @@ namespace RootView.Rendering
         // The Scene view's camera is cleared to the editor's own background colour; for this look it is the look's.
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
-            if (!look.On || camera.cameraType != CameraType.SceneView) return;
+            // (the eye in the Hierarchy hiding the detector leaves the Scene view its own background)
+            if (!look.On || camera.cameraType != CameraType.SceneView || SceneViewVisibility.HiddenFrom(camera, gameObject)) return;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = look.Background;
         }
@@ -589,10 +590,13 @@ namespace RootView.Rendering
         /// <summary>
         /// Which stage of the event is shown, in words for the public ("Reconstructed event", "Simulated event (Geant4)");
         /// with a stage highlighted over others (<see cref="StageColours.Highlight"/>), which they are ("Reconstructed
-        /// event, the generated in grey"); empty if none, or several drawn alike.
+        /// event, the generated in grey"); with the background highlighted (<see cref="StageColours.HighlightBackground"/>),
+        /// that ("Background merged from other sources, the event's own in grey"); empty if none, or several drawn alike.
         /// </summary>
         public static string StageDescription(Physics.Event shown)
         {
+            // The background highlighted, the rest grey and faint under it: said, so that nobody takes it for the collision.
+            if (StageColours.BackgroundHighlightedIn(shown)) return BackgroundHighlighted;
             EventFilter f = EventFilter.Current;
             // The stage highlighted, and the others drawn grey and faint under it: said, so that nobody takes the one for the other.
             Stage? lit = StageColours.HighlightOf(shown, f);
@@ -619,6 +623,9 @@ namespace RootView.Rendering
             if (f.Simulation) return StageName(Stage.Simulation, shown);
             return StageName(Stage.Generator, shown);
         }
+
+        /// <summary>What the caption says of the picture while the background is highlighted in it.</summary>
+        public const string BackgroundHighlighted = "Background merged from other sources, the event's own in grey";
 
         // A stage in words for the public: "Reconstructed event", "Simulated event (Geant4)", "Generated event (before the detector)".
         private static string StageName(Stage stage, Physics.Event shown) =>

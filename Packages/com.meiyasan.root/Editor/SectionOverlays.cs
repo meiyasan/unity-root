@@ -29,6 +29,10 @@ namespace RootView.EditorTools
         // The stages as the highlight names them.
         private static readonly string[] HighlightNames = { "Generated", "Simulation", "Reconstruction" };
 
+        // What the background's highlight and switch do.
+        private const string BackgroundHighlightTip = "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), drawn in its own colour at every stage, and everything else grey and faint under it.";
+        private const string ShowBackgroundTip = "Draw what was merged into the event from other sources: its particles' tracks, their hits, what was reconstructed of it alone, the towers of those hits. The same switch as the legend's background.";
+
         /// <summary>A stage's switch pressed: the stage shown or hidden, in either look. (Which one is drawn in its colours, the others grey under it, is the highlight's.)</summary>
         public static void ToggleStage(Stage stage)
         {
@@ -55,13 +59,15 @@ namespace RootView.EditorTools
             }
 
             // the stage drawn in its colours, the others shown grey and faint under it (the Player's Highlight)
-            VisualElement highlightRow = rows.SubRow("highlight", "The stage drawn in its colours: the other stages shown are drawn grey and faint under it, with the background, the detector's noise and what a segmentation did not score. By default the latest stage each event holds.");
+            VisualElement highlightRow = rows.SubRow("highlight", "The stage drawn in its colours: the other stages shown are drawn grey and faint under it, with the background, the detector's noise and what a segmentation did not score. By default the latest stage each event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint.");
             var highlightButtons = new Button[4];
             for (int k = 0; k < 3; k++)
             {
                 Stage mine = (Stage)k;
                 highlightButtons[k] = OverlayRows.Pill(highlightRow, HighlightNames[k], HighlightNames[k] + ": drawn in its own colours, the other stages shown grey and faint under it.", () => EventsWindow.SetHighlight(mine));
             }
+            // the background, in an event that holds some (the Player's Highlight > Background)
+            Button highlightBackground = OverlayRows.Pill(highlightRow, "Background", BackgroundHighlightTip, EventsWindow.SetHighlightBackground);
             highlightButtons[3] = OverlayRows.Pill(highlightRow, "None", "Nothing highlighted: every stage in its own colours.", () => EventsWindow.SetHighlight(null));
 
             // what the colours of a reconstruction's segmentation into collisions show (the Player's Segmentation)
@@ -75,6 +81,8 @@ namespace RootView.EditorTools
             VisualElement showRow = rows.SubRow("draw", "What of the event and the detector is drawn.");
             Button tracks = OverlayRows.Pill(showRow, "Tracks", "Draw the tracks, the incoming beams among them.", () => EventDrawing.ShowTracks = !EventDrawing.ShowTracks);
             Button hits = OverlayRows.Pill(showRow, "Hits", "Draw the hits. (Calorimeter towers are the outreach look's.)", () => EventDrawing.ShowHits = !EventDrawing.ShowHits);
+            // what was merged into the event from other sources: the legend's background chip, the same switch
+            Button background = OverlayRows.Pill(showRow, "Background", ShowBackgroundTip, () => StageColours.ShowBackground = !StageColours.ShowBackground);
             Button passive = OverlayRows.Pill(showRow, "Passive material", "Hits in passive material: parts that hold no sensitive detector (magnets, beam pipe, supports). Off: only hits in parts that measure.", () => EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial);
             Button outside = OverlayRows.Pill(showRow, "Outside detector", "What a simulation follows beyond the detector, and the energy left in the air round it. Off: tracks end at the detector's box, hits in no part are left out.", () => EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector);
             Button smooth = OverlayRows.Pill(showRow, "Smooth edges", "Anti-aliasing of the Scene view's picture (FXAA): no stairs on edges, no shimmer of fine detail as one zooms.", () => EdgeSmoothingPreference.On = !EdgeSmoothingPreference.On);
@@ -168,7 +176,13 @@ namespace RootView.EditorTools
                 }
                 Stage? lit = StageColours.HighlightOf(current, f);
                 for (int k = 0; k < 3; k++) OverlayRows.Light(highlightButtons[k], lit == (Stage)k, StageColours.Holds(current, (Stage)k));
-                OverlayRows.Light(highlightButtons[3], !StageColours.Highlight.HasValue);
+                // the background's highlight and switch: only for an event that holds known background, else greyed and said why
+                bool merged = StageColours.HasBackground(current);
+                OverlayRows.Light(highlightBackground, StageColours.BackgroundHighlightedIn(current), merged);
+                highlightBackground.tooltip = merged ? BackgroundHighlightTip : BackgroundHighlightTip + " Not for this event. " + StageColours.NoBackgroundTip;
+                OverlayRows.Light(highlightButtons[3], !StageColours.Highlight.HasValue && !StageColours.HighlightBackground);
+                OverlayRows.Light(background, StageColours.ShowBackground, merged);
+                background.tooltip = merged ? ShowBackgroundTip : ShowBackgroundTip + " Not for this event. " + StageColours.NoBackgroundTip;
                 Verdict verdict = current.IsEmpty ? null : Verdict.Of(current);
                 bool segmented = verdict != null && verdict.HasSegmentation;
                 bool coloured = StageColours.SegmentationOn;
@@ -181,7 +195,8 @@ namespace RootView.EditorTools
                 OverlayRows.Light(passive, EventDrawing.PassiveMaterial);
                 OverlayRows.Light(outside, EventDrawing.OutsideDetector);
                 OverlayRows.Light(smooth, EdgeSmoothingPreference.On);
-                int off = f.HiddenCollections.Count;
+                // what is off: switched off, and the steps and repeats of the reconstruction off at first
+                int off = EventCollections.Off(current, f);
                 collections.text = off == 0 ? "Collections ▾" : $"Collections ({off} off) ▾";
                 TrackLayer layer = null;
                 foreach (TrackLayer one in TrackLayer.All) if (one != null) layer = one;
@@ -283,8 +298,8 @@ namespace RootView.EditorTools
 
                 Physics.Event current = EventQueue.Current;
                 EventFilter f = EventFilter.Current;
-                // a colour of the legend switched off leaves things out too
-                bool open = f.IsOpen && !StageColours.AnyHidden;
+                // a colour of the legend switched off leaves things out too; a step or a repeat off at first does not
+                bool open = f.LeavesNothingOut && !StageColours.AnyHidden;
                 bool back = EventsWindow.CanGoBack;
                 showAll.text = back ? "Back" : "Show all";
                 showAll.style.display = back || EventsWindow.SomethingLeftOut ? DisplayStyle.Flex : DisplayStyle.None;

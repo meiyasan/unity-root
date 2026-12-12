@@ -20,7 +20,8 @@ namespace RootView.Physics
     /// reconstructed hits that lies on its way (within <see cref="OnTheWayCm"/>): a track is drawn as
     /// far as the measurements it explains, whatever the detector.
     ///
-    /// What the reconstruction holds no time for is first placed with the collision (<see cref="Placed"/>).
+    /// What the reconstruction holds no time for is first placed with the collision (<see cref="Placed"/>), and
+    /// placed again where the impact moves (<see cref="PlaceAgain"/>).
     /// </summary>
     public static class Paths
     {
@@ -61,7 +62,9 @@ namespace RootView.Physics
         /// its track's) starts at the impact, and a point of a reconstructed track the reader gives no time (a
         /// fit that no detector timed, which a reconstruction may give 0 ± 2 µs) is reached as long after it as a
         /// pion of its momentum takes to fly the track's path length to it. So neither starts the clock at 0 nor
-        /// draws a path long before the hits it explains. The event itself when nothing of it lacks a time.
+        /// draws a path long before the hits it explains. What is placed is marked so (<see cref="Particle.TimePlaced"/>),
+        /// with the impact (<see cref="Event.PlacedAt"/>): it moves with the impact (<see cref="PlaceAgain"/>), and what was
+        /// placed at another impact is placed again. The event itself when nothing of it lacks a time or has moved.
         /// </summary>
         public static Event Placed(Event e)
         {
@@ -72,8 +75,10 @@ namespace RootView.Physics
             bool any = false;
             for (int i = 0; i < p.Count && !any; i++) any = Untimed(p.Stage[i], p.Time[i]);
             for (int k = 0; k < tp.Count && !any; k++) any = Untimed(tp.Stage[k], tp.Time[k]);
-            if (!any) return e;
+            if (!any) return PlaceAgain(e);
             double impact = EventFilter.ImpactTime(e);
+            // what was placed at another impact before moves with it
+            double shift = e.HasPlacedTimes ? impact - e.PlacedAt : 0;
             double Reached(int k)
             {
                 double along = tp.PathLength[k];
@@ -81,8 +86,61 @@ namespace RootView.Physics
                 return impact + along / (tp.HasMomentum[k] ? Speed(tp.Momentum[k].Magnitude, PionMass) : LorentzStepper.LightSpeed);
             }
             return EventMerge.Retimed(e,
-                i => Untimed(p.Stage[i], p.Time[i]) ? impact : p.Time[i],
-                k => Untimed(tp.Stage[k], tp.Time[k]) ? Reached(k) : tp.Time[k]);
+                i => Untimed(p.Stage[i], p.Time[i]) || p.TimePlaced[i] ? impact : p.Time[i],
+                k => Untimed(tp.Stage[k], tp.Time[k]) ? Reached(k) : tp.TimePlaced[k] ? tp.Time[k] + shift : tp.Time[k],
+                i => Untimed(p.Stage[i], p.Time[i]) || p.TimePlaced[i],
+                k => Untimed(tp.Stage[k], tp.Time[k]) || tp.TimePlaced[k],
+                impact);
+        }
+
+        /// <summary>
+        /// The event with what was placed at its impact (<see cref="Placed"/>) placed at the impact it has now: where the impact
+        /// moved (the span the display looks for it in changed, <see cref="EventFilter.ImpactSpanNs"/>, for an event whose file
+        /// says no start of its collision), each time placed moves by as much, a particle to the impact, a point of a track as
+        /// long after it as before. The event itself when nothing of it was placed, or the impact has not moved.
+        /// </summary>
+        public static Event PlaceAgain(Event e)
+        {
+            if (e == null || !e.HasPlacedTimes) return e;
+            double impact = EventFilter.ImpactTime(e), shift = impact - e.PlacedAt;
+            if (shift == 0 || double.IsNaN(shift)) return e;
+            ParticleTable p = e.Particles;
+            TrackPointTable tp = e.TrackPoints;
+            return EventMerge.Retimed(e,
+                i => p.TimePlaced[i] ? impact : p.Time[i],
+                k => tp.TimePlaced[k] ? tp.Time[k] + shift : tp.Time[k],
+                i => p.TimePlaced[i],
+                k => tp.TimePlaced[k],
+                impact);
+        }
+
+        /// <summary>
+        /// The events kept (<see cref="EventPlayer.Events"/>) and the one shown, each placed again where its impact moved
+        /// (<see cref="PlaceAgain"/>): put in its place in the list, the one shown shown again at the same time. To call once
+        /// what the impact is looked for with changed. How many were placed again.
+        /// </summary>
+        public static int FollowImpact()
+        {
+            int moved = 0;
+            var kept = new List<Event>(EventPlayer.Events);
+            foreach (Event e in kept)
+            {
+                Event again = PlaceAgain(e);
+                if (!ReferenceEquals(again, e) && EventPlayer.Replace(e, again)) moved++;
+            }
+            Event shown = EventQueue.Current;
+            if (!kept.Contains(shown))
+            {
+                Event again = PlaceAgain(shown);
+                if (!ReferenceEquals(again, shown))
+                {
+                    double clock = EventQueue.Clock;
+                    EventQueue.Push(again);
+                    EventQueue.SetClock(clock);
+                    moved++;
+                }
+            }
+            return moved;
         }
 
         // A path for each particle that has none: those with points of their own (a simulation's steps)
@@ -315,6 +373,7 @@ namespace RootView.Physics
                 {
                     TrackPoint point = run[k];
                     point.Id = ((long)i << 32) | (uint)k;
+                    point.TimePlaced = tp.TimePlaced[first]; // followed from a time placed at the impact: placed with it
                     points.Add(point);
                 }
                 paths[i] = points;
@@ -322,15 +381,15 @@ namespace RootView.Physics
             }
             if (traced == 0) return e;
 
-            // The event again, each followed track's one point replaced by its path.
-            var b = new EventBuilder { Header = e.Header };
+            // The event again, each followed track's one point replaced by its path (placed at the impact where that point was).
+            var b = new EventBuilder { Header = e.Header, PlacedAt = e.PlacedAt };
             ParticleTable p = e.Particles;
             for (int i = 0; i < p.Count; i++)
                 b.Add(new Particle
                 {
                     Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                     Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i], Parent = p.Parent[i],
-                    Source = p.Source[i],
+                    Source = p.Source[i], TimePlaced = p.TimePlaced[i],
                 });
             var pointMap = new int[tp.Count];
             int next = 0;
@@ -342,7 +401,7 @@ namespace RootView.Physics
                 b.Add(new TrackPoint
                 {
                     Stage = tp.Stage[k], Collection = e.CollectionName(ItemKind.TrackPoint, k), Id = tp.Id[k], Position = tp.Position[k], Momentum = tp.Momentum[k],
-                    HasMomentum = tp.HasMomentum[k], Time = tp.Time[k], PathLength = tp.PathLength[k], Owner = owner,
+                    HasMomentum = tp.HasMomentum[k], Time = tp.Time[k], PathLength = tp.PathLength[k], Owner = owner, TimePlaced = tp.TimePlaced[k],
                 });
             }
             var firstOf = new int[t.Count];
@@ -378,7 +437,8 @@ namespace RootView.Physics
             for (int i = 0; i < l.Count; i++)
             {
                 ItemRef from = Remap(l.From[i]), to = Remap(l.To[i]);
-                if (!from.IsValid || !to.IsValid) continue;
+                // an item left out takes its links with it; a link of one item alone (the file holds not the other) stays with it
+                if ((l.From[i].IsValid && !from.IsValid) || (l.To[i].IsValid && !to.IsValid) || (!from.IsValid && !to.IsValid)) continue;
                 b.Add(new Link { Stage = l.Stage[i], Collection = e.CollectionName(ItemKind.Link, i), Id = l.Id[i], From = from, To = to, Weight = l.Weight[i] });
             }
             return b.Build();

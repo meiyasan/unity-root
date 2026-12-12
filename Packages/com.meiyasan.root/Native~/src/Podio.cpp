@@ -33,7 +33,13 @@
 //   helixTracks (edm4hep::Track)                 tracks: the helix of each track state to the next
 //   tracks                                       tracks: a point and momentum, followed through the field by RootView
 //   trackSegments                                tracks: the points they hold
-//   associations (any *Association*, *Link*)     links between the two items related (truth first)
+//   associations (any *Association*, *Link*)     links between the two items related (truth first); one
+//                                                whose other end the file does not hold, a link of the
+//                                                item it names alone (to none), with its weight
+//
+// What a reconstructed particle, a track or a cluster is made of (its tracks and clusters, its hits, directly
+// or through a collection that is not drawn: a track's measurements, then their hits) is given as links too,
+// named "<collection>.<relation>", between two items of the reconstruction.
 //
 // Relations are (index, collection id) pairs in fields of their own ("_SiBarrelHits_particle"); vector
 // members hold the values themselves ("_EventHeader_weights"), each element's a range of them (its
@@ -913,6 +919,7 @@ int CmdPodio(const Args &args)
    w.I32(int32_t(toRead.size()));
 
    long totalParticles = 0, totalHits = 0, totalClusters = 0, totalTracks = 0, totalLinks = 0, unlinked = 0, unresolvedLinks = 0, helixWithoutField = 0, totalBackground = 0;
+   long oneEndedLinks = 0, relationLinks = 0; // associations kept by the one item they name; relations read as links
    const std::string sourceName = path.substr(path.find_last_of('/') + 1);
 
    for (long long entry : toRead) {
@@ -1260,26 +1267,45 @@ int CmdPodio(const Args &args)
          }
       }
 
-      // A track a segment follows is drawn by its segment, not followed again.
-      for (const Collection &c : collections) {
-         if (c.kind != Kind::TrackSegments) continue;
-         const std::string relation = relationNamed(c.name, {"track"});
-         auto at = placed.find(c.name);
-         if (relation.empty() || at == placed.end()) continue;
-         for (int i = 0; i < at->second.count; ++i) {
-            ItemRef followed = resolve(relation, i);
-            OutTrack &segment = tracks[size_t(at->second.base + i)];
-            if (followed.kind != kItemTrack || followed.index < 0) continue;
-            OutTrack &track = tracks[size_t(followed.index)];
-            segment.qop = track.qop;
-            if (segment.count > 1 && track.count == 1) {
-               // Its one point stays in the table, owned by nobody that is drawn.
-               points[size_t(track.first)].owner = {kItemTrack, -1};
-               track.first = -1;
-               track.count = 0;
+      // A track a segment follows is drawn by its segment, not followed again. The segment then carries the track's
+      // links (below): what the file links to the track, by an association or a relation, it links to the segments that
+      // draw it as well, so that what is drawn is linked as the track it stands for is. Two passes: every segment of a
+      // track has its turn before any is known to draw it, whatever the order of their collections in the file.
+      std::map<int32_t, std::vector<ItemRef>> drawnBy; // a track no longer drawn itself → the segments that draw it
+      for (const bool draw : {false, true})
+         for (const Collection &c : collections) {
+            if (c.kind != Kind::TrackSegments) continue;
+            const std::string relation = relationNamed(c.name, {"track"});
+            auto at = placed.find(c.name);
+            if (relation.empty() || at == placed.end()) continue;
+            for (int i = 0; i < at->second.count; ++i) {
+               ItemRef followed = resolve(relation, i);
+               OutTrack &segment = tracks[size_t(at->second.base + i)];
+               if (followed.kind != kItemTrack || followed.index < 0) continue;
+               OutTrack &track = tracks[size_t(followed.index)];
+               if (draw) {
+                  // a segment with points of a track that no longer has any: one that draws it
+                  if (track.count == 0 && segment.count > 0) drawnBy[followed.index].push_back({kItemTrack, int32_t(at->second.base + i)});
+                  continue;
+               }
+               segment.qop = track.qop;
+               if (segment.count > 1 && track.count == 1) {
+                  // Its one point stays in the table, owned by nobody that is drawn.
+                  points[size_t(track.first)].owner = {kItemTrack, -1};
+                  track.first = -1;
+                  track.count = 0;
+               }
             }
          }
-      }
+      // What a link names for an item: the item, and the segments that draw it when it is a track drawn by them (above).
+      auto drawnFor = [&](const ItemRef &r) -> std::vector<ItemRef> {
+         std::vector<ItemRef> items{r};
+         if (r.kind == kItemTrack && r.index >= 0) {
+            auto by = drawnBy.find(r.index);
+            if (by != drawnBy.end()) items.insert(items.end(), by->second.begin(), by->second.end());
+         }
+         return items;
+      };
 
       // A reconstructed particle's time, which the file does not hold: its track's, when a detector timed it
       // (the first of its tracks that was); else not known, for RootView to place with the collision. Its
@@ -1301,11 +1327,16 @@ int CmdPodio(const Args &args)
          }
       }
 
-      // An item that is not drawn (a raw hit) stands for the drawn items whose one-to-one relation
-      // points to it (a reconstructed hit's rawHit): an association with it links those instead.
-      // Worked out once an association needs it.
-      std::map<std::pair<std::string, int64_t>, std::vector<ItemRef>> standIns;
+      // An item that is not drawn (a raw hit, whether the file holds its collection or not) stands for the drawn
+      // items whose one-to-one relation points to it (a reconstructed hit's rawHit): an association with it links
+      // those instead. Known by its collection's id and its index; worked out once an association needs it.
+      std::map<std::pair<int64_t, int64_t>, std::vector<ItemRef>> standIns;
       bool standInsMade = false;
+      // whether an id is that of a collection drawn here (whose items are themselves, not stood in for)
+      auto drawnId = [&](int64_t id) {
+         auto name = idName.find(id);
+         return name != idName.end() && placed.count(name->second) > 0;
+      };
       auto makeStandIns = [&] {
          standInsMade = true;
          for (const auto &drawn : placed) {
@@ -1318,24 +1349,26 @@ int CmdPodio(const Args &args)
                Field index = Leaf(r + ".index"), id = Leaf(r + ".collectionID");
                if (index.Size() != drawn.second.count) continue;
                for (int i = 0; i < drawn.second.count; ++i) {
-                  auto name = idName.find(id.Long(i));
-                  if (name == idName.end() || placed.count(name->second) || index.Long(i) < 0) continue;
-                  standIns[{name->second, index.Long(i)}].push_back({drawn.second.kind, int32_t(drawn.second.base + i)});
+                  if (index.Long(i) < 0 || drawnId(id.Long(i))) continue;
+                  standIns[{id.Long(i), index.Long(i)}].push_back({drawn.second.kind, int32_t(drawn.second.base + i)});
                }
             }
          }
       };
-      // The items an end of an association stands for: the item it points to, or what stands for it.
+      // The items an end of an association stands for: the item it points to, or what stands for it; and the segments
+      // that draw a track, with the track.
       auto itemsOf = [&](const std::string &relation, int i) -> std::vector<ItemRef> {
          ItemRef r = resolve(relation, i);
-         if (r.index >= 0) return {r};
+         if (r.index >= 0) return drawnFor(r);
          Field index = Leaf(relation + ".index"), id = Leaf(relation + ".collectionID");
-         if (i < 0 || i >= index.Size()) return {};
-         auto name = idName.find(id.Long(i));
-         if (name == idName.end() || placed.count(name->second)) return {};
+         if (i < 0 || i >= index.Size() || drawnId(id.Long(i))) return {};
          if (!standInsMade) makeStandIns();
-         auto found = standIns.find({name->second, index.Long(i)});
-         return found == standIns.end() ? std::vector<ItemRef>() : found->second;
+         auto found = standIns.find({id.Long(i), index.Long(i)});
+         std::vector<ItemRef> items;
+         if (found != standIns.end())
+            for (const ItemRef &standIn : found->second)
+               for (const ItemRef &item : drawnFor(standIn)) items.push_back(item);
+         return items;
       };
 
       // ---- links: every association of two items, the truth side first ----
@@ -1359,11 +1392,91 @@ int CmdPodio(const Args &args)
          };
          for (int i = 0; i < size; ++i) {
             const std::vector<ItemRef> as = itemsOf(ends[0], i), bs = itemsOf(ends[1], i);
-            if (as.empty() || bs.empty()) { ++unresolvedLinks; continue; }
+            const double w = weight.Exists() ? weight.At(i) : 1.0;
+            if (as.empty() && bs.empty()) { ++unresolvedLinks; continue; }
+            if (as.empty() || bs.empty()) {
+               // One end is an item drawn here, the other one the file does not hold (a raw hit's link to a simulated hit
+               // left out of the file): kept as a link of that item alone, to none, with its weight, which may say more
+               // than the pair (the collision of a frame the hit was made in, say).
+               for (const ItemRef &held : as.empty() ? bs : as) {
+                  links.push_back({kReconstruction, collection, i, held, ItemRef{}, w});
+                  ++oneEndedLinks;
+               }
+               continue;
+            }
             for (ItemRef a : as)
                for (ItemRef b : bs) {
                   if (stageOf(a) == kReconstruction && stageOf(b) != kReconstruction) std::swap(a, b);
-                  links.push_back({kReconstruction, collection, i, a, b, weight.Exists() ? weight.At(i) : 1.0});
+                  links.push_back({kReconstruction, collection, i, a, b, w});
+               }
+         }
+      }
+
+      // ---- relations as links: what the reconstruction made an item of, as the file relates them. A reconstructed
+      // particle's tracks and clusters, a track's or a cluster's hits: directly, or through a collection that is not
+      // drawn (a track's measurements, then each one's hits). One link each, between two items of the reconstruction,
+      // named "<collection>.<relation>", of weight 1: no truth, the way from a particle to the hits it was made of ----
+      std::map<std::string, std::vector<std::string>> relationsOf; // looked up once: a tree's relations are found by name
+      auto oneToMany = [&](const std::string &n) -> const std::vector<std::string> & {
+         auto known = relationsOf.find(n);
+         if (known != relationsOf.end()) return known->second;
+         std::vector<std::string> &found = relationsOf[n];
+         const std::string prefix = "_" + n + "_";
+         for (const std::string &r : source->Relations(n)) {
+            const std::string member = r.substr(prefix.size());
+            if (Leaf(r + ".index").Exists() && Leaf(n + "." + member + "_begin").Exists() && Leaf(n + "." + member + "_end").Exists()) found.push_back(member);
+         }
+         return found;
+      };
+      auto ofReconstruction = [&](const ItemRef &r) {
+         if (r.index < 0) return false;
+         switch (r.kind) {
+         case kItemHit: return hits[size_t(r.index)].stage == kReconstruction;
+         case kItemTrack: case kItemCluster: return true;
+         default: return false;
+         }
+      };
+      // The drawn items of the reconstruction an element of a relation stands for: the item it points to, or, for an
+      // element of a collection that is not drawn (a measurement), the items its own one-to-many relations point to.
+      auto madeOf = [&](const std::string &relation, int k) -> std::vector<ItemRef> {
+         const ItemRef r = resolve(relation, k);
+         if (r.index >= 0) return ofReconstruction(r) ? drawnFor(r) : std::vector<ItemRef>{};
+         Field index = Leaf(relation + ".index"), id = Leaf(relation + ".collectionID");
+         if (k < 0 || k >= index.Size()) return {};
+         auto name = idName.find(id.Long(k));
+         if (name == idName.end() || placed.count(name->second)) return {};
+         const std::string &through = name->second;
+         const int element = int(index.Long(k));
+         std::vector<ItemRef> found;
+         for (const std::string &member : oneToMany(through)) {
+            Field begin = Leaf(through + "." + member + "_begin"), end = Leaf(through + "." + member + "_end");
+            const std::string next = "_" + through + "_" + member;
+            for (int m = int(begin.Long(element)); m < int(end.Long(element)); ++m) {
+               const ItemRef item = resolve(next, m);
+               if (ofReconstruction(item)) found.push_back(item);
+            }
+         }
+         return found;
+      };
+      for (const Collection &c : collections) {
+         if (c.kind != Kind::RecoParticles && c.kind != Kind::Tracks && c.kind != Kind::HelixTracks && c.kind != Kind::Clusters) continue;
+         auto at = placed.find(c.name);
+         if (at == placed.end() || at->second.count <= 0) continue;
+         for (const std::string &member : oneToMany(c.name)) {
+            Field begin = Leaf(c.name + "." + member + "_begin"), end = Leaf(c.name + "." + member + "_end");
+            const std::string relation = "_" + c.name + "_" + member;
+            int collection = -1;
+            for (int i = 0; i < at->second.count; ++i)
+               // a track drawn by its segments: the track and each of them carry its relations
+               for (const ItemRef &item : drawnFor({at->second.kind, int32_t(at->second.base + i)})) {
+                  std::set<std::pair<int, int32_t>> seen;
+                  for (int k = int(begin.Long(i)); k < int(end.Long(i)); ++k)
+                     for (const ItemRef &part : madeOf(relation, k)) {
+                        if ((part.kind == item.kind && part.index == item.index) || !seen.insert({part.kind, part.index}).second) continue;
+                        if (collection < 0) collection = collectionIndex(c.name + "." + member);
+                        links.push_back({kReconstruction, collection, k, item, part, 1.0});
+                        ++relationLinks;
+                     }
                }
          }
       }
@@ -1498,7 +1611,8 @@ int CmdPodio(const Args &args)
    if (!good) Fail("podio: writing " + out + " failed");
    Json reply = {{"ok", true}, {"file", path}, {"layout", source->Layout()}, {"out", out}, {"entries", entries}, {"first", first},
                  {"events", (long long)toRead.size()}, {"particles", totalParticles}, {"hits", totalHits}, {"clusters", totalClusters},
-                 {"tracks", totalTracks}, {"links", totalLinks}, {"linksUnresolved", unresolvedLinks}, {"tracksWithoutField", helixWithoutField},
+                 {"tracks", totalTracks}, {"links", totalLinks}, {"linksUnresolved", unresolvedLinks}, {"linksOneEnded", oneEndedLinks},
+                 {"linksOfRelations", relationLinks}, {"tracksWithoutField", helixWithoutField},
                  {"hitsWithoutParticle", unlinked}, {"background", totalBackground}, {"versions", versions}};
    if (selecting) reply["read"] = toRead;
    Emit(reply);

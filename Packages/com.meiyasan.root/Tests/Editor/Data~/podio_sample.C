@@ -17,7 +17,19 @@
 // at 4 ± 0.025 ns, a cluster timed at 250 ns (a calorimeter's time, long after the collision), and three
 // reconstructed particles: one of the untimed track and the cluster, one of the timed track, one of the
 // cluster alone ("Tracks", "Clusters", "ReconstructedParticles", "_ReconstructedParticles_tracks",
-// "_ReconstructedParticles_clusters").
+// "_ReconstructedParticles_clusters"). Entry 3: a time frame of two collisions as an event builder writes it, its raw
+// hits and simulated hits left out of the file: three particles (statuses 10001 and 11001, two processes, and 2001, a
+// band of background); six tracker hits ("TrackerHits", EDM4eic's), each related one-to-one to its raw hit
+// ("_TrackerHits_rawHit"); the raw hits' links to the simulated hits that made them ("TrackerRawHitLinks", podio's
+// LinkData), each weighing the candidate's collision k x 1 000 000 + the status of the particle that made the hit (k 0:
+// no collision of the candidate): hits 0 and 1 the candidate's collision 1 (1010001), hit 2 its collision 2 (2011001),
+// hit 3 both, hit 4 the background's status alone (2001), hit 5 no link; three measurements of one hit each ("TrackerMeasurements", "_TrackerMeasurements_hits"),
+// a track of measurements 0 and 1 and one of measurement 2 ("_Tracks_measurements"), each drawn by a segment of
+// three points that follows it ("TrackSegments", "_TrackSegments_points", "_TrackSegments_track"), and a third segment,
+// of no point, that follows the first track; a projection of one point that follows the first track too, in a collection
+// the file holds before the segments ("TrackProjections"); the first track's link to the first particle, weight 0.875
+// ("TrackLinks", podio's LinkData); four reconstructed particles, of track 0, of track 1, of no track but linked to the
+// second particle with the weight 2011001 ("ReconstructedParticleLinks"), and of nothing.
 //
 // Numbers a reconstruction keeps in vector members, each element's a range of the member (PodioValuesTests):
 // in each entry a label, one event header whose weights are [class, probability, …] ("Labels",
@@ -39,6 +51,8 @@ struct ObjectID {
    int32_t index = -1;
    uint32_t collectionID = 0;
 };
+// A link's own data (its two ends are relations of its collection).
+struct LinkData { float weight = 1; };
 } // namespace podio
 
 namespace edm4hep {
@@ -124,11 +138,37 @@ struct ReconstructedParticleData {
    int32_t PDG = 0;
    uint32_t clusters_begin = 0, clusters_end = 0, tracks_begin = 0, tracks_end = 0, particles_begin = 0, particles_end = 0;
 };
+// A reconstructed tracker hit, related one-to-one to the raw hit it was made of ("_<collection>_rawHit").
+struct TrackerHitData {
+   uint64_t cellID = 0;
+   edm4hep::Vector3f position;
+   float time = 0, timeError = 0, edep = 0, edepError = 0;
+};
+// What a track was fitted to: a measurement on a surface, made of hits.
+struct Measurement2DData {
+   uint64_t surface = 0;
+   float time = 0, timeError = 0;
+   uint32_t hits_begin = 0, hits_end = 0;
+};
+// A point of a track where it crossed a surface, as the fit put it.
+struct TrackPoint {
+   uint64_t surface = 0;
+   uint32_t system = 0;
+   edm4hep::Vector3f position, momentum;
+   float time = 0, timeError = 0, theta = 0, phi = 0, pathlength = 0, pathlengthError = 0;
+};
+// A track drawn by its points ("_<collection>_points"), related one-to-one to the track it follows ("_<collection>_track").
+struct TrackSegmentData {
+   float length = 0, lengthError = 0;
+   uint32_t points_begin = 0, points_end = 0;
+};
 } // namespace edm4eic
 
 #ifdef __ROOTCLING__
 #pragma link C++ class podio::ObjectID+;
 #pragma link C++ class std::vector<podio::ObjectID>+;
+#pragma link C++ class podio::LinkData+;
+#pragma link C++ class std::vector<podio::LinkData>+;
 #pragma link C++ class edm4hep::Vector3f+;
 #pragma link C++ class edm4hep::Vector3d+;
 #pragma link C++ class edm4hep::EventHeaderData+;
@@ -159,6 +199,14 @@ struct ReconstructedParticleData {
 #pragma link C++ class std::vector<edm4eic::ClusterData>+;
 #pragma link C++ class edm4eic::ReconstructedParticleData+;
 #pragma link C++ class std::vector<edm4eic::ReconstructedParticleData>+;
+#pragma link C++ class edm4eic::TrackerHitData+;
+#pragma link C++ class std::vector<edm4eic::TrackerHitData>+;
+#pragma link C++ class edm4eic::Measurement2DData+;
+#pragma link C++ class std::vector<edm4eic::Measurement2DData>+;
+#pragma link C++ class edm4eic::TrackPoint+;
+#pragma link C++ class std::vector<edm4eic::TrackPoint>+;
+#pragma link C++ class edm4eic::TrackSegmentData+;
+#pragma link C++ class std::vector<edm4eic::TrackSegmentData>+;
 #endif
 
 namespace {
@@ -213,6 +261,17 @@ struct Event {
    std::vector<edm4eic::ClusterData> recoClusters;
    std::vector<edm4eic::ReconstructedParticleData> recoParticles;
    std::vector<podio::ObjectID> recoParticleTracks, recoParticleClusters;
+   std::vector<edm4eic::TrackerHitData> trackerHits;
+   std::vector<podio::ObjectID> trackerRawHit;
+   std::vector<podio::LinkData> rawHitLinks, recoParticleLinks;
+   std::vector<podio::ObjectID> rawHitLinkFrom, rawHitLinkTo, recoParticleLinkFrom, recoParticleLinkTo;
+   std::vector<edm4eic::Measurement2DData> measurements;
+   std::vector<podio::ObjectID> measurementHits, trackMeasurements;
+   std::vector<edm4eic::TrackSegmentData> segments, projections;
+   std::vector<edm4eic::TrackPoint> segmentPoints, projectionPoints;
+   std::vector<podio::ObjectID> segmentTrack, projectionTrack;
+   std::vector<podio::LinkData> trackLinks;
+   std::vector<podio::ObjectID> trackLinkFrom, trackLinkTo;
 };
 
 // An element of numbers kept in a vector member: its range there.
@@ -237,7 +296,7 @@ void Along(double s, double &x, double &y, double &z, double &phi)
 
 std::vector<Event> Make()
 {
-   std::vector<Event> events(3);
+   std::vector<Event> events(4);
    const uint32_t mc = Id("MCParticles"), siHits = Id("VXDCollection"), siTracks = Id("SiTracks");
    {
       Event &e = events[0];
@@ -370,6 +429,99 @@ std::vector<Event> Make()
       particle(211, {0.0f, 1.0f, -0.5f}, {1}, {}); // the timed track
       particle(211, {1.0f, 0.0f, 0.5f}, {}, {0});  // the cluster alone
    }
+   {
+      // A time frame of two collisions: what made each hit is named by its raw hit's links alone.
+      Event &e = events[3];
+      e.header.push_back({10, 42, 1700000003, 1.0});
+      for (int status : {10001, 11001, 2001}) {
+         edm4hep::MCParticleData p;
+         p.PDG = status == 2001 ? 22 : 211; p.generatorStatus = status; p.charge = status == 2001 ? 0 : 1;
+         p.mass = status == 2001 ? 0 : 0.13957039; p.time = status == 10001 ? 100 : status == 11001 ? 120 : 90; p.momentum = {0.5, 0.0, 1.0};
+         e.particles.push_back(p);
+      }
+      const uint32_t raw = Id("TrackerRawHits"), sim = Id("TrackerSimHits"), trackerHits = Id("TrackerHits"), measurements = Id("TrackerMeasurements");
+      const float first = 1000000 + 10001, second = 2000000 + 11001, background = 2001; // exact in a float, as below 2^24
+      const std::vector<std::vector<float>> linksOfHit = {{first}, {first}, {second}, {first, second}, {background}, {}};
+      int32_t simulated = 0;
+      for (size_t i = 0; i < linksOfHit.size(); ++i) {
+         edm4eic::TrackerHitData h;
+         h.cellID = 100 + i; h.position = {float(50 + 10 * i), 0, 0}; h.time = float(100 + i); h.timeError = 1; h.edep = 1e-4f;
+         e.trackerHits.push_back(h);
+         e.trackerRawHit.push_back({int32_t(i), raw});
+         for (float weight : linksOfHit[i]) {
+            e.rawHitLinks.push_back({weight});
+            e.rawHitLinkFrom.push_back({int32_t(i), raw});
+            e.rawHitLinkTo.push_back({simulated++, sim});
+         }
+      }
+      // a measurement of each of the first three hits; a track of measurements 0 and 1, one of measurement 2
+      for (int32_t i = 0; i < 3; ++i) {
+         edm4eic::Measurement2DData m;
+         m.surface = uint64_t(i); m.time = float(100 + i); m.timeError = 1;
+         m.hits_begin = uint32_t(e.measurementHits.size());
+         e.measurementHits.push_back({i, trackerHits});
+         m.hits_end = uint32_t(e.measurementHits.size());
+         e.measurements.push_back(m);
+      }
+      for (const std::vector<int32_t> &of : {std::vector<int32_t>{0, 1}, std::vector<int32_t>{2}}) {
+         edm4eic::TrackData t;
+         t.type = 1; t.momentum = {1.0f, 0.0f, 0.5f}; t.charge = 1; t.chi2 = 2; t.ndf = 3; t.pdg = 211; t.time = 0; t.timeError = 2000;
+         t.measurements_begin = uint32_t(e.trackMeasurements.size());
+         for (int32_t m : of) e.trackMeasurements.push_back({m, measurements});
+         t.measurements_end = uint32_t(e.trackMeasurements.size());
+         e.recoTracks.push_back(t);
+      }
+      // reconstructed particles of track 0, of track 1, of no track (linked to the second particle), of nothing
+      const uint32_t tracks = Id("Tracks"), recoParticles = Id("ReconstructedParticles");
+      // each track drawn by a segment that follows it, of three points on its way (no detector timed them)
+      for (int32_t k = 0; k < 2; ++k) {
+         edm4eic::TrackSegmentData segment;
+         segment.points_begin = uint32_t(e.segmentPoints.size());
+         for (int j = 0; j < 3; ++j) {
+            edm4eic::TrackPoint point;
+            point.surface = uint64_t(j); point.position = {float(20 * j), float(5 * k), float(10 * j)}; point.momentum = {1.0f, 0.0f, 0.5f};
+            point.time = 0; point.timeError = 2000; point.pathlength = float(std::sqrt(500.0) * j);
+            e.segmentPoints.push_back(point);
+         }
+         segment.points_end = uint32_t(e.segmentPoints.size());
+         segment.length = float(std::sqrt(500.0) * 2);
+         e.segments.push_back(segment);
+         e.segmentTrack.push_back({k, tracks});
+      }
+      // a segment of no point that follows the first track (it draws nothing)
+      edm4eic::TrackSegmentData nothing;
+      nothing.points_begin = nothing.points_end = uint32_t(e.segmentPoints.size());
+      e.segments.push_back(nothing);
+      e.segmentTrack.push_back({0, tracks});
+      // a projection of the first track, of one point, in a collection before the segments
+      {
+         edm4eic::TrackSegmentData projection;
+         projection.points_begin = uint32_t(e.projectionPoints.size());
+         edm4eic::TrackPoint point;
+         point.surface = 7; point.position = {40.0f, 0.0f, 20.0f}; point.momentum = {1.0f, 0.0f, 0.5f};
+         point.time = 0; point.timeError = 2000; point.pathlength = float(std::sqrt(2000.0));
+         e.projectionPoints.push_back(point);
+         projection.points_end = uint32_t(e.projectionPoints.size());
+         e.projections.push_back(projection);
+         e.projectionTrack.push_back({0, tracks});
+      }
+      // the first track's truth: the first particle
+      e.trackLinks.push_back({0.875f});
+      e.trackLinkFrom.push_back({0, tracks});
+      e.trackLinkTo.push_back({0, mc});
+      for (int32_t k = 0; k < 4; ++k) {
+         edm4eic::ReconstructedParticleData p;
+         p.PDG = 211; p.charge = 1; p.mass = 0.13957039f; p.momentum = {1.0f, 0.0f, 0.5f};
+         p.tracks_begin = uint32_t(e.recoParticleTracks.size());
+         if (k < 2) e.recoParticleTracks.push_back({k, tracks});
+         p.tracks_end = uint32_t(e.recoParticleTracks.size());
+         p.clusters_begin = p.clusters_end = uint32_t(e.recoParticleClusters.size());
+         e.recoParticles.push_back(p);
+      }
+      e.recoParticleLinks.push_back({second});
+      e.recoParticleLinkFrom.push_back({2, recoParticles});
+      e.recoParticleLinkTo.push_back({1, mc});
+   }
    return events;
 }
 
@@ -415,6 +567,26 @@ void podio_sample(const char *directory)
       tree.Branch("ReconstructedParticles", &e.recoParticles, 32000, 99);
       tree.Branch("_ReconstructedParticles_tracks", &e.recoParticleTracks, 32000, 99);
       tree.Branch("_ReconstructedParticles_clusters", &e.recoParticleClusters, 32000, 99);
+      tree.Branch("TrackerHits", &e.trackerHits, 32000, 99);
+      tree.Branch("_TrackerHits_rawHit", &e.trackerRawHit, 32000, 99);
+      tree.Branch("TrackerRawHitLinks", &e.rawHitLinks, 32000, 99);
+      tree.Branch("_TrackerRawHitLinks_from", &e.rawHitLinkFrom, 32000, 99);
+      tree.Branch("_TrackerRawHitLinks_to", &e.rawHitLinkTo, 32000, 99);
+      tree.Branch("TrackerMeasurements", &e.measurements, 32000, 99);
+      tree.Branch("_TrackerMeasurements_hits", &e.measurementHits, 32000, 99);
+      tree.Branch("_Tracks_measurements", &e.trackMeasurements, 32000, 99);
+      tree.Branch("ReconstructedParticleLinks", &e.recoParticleLinks, 32000, 99);
+      tree.Branch("_ReconstructedParticleLinks_from", &e.recoParticleLinkFrom, 32000, 99);
+      tree.Branch("_ReconstructedParticleLinks_to", &e.recoParticleLinkTo, 32000, 99);
+      tree.Branch("TrackProjections", &e.projections, 32000, 99);
+      tree.Branch("_TrackProjections_points", &e.projectionPoints, 32000, 99);
+      tree.Branch("_TrackProjections_track", &e.projectionTrack, 32000, 99);
+      tree.Branch("TrackSegments", &e.segments, 32000, 99);
+      tree.Branch("_TrackSegments_points", &e.segmentPoints, 32000, 99);
+      tree.Branch("_TrackSegments_track", &e.segmentTrack, 32000, 99);
+      tree.Branch("TrackLinks", &e.trackLinks, 32000, 99);
+      tree.Branch("_TrackLinks_from", &e.trackLinkFrom, 32000, 99);
+      tree.Branch("_TrackLinks_to", &e.trackLinkTo, 32000, 99);
       for (const Event &one : events) {
          e = one;
          tree.Fill();
@@ -455,6 +627,26 @@ void podio_sample(const char *directory)
       auto recoParticles = model->MakeField<std::vector<edm4eic::ReconstructedParticleData>>("ReconstructedParticles");
       auto recoParticleTracks = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticles_tracks");
       auto recoParticleClusters = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticles_clusters");
+      auto trackerHits = model->MakeField<std::vector<edm4eic::TrackerHitData>>("TrackerHits");
+      auto trackerRawHit = model->MakeField<std::vector<podio::ObjectID>>("_TrackerHits_rawHit");
+      auto rawHitLinks = model->MakeField<std::vector<podio::LinkData>>("TrackerRawHitLinks");
+      auto rawHitLinkFrom = model->MakeField<std::vector<podio::ObjectID>>("_TrackerRawHitLinks_from");
+      auto rawHitLinkTo = model->MakeField<std::vector<podio::ObjectID>>("_TrackerRawHitLinks_to");
+      auto measurements = model->MakeField<std::vector<edm4eic::Measurement2DData>>("TrackerMeasurements");
+      auto measurementHits = model->MakeField<std::vector<podio::ObjectID>>("_TrackerMeasurements_hits");
+      auto trackMeasurements = model->MakeField<std::vector<podio::ObjectID>>("_Tracks_measurements");
+      auto recoParticleLinks = model->MakeField<std::vector<podio::LinkData>>("ReconstructedParticleLinks");
+      auto recoParticleLinkFrom = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticleLinks_from");
+      auto recoParticleLinkTo = model->MakeField<std::vector<podio::ObjectID>>("_ReconstructedParticleLinks_to");
+      auto projections = model->MakeField<std::vector<edm4eic::TrackSegmentData>>("TrackProjections");
+      auto projectionPoints = model->MakeField<std::vector<edm4eic::TrackPoint>>("_TrackProjections_points");
+      auto projectionTrack = model->MakeField<std::vector<podio::ObjectID>>("_TrackProjections_track");
+      auto segments = model->MakeField<std::vector<edm4eic::TrackSegmentData>>("TrackSegments");
+      auto segmentPoints = model->MakeField<std::vector<edm4eic::TrackPoint>>("_TrackSegments_points");
+      auto segmentTrack = model->MakeField<std::vector<podio::ObjectID>>("_TrackSegments_track");
+      auto trackLinks = model->MakeField<std::vector<podio::LinkData>>("TrackLinks");
+      auto trackLinkFrom = model->MakeField<std::vector<podio::ObjectID>>("_TrackLinks_from");
+      auto trackLinkTo = model->MakeField<std::vector<podio::ObjectID>>("_TrackLinks_to");
       auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", dir + "/podio_sample.rntuple.root");
       for (const Event &one : events) {
          *header = one.header; *particles = one.particles; *parents = one.parents; *daughters = one.daughters;
@@ -465,6 +657,12 @@ void podio_sample(const char *directory)
          *labels = one.labels; *labelWeights = one.labelWeights; *hitLabels = one.hitLabels; *hitLabelHit = one.hitLabelHit;
          *hitLabelWeights = one.hitLabelWeights; *recoTracks = one.recoTracks; *recoClusters = one.recoClusters;
          *recoParticles = one.recoParticles; *recoParticleTracks = one.recoParticleTracks; *recoParticleClusters = one.recoParticleClusters;
+         *trackerHits = one.trackerHits; *trackerRawHit = one.trackerRawHit; *rawHitLinks = one.rawHitLinks; *rawHitLinkFrom = one.rawHitLinkFrom;
+         *rawHitLinkTo = one.rawHitLinkTo; *measurements = one.measurements; *measurementHits = one.measurementHits;
+         *trackMeasurements = one.trackMeasurements; *recoParticleLinks = one.recoParticleLinks; *recoParticleLinkFrom = one.recoParticleLinkFrom;
+         *recoParticleLinkTo = one.recoParticleLinkTo; *projections = one.projections; *projectionPoints = one.projectionPoints;
+         *projectionTrack = one.projectionTrack; *segments = one.segments; *segmentPoints = one.segmentPoints;
+         *segmentTrack = one.segmentTrack; *trackLinks = one.trackLinks; *trackLinkFrom = one.trackLinkFrom; *trackLinkTo = one.trackLinkTo;
          writer->Fill();
       }
    }

@@ -30,7 +30,7 @@ namespace RootView.Physics
     /// The reconstruction numbers its collisions its own way: each of its numbers is matched to the true
     /// collision it shares the most hits with, each to one at most (<see cref="CollisionOfSlot"/>). Only the hits
     /// of one collision count in this: a number is matched by the collision's hits it holds, however many of none
-    /// it holds besides (background, a neighbouring frame's collision), which are judged on their own: kept while
+    /// it holds besides (the background, a collision the candidate does not list), which are judged on their own: kept while
     /// they are none's. A hit is then right when it was put in its
     /// own collision's number, or rejected while it stands for no collision (nothing simulated, only background,
     /// or no collision of the event, as the file says it); wrong when it was put elsewhere, rejected while it is a
@@ -274,7 +274,7 @@ namespace RootView.Physics
         }
 
         // Held against the true collision of each hit the reconstruction's file gives (Verdict.TrueSlots), in numbers
-        // of its own: 0 none of the event's (background, a collision of another frame), 1, 2, 3…
+        // of its own: 0 none of the candidate's (the background, or a collision the candidate does not list), 1, 2, 3…
         private static SegmentationQuality ByTrueSlots(Event e, Verdict verdict, RecoQuality quality)
         {
             HitTable hits = e.Hits;

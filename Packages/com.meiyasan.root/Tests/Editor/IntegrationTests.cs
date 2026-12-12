@@ -347,6 +347,30 @@ namespace RootView.Tests
             Assert.That((q.Good, q.Ambiguous, q.Wrong, q.NotJudged), Is.EqualTo((1, 1, 1, 1)), "what is not judged is counted apart");
         }
 
+        [Test]
+        public void ATrackWithNoLinkAndNoPointOfItsOwnIsNotJudged()
+        {
+            // in one collection: a track linked to the particle, with its points; one with no link and its points (a ghost);
+            // one with no link and no point (a segment that draws nothing); one linked with no point (a track its segments
+            // draw), and one with no link whose count says no point though a point names it (a reader that gives none)
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = new Vec3(1, 0, 0), Parent = -1 });
+            int[] firstPoint = { 0, 2, -1, -1, -1 }, pointCount = { 2, 2, 0, 0, 0 };
+            for (int t = 0; t < 5; t++) b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Segments", QOverP = 1, FirstPoint = firstPoint[t], PointCount = pointCount[t] });
+            foreach (int t in new[] { 0, 1, 4 })
+                for (int k = 0; k < 2; k++)
+                    b.Add(new TrackPoint { Stage = Stage.Reconstruction, Collection = "Segments", Position = new Vec3(10 * t, 20 * k, 0), Time = k, PathLength = 20 * k, Owner = new ItemRef(ItemKind.Track, t) });
+            foreach (int t in new[] { 0, 3 })
+                b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackAssociations", From = new ItemRef(ItemKind.Track, t), To = new ItemRef(ItemKind.Particle, 0), Weight = 1 });
+            RecoQuality q = RecoQuality.Compare(b.Build());
+            Assert.That(q.OfTrack(0), Is.EqualTo(Reconstructed.Good));
+            Assert.That(q.OfTrack(1), Is.EqualTo(Reconstructed.Wrong), "drawn, and nothing of the simulation is what it stands for");
+            Assert.That(q.OfTrack(2), Is.EqualTo(Reconstructed.Unknown), "nothing of it is drawn: not a ghost");
+            Assert.That(q.OfTrack(3), Is.EqualTo(Reconstructed.Good), "judged by its links, drawn or not");
+            Assert.That(q.OfTrack(4), Is.EqualTo(Reconstructed.Wrong), "its points name it");
+            Assert.That((q.Tracks(Reconstructed.Good), q.Tracks(Reconstructed.Wrong), q.Tracks(Reconstructed.Unknown)), Is.EqualTo((2, 2, 1)));
+        }
+
         /// <summary>
         /// Two particles and four reconstructed tracks, each with a line of two points: one linked to a particle,
         /// one to both, one to none in the same collection, and one in a collection with no links at all.

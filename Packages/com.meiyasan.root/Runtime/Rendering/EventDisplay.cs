@@ -86,10 +86,20 @@ namespace RootView.Rendering
         public string Problem;
         /// <summary>Whether its name is one the command can use (a variable of the user's can have one that is not).</summary>
         public bool Named = true;
+        /// <summary>
+        /// What it holds, which says how it is shown, checked and written into a line and a script: a file of the display's
+        /// (Folder for one chosen with "/") or the project's folder; a setting's by its field (int Count, double Number, string
+        /// Word, as written ShellText); the user's ShellText.
+        /// </summary>
+        public VariableType Type;
+        /// <summary>The step that writes it, by its id; null: none.</summary>
+        public string MadeBy;
+        /// <summary>The steps whose lines use it, by their ids, in their order (shown by their titles).</summary>
+        public List<string> UsedBy = new List<string>();
 
-        /// <summary>A variable the display works out, with where its value comes from.</summary>
-        public static CommandVariable Computed(string name, string value, string from) =>
-            new CommandVariable { Name = name, Value = value ?? string.Empty, Kind = CommandVariableKind.Computed, From = from ?? string.Empty };
+        /// <summary>A variable the display works out, with where its value comes from and what it holds (a file by default).</summary>
+        public static CommandVariable Computed(string name, string value, string from, VariableType type = VariableType.File) =>
+            new CommandVariable { Name = name, Value = value ?? string.Empty, Kind = CommandVariableKind.Computed, From = from ?? string.Empty, Type = type };
     }
 
     /// <summary>A stretch of a command's text: where a variable is written in a template, or what its value came to in the line.</summary>
@@ -222,6 +232,40 @@ namespace RootView.Rendering
             foreach (Match match in Placeholder.Matches(template))
                 spans.Add(new CommandSpan(match.Index, match.Length, match.Groups["name"].Value));
             return spans;
+        }
+
+        /// <summary>
+        /// A placeholder's name changed where it is written ({merged} → {input}), its quotes kept; the shell's own ${merged}
+        /// and other names left as they are. Names compared case aside.
+        /// </summary>
+        public static string Rename(string template, string from, string to)
+        {
+            if (string.IsNullOrEmpty(template) || string.IsNullOrEmpty(from) || !IsName(to)) return template;
+            return Placeholder.Replace(template, match =>
+            {
+                Group name = match.Groups["name"];
+                if (!string.Equals(name.Value, from, StringComparison.OrdinalIgnoreCase)) return match.Value;
+                int at = name.Index - match.Index;
+                return match.Value.Substring(0, at) + to + match.Value.Substring(at + name.Length);
+            });
+        }
+
+        /// <summary>
+        /// Each placeholder of a template, in its order, with the quote it stands within ('"', '\'' or '\0' for none) and
+        /// whether it has quotes of its own ("{input}", '{input}': its Within is then '\0'), as a line is filled in: what the
+        /// script writer needs to write it as "${name}".
+        /// </summary>
+        public static List<(CommandSpan Span, char Within, bool OwnQuotes)> Placed(string template)
+        {
+            var placed = new List<(CommandSpan Span, char Within, bool OwnQuotes)>();
+            if (string.IsNullOrEmpty(template)) return placed;
+            char[] quotes = QuotesAt(template);
+            foreach (Match match in Placeholder.Matches(template))
+            {
+                bool own = match.Groups["q"].Success;
+                placed.Add((new CommandSpan(match.Index, match.Length, match.Groups["name"].Value), own ? '\0' : quotes[match.Index], own));
+            }
+            return placed;
         }
 
         /// <summary>What a placeholder of shell text comes to, its own placeholders filled in; null when it cannot (<paramref name="problem"/>).</summary>
@@ -522,9 +566,11 @@ namespace RootView.Rendering
         /// experiment's programs are found, with placeholders for what changes (<see cref="Variables"/>):
         /// "{input}" for the event file, "{output}" for the file to write. It may follow the display's
         /// settings (with a file of noise, another line). Laid out one option a line reads best
-        /// (<see cref="CommandTemplate.Continued"/>). What Reset brings back; null: there is none.
+        /// (<see cref="CommandTemplate.Continued"/>). What Reset brings back; null: there is none. For a display
+        /// that declares <see cref="Steps"/>, the lines of its steps of the command that the settings switch on,
+        /// joined (<see cref="Pipeline.CommandOf"/>): no line or switch of the user's.
         /// </summary>
-        public virtual string DefaultCommand => null;
+        public virtual string DefaultCommand => Steps is IReadOnlyList<PipelineStep> declared ? Pipeline.CommandOf(declared, IsSet) : null;
 
         /// <summary>
         /// The experiment's own commands of before (<see cref="DefaultCommand"/> as it was, made with the settings
@@ -598,9 +644,301 @@ namespace RootView.Rendering
             if (!string.IsNullOrEmpty(command) && CommandKept(command).Length == 0) command = string.Empty;
         }
 
+        // ---- the experiment's pipeline -------------------------------------------------------------
+
+        /// <summary>
+        /// The experiment's pipeline, in order, made anew from its settings: each step's program and line, the files it
+        /// reads and writes, when it is on and where it runs (<see cref="PipelineStep"/>). Null: one step, Reconstruct,
+        /// whose line is <see cref="Command"/> (a display of before).
+        /// </summary>
+        public virtual IReadOnlyList<PipelineStep> Steps => null;
+
+        /// <summary>Lines the experiment suggests to run its steps in; offered in Run in's menu, never put in unless picked.</summary>
+        public virtual IEnumerable<RunnerSuggestion> SuggestedRunners => Array.Empty<RunnerSuggestion>();
+
+        /// <summary>What the experiment knows of a step's failure from its exit code and the end of its log; null: nothing more.</summary>
+        public virtual string SaidOfFailure(PlannedStep step, int exit, string logEnd) => null;
+
+        /// <summary>What a file's name loses to name a run, longest first (<see cref="Pipeline.NameOf"/>).</summary>
+        public virtual IReadOnlyList<string> FileEndings => DefaultEndings;
+
+        /// <summary>What a file's name loses by default: ".edm4hep.root", ".root".</summary>
+        public static readonly IReadOnlyList<string> DefaultEndings = Array.AsReadOnly(new[] { ".edm4hep.root", ".root" });
+
+        /// <summary>The name what the user changed of the steps is kept under, in the scene and in a setup.</summary>
+        public const string StepsField = nameof(steps);
+
+        // edited in the Pipeline block, not as a list
+        [SerializeField, HideInInspector, Tooltip("What you changed of the experiment's steps: a step switched off, a line of yours. Empty: its steps as they are.")]
+        private List<StepKept> steps = new List<StepKept>();
+
+        /// <summary>What the user changed of the steps, as it is kept.</summary>
+        public IReadOnlyList<StepKept> StepsKept => steps;
+
+        /// <summary>
+        /// The steps in use: <see cref="Steps"/>, or for a display that declares none its one step, Reconstruct, whose own line
+        /// is <see cref="DefaultCommand"/> (the user's command takes its place in a plan, as it took the command's).
+        /// </summary>
+        public IReadOnlyList<PipelineStep> StepsInUse => Steps ?? new[] { Pipeline.OneStep(DefaultCommand, FormerDefaultCommands, NoReconstruction) };
+
+        /// <summary>A step in use, by its id; null: none.</summary>
+        public PipelineStep StepOf(string id) => Find(StepsInUse, id);
+
+        private static PipelineStep Find(IReadOnlyList<PipelineStep> among, string id)
+        {
+            if (among == null || string.IsNullOrEmpty(id)) return null;
+            foreach (PipelineStep step in among)
+                if (step != null && step.Id == id) return step;
+            return null;
+        }
+
+        // What is kept of a step, by its id; null: nothing.
+        private StepKept KeptOf(string id) => steps?.Find(one => one != null && one.Id == id);
+
+        /// <summary>Whether a line is the step's own, of now or of before, but for its layout (<see cref="PipelineStep.IsOwn"/>).</summary>
+        public bool IsOwnLine(string id, string written) => StepOf(id)?.IsOwn(written) ?? false;
+
+        /// <summary>What is kept of a line the user wrote for a step: nothing when it is the step's own but for its layout, else the line as written.</summary>
+        public string StepLineKept(string id, string written) =>
+            string.IsNullOrWhiteSpace(written) || IsOwnLine(id, written) ? string.Empty : written;
+
+        /// <summary>Whether a step's line and switch are the experiment's: nothing of the user's is kept for it.</summary>
+        public bool StepIsDefault(string id)
+        {
+            StepKept kept = KeptOf(id);
+            return kept == null || kept.KeepsNothing(StepOf(id));
+        }
+
+        /// <summary>Whether the user switched a step off (only a step that can be switched is).</summary>
+        public bool IsOff(string id)
+        {
+            StepKept kept = KeptOf(id);
+            if (kept == null || !kept.Off) return false;
+            PipelineStep step = StepOf(id);
+            return step == null || step.CanSwitch;
+        }
+
+        /// <summary>
+        /// Keeps what the user changed of a step: switched off (only a step that can be switched), and a line of theirs (the
+        /// step's own, or empty: the experiment's, which follows the settings). What keeps nothing is taken away. In the editor,
+        /// record the display for Undo first and mark it dirty after; a SerializedObject of it then reads it again (Update).
+        /// </summary>
+        public void KeepStep(string id, bool off, string line)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            PipelineStep step = StepOf(id);
+            var kept = new StepKept { Id = id, Off = off && (step == null || step.CanSwitch), Line = StepLineKept(id, line) };
+            int at = steps.FindIndex(one => one != null && one.Id == id);
+            if (kept.KeepsNothing(step))
+            {
+                if (at >= 0) steps.RemoveAt(at);
+            }
+            else if (at >= 0) steps[at] = kept;
+            else steps.Add(kept);
+            ForgetPlan();
+        }
+
+        /// <summary>Gives a step back the experiment's line and switch (what Reset does). Record the display for Undo first, as for <see cref="KeepStep"/>.</summary>
+        public void ResetStep(string id)
+        {
+            steps.RemoveAll(one => one == null || one.Id == id);
+            ForgetPlan();
+        }
+
+        /// <summary>
+        /// Forgets what is kept of the steps that keeps nothing: a step's own line, now or of before but for its layout (one
+        /// saved before the experiment laid it out anew, say), a switch of a step that cannot be switched. What is kept of a
+        /// step no longer declared stays as it was.
+        /// </summary>
+        public void ForgetStepsIfDefault()
+        {
+            if (steps == null)
+            {
+                steps = new List<StepKept>();
+                return;
+            }
+            if (steps.Count == 0) return;
+            IReadOnlyList<PipelineStep> declared = StepsInUse;
+            for (int i = steps.Count - 1; i >= 0; i--)
+            {
+                StepKept one = steps[i];
+                if (one == null)
+                {
+                    steps.RemoveAt(i);
+                    continue;
+                }
+                PipelineStep step = Find(declared, one.Id);
+                if (step == null) continue;
+                if (string.IsNullOrWhiteSpace(one.Line) || step.IsOwn(one.Line)) one.Line = string.Empty;
+                if (!step.CanSwitch) one.Off = false;
+                if (one.KeepsNothing(step)) steps.RemoveAt(i);
+            }
+        }
+
+        /// <summary>
+        /// Whether a variable is set, as the table's rows say before the steps' own (<see cref="Pipeline.IsSet(CommandVariable)"/>):
+        /// a file chosen, a number above 0, a text not empty. What turns a step on (<see cref="PipelineStep.OnlyWith"/>).
+        /// </summary>
+        public bool IsSet(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (string.Equals(name, "input", StringComparison.OrdinalIgnoreCase)) return !string.IsNullOrEmpty(EventFile);
+            if (string.Equals(name, "output", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "project", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(name, "events", StringComparison.OrdinalIgnoreCase)) return Events > 0;
+            foreach (DeclaredField one in DeclaredFields(GetType()))
+                if (string.Equals(one.Placeholder, name, StringComparison.OrdinalIgnoreCase))
+                    return Pipeline.IsSet(new CommandVariable { Value = one.Input ? one.Field.GetValue(this) as string : Said(one.Field.GetValue(this)), Type = one.Type });
+            foreach (Variable kept in variables)
+                if (kept != null && string.Equals((kept.Name ?? string.Empty).Trim(), name, StringComparison.OrdinalIgnoreCase))
+                    return !string.IsNullOrWhiteSpace(kept.Value);
+            return false;
+        }
+
+        // A field the display's type names a placeholder for (a file of its, or a setting), with what it holds: found once a type.
+        private readonly struct DeclaredField
+        {
+            public readonly FieldInfo Field;
+            public readonly string Placeholder;
+            public readonly bool Input;
+            public readonly VariableType Type;
+
+            public DeclaredField(FieldInfo field, string placeholder, bool input, VariableType type)
+            {
+                Field = field;
+                Placeholder = placeholder;
+                Input = input;
+                Type = type;
+            }
+        }
+
+        private static readonly Dictionary<Type, DeclaredField[]> declaredFields = new Dictionary<Type, DeclaredField[]>();
+
+        // In the order the table lists them (Variables): the type's own fields first, then its bases'.
+        private static DeclaredField[] DeclaredFields(Type type)
+        {
+            lock (declaredFields)
+            {
+                if (declaredFields.TryGetValue(type, out DeclaredField[] found)) return found;
+                var all = new List<DeclaredField>();
+                for (Type at = type; at != null && at != typeof(EventDisplay); at = at.BaseType)
+                    foreach (FieldInfo field in at.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                    {
+                        var input = field.GetCustomAttribute<EventInputAttribute>();
+                        if (input != null && !string.IsNullOrEmpty(input.Placeholder) && field.FieldType == typeof(string))
+                            all.Add(new DeclaredField(field, input.Placeholder, true, input.Extension == "/" ? VariableType.Folder : VariableType.File));
+                        var setting = field.GetCustomAttribute<EventSettingAttribute>();
+                        if (setting != null && !string.IsNullOrEmpty(setting.Placeholder))
+                            all.Add(new DeclaredField(field, setting.Placeholder, false, TypeOf(field.FieldType, setting.AsWritten)));
+                    }
+                return declaredFields[type] = all.ToArray();
+            }
+        }
+
+        // What a setting holds, by its field: a whole number counts, a number with a point measures, text is a word or, as written, shell text.
+        private static VariableType TypeOf(Type type, bool asWritten)
+        {
+            if (asWritten) return VariableType.ShellText;
+            if (type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte) || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(sbyte))
+                return VariableType.Count;
+            if (type == typeof(float) || type == typeof(double) || type == typeof(decimal)) return VariableType.Number;
+            return VariableType.Word;
+        }
+
+        private static string ProjectFolder => Path.GetDirectoryName(Application.dataPath);
+
+        /// <summary>
+        /// What Plan takes of this display (<see cref="Pipeline.Plan"/>): its steps in use, the table's rows before the steps'
+        /// own, what the user kept of the steps and their whole command if any, the files they chose, the endings, how many
+        /// events, and Run in and Set up as this computer keeps them for the experiment (<see cref="Pipeline.RunnerOf"/>).
+        /// </summary>
+        public PipelineDeclaration Declaration()
+        {
+            (string RunIn, string SetUp) runner = Pipeline.RunnerOf != null ? Pipeline.RunnerOf(Experiment) : default;
+            var chosen = new List<string>();
+            if (!string.IsNullOrEmpty(EventFile)) chosen.Add("input");
+            foreach (InputFile input in Inputs())
+                if (input.Set && !string.IsNullOrEmpty(input.Is.Placeholder) && !chosen.Contains(input.Is.Placeholder)) chosen.Add(input.Is.Placeholder);
+            var kept = new List<StepKept>();
+            foreach (StepKept one in steps)
+                if (one != null) kept.Add(new StepKept { Id = one.Id ?? string.Empty, Off = one.Off, Line = one.Line ?? string.Empty });
+            return new PipelineDeclaration
+            {
+                Experiment = Experiment,
+                Project = ProjectFolder,
+                Steps = StepsInUse,
+                Variables = Variables(OutputOfBefore(), null, 0, out _, out _),
+                Kept = kept,
+                YourCommand = CommandIsDefault ? null : command,
+                Chosen = chosen,
+                Endings = FileEndings ?? DefaultEndings,
+                Events = Events,
+                RunIn = runner.RunIn ?? string.Empty,
+                SetUp = runner.SetUp ?? string.Empty,
+            };
+        }
+
+        [NonSerialized] private Pipeline plan;
+        [NonSerialized] private string planKey;
+        [NonSerialized] private long plannedAt;
+        [NonSerialized] private bool planning;
+
+        /// <summary>
+        /// The pipeline of a run (null: the event file's), worked out by <see cref="Pipeline.Plan"/>. The event file's is kept a
+        /// second while the display's settings stay as they are; a step kept or reset, OnValidate and <see cref="ForgetPlan"/>
+        /// forget it. Records are read when a step's state is asked for, never here. What the plan reads of the display (its
+        /// steps, files, settings and command) must not ask for the plan itself: that is said, not followed round.
+        /// </summary>
+        public Pipeline PlanFor(PipelineRun run = null)
+        {
+            // asked again while it is being made: it would go round until the editor ran out of stack
+            if (planning)
+                throw new InvalidOperationException($"{GetType().Name} asks for its plan while the plan is being made: what the plan reads of it (its steps, files, settings and command) must not use {nameof(PlanFor)}, {nameof(ReconstructionOutput)}, {nameof(Variables)}, {nameof(Reconstruction)}, {nameof(Missing)} or {nameof(FileToShow)}.");
+            planning = true;
+            try
+            {
+                if (run != null) return Pipeline.Plan(Declaration(), run);
+                string key = JsonUtility.ToJson(this) + "\n" + Events.ToString(CultureInfo.InvariantCulture);
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (plan != null && key == planKey && now - plannedAt < System.Diagnostics.Stopwatch.Frequency) return plan;
+                plan = Pipeline.Plan(Declaration());
+                planKey = key;
+                plannedAt = now;
+                return plan;
+            }
+            finally
+            {
+                planning = false;
+            }
+        }
+
+        /// <summary>Forgets the event file's plan kept by <see cref="PlanFor"/>: worked out again at its next use (after a run, after Run in or Set up changed).</summary>
+        public void ForgetPlan() => plan = null;
+
+        /// <summary>The first step in use that simulates (takes the generation, makes the simulation), with a line and not switched off; null: none.</summary>
+        public PipelineStep Simulator
+        {
+            get
+            {
+                IReadOnlyList<PipelineStep> declared = Steps;
+                if (declared == null) return null;
+                foreach (PipelineStep step in declared)
+                {
+                    if (step == null || !step.Simulates || IsOff(step.Id)) continue;
+                    StepKept kept = KeptOf(step.Id);
+                    if (!string.IsNullOrWhiteSpace(step.Line) || (kept != null && !string.IsNullOrWhiteSpace(kept.Line))) return step;
+                }
+                return null;
+            }
+        }
+
+        /// <summary>What Read file reads: the event file; for a display with steps, the plan's {input}, which a step that simulates makes while it is on.</summary>
+        public string FileToShow => Steps == null ? EventFile : PlanFor().Value("input");
+
         protected virtual void OnValidate()
         {
             ForgetCommandIfDefault();
+            ForgetStepsIfDefault();
+            plan = null;
             if (!isActiveAndEnabled) return;
             RootView.Physics.Verdict.Layout = Classifier; // its names as just edited
             RootView.Physics.Truth.Code = StatusCode;
@@ -628,8 +966,38 @@ namespace RootView.Rendering
         /// (<see cref="EventInputAttribute.Placeholder"/>), and its own (<see cref="MoreVariables"/>) — then the
         /// experiment's settings (<see cref="EventSettingAttribute.Placeholder"/>), then the user's own, each with
         /// what is wrong with it. A file is given by its full path; a value that is not set is empty. Names, case aside.
+        /// For a display with steps, the plan's whole table (<see cref="Pipeline.Variables"/>): the files its steps make
+        /// among the rows, each row with the steps that use and make it.
         /// </summary>
-        public List<CommandVariable> Variables(string output) => Variables(output, null, 0, out _, out _);
+        public List<CommandVariable> Variables(string output)
+        {
+            if (Steps == null) return Variables(output, null, 0, out _, out _);
+            Pipeline planned = PlanFor();
+            if (!string.IsNullOrEmpty(output) && output != planned.Value("output")) planned = PlanFor(RunOf(output, null, 0));
+            return new List<CommandVariable>(planned.Variables);
+        }
+
+        // A run of the steps on other files than the event file's own: the output asked for (the files made go beside it,
+        // named as it is, as the command of before wrote them), another input, another number of events.
+        private PipelineRun RunOf(string output, string input, int events)
+        {
+            var run = new PipelineRun { Events = Math.Max(0, events) };
+            if (!string.IsNullOrEmpty(input)) run.Given["input"] = input;
+            if (string.IsNullOrEmpty(output)) return run;
+            run.Given["output"] = output;
+            run.Folder = Path.GetDirectoryName(output);
+            string ending = null;
+            foreach (PipelineStep step in StepsInUse)
+                if (step != null && step.Writes.EndingOf("output") is string written && written.Length > 0)
+                {
+                    ending = written;
+                    break;
+                }
+            string file = Path.GetFileName(output);
+            if (ending != null && file.Length > ending.Length && file.EndsWith(ending, StringComparison.OrdinalIgnoreCase))
+                run.Name = file.Substring(0, file.Length - ending.Length);
+            return run;
+        }
 
         // input and events: those of another file than EventFile (one event of the particle gun, written out), when given
         private List<CommandVariable> Variables(string output, string inputFile, int events, out Dictionary<string, string> values, out Dictionary<string, string> asWritten)
@@ -641,9 +1009,9 @@ namespace RootView.Rendering
                     : CommandVariable.Computed("input", ExperimentScene.Absolute(EventFile), "The event file the reconstruction reads, chosen in Files above: its full path."),
                 CommandVariable.Computed("output", output, "Where the reconstruction is written, as a full path: Read result reads it."),
                 events > 0
-                    ? CommandVariable.Computed("events", events.ToString(CultureInfo.InvariantCulture), "How many events the file read holds.")
-                    : CommandVariable.Computed("events", Events.ToString(CultureInfo.InvariantCulture), "How many events are read: Events To Read, on the scene's " + nameof(ExperimentScene) + "."),
-                CommandVariable.Computed("project", Path.GetDirectoryName(Application.dataPath), "The project's folder, where the command runs."),
+                    ? CommandVariable.Computed("events", events.ToString(CultureInfo.InvariantCulture), "How many events the file read holds.", VariableType.Count)
+                    : CommandVariable.Computed("events", Events.ToString(CultureInfo.InvariantCulture), "How many events are read: Events To Read, on the scene's " + nameof(ExperimentScene) + ".", VariableType.Count),
+                CommandVariable.Computed("project", Path.GetDirectoryName(Application.dataPath), "The project's folder, where the command runs.", VariableType.Folder),
             };
             var settings = new List<CommandVariable>();
             List<InputFile> inputs = Inputs();
@@ -653,7 +1021,7 @@ namespace RootView.Rendering
                     var input = field.GetCustomAttribute<EventInputAttribute>();
                     if (input != null && !string.IsNullOrEmpty(input.Placeholder) && field.FieldType == typeof(string))
                         all.Add(CommandVariable.Computed(input.Placeholder, ExperimentScene.Absolute(field.GetValue(this) as string),
-                            $"The {input.Label} file, chosen in Files above: its full path."));
+                            $"The {input.Label} file, chosen in Files above: its full path.", input.Extension == "/" ? VariableType.Folder : VariableType.File));
                     var setting = field.GetCustomAttribute<EventSettingAttribute>();
                     if (setting == null || string.IsNullOrEmpty(setting.Placeholder)) continue;
                     var row = new CommandVariable
@@ -661,6 +1029,7 @@ namespace RootView.Rendering
                         Name = setting.Placeholder,
                         Value = Said(field.GetValue(this)),
                         Kind = CommandVariableKind.Setting,
+                        Type = TypeOf(field.FieldType, setting.AsWritten),
                         Label = setting.Label,
                         AsWritten = setting.AsWritten,
                         Field = field.Name,
@@ -694,11 +1063,13 @@ namespace RootView.Rendering
                     Name = name,
                     Value = kept?.Value ?? string.Empty,
                     Kind = CommandVariableKind.Yours,
+                    Type = VariableType.ShellText,
                     AsWritten = true,
                     From = "Yours, kept with the setup: write it in the command as {" + (name.Length > 0 ? name : "name") + "}.",
                 };
                 row.Problem = name.Length == 0 ? "A variable needs a name."
                     : !CommandTemplate.IsName(name) ? $"\"{name}\" cannot be a name: letters, digits and _ only, not starting with a digit."
+                    : string.Equals(name, Pipeline.LineName, StringComparison.OrdinalIgnoreCase) ? $"{{{name}}} is the runner's: choose another name."
                     : ours.Contains(name) ? $"{{{name}}} is one of the command's own: choose another name."
                     : !taken.Add(name) ? $"Another variable above is named {{{name}}}: choose another name."
                     : null;
@@ -757,10 +1128,21 @@ namespace RootView.Rendering
         /// <summary>
         /// The same command on another file of events than <see cref="EventFile"/>: "{input}" is <paramref name="input"/>
         /// (a full path) and "{events}" <paramref name="events"/>, the rest as the display has it. One event of the
-        /// particle gun, written out to be reconstructed, say.
+        /// particle gun, written out to be reconstructed, say. For a display with steps, the steps run here joined
+        /// (<see cref="Pipeline.Command"/>) of the plan of a run given that output and input: never null.
         /// </summary>
         public EventDisplayCommand Reconstruction(string output, string input, int events)
         {
+            if (Steps != null)
+            {
+                Pipeline planned = PlanFor();
+                if (input != null || events > 0 || (!string.IsNullOrEmpty(output) && output != planned.Value("output")))
+                    planned = PlanFor(RunOf(output, input, events));
+                EventDisplayCommand joined = planned.Command();
+                int many = events > 0 ? events : Events;
+                joined.Says = $"Reconstructing {many} event" + (many == 1 ? "" : "s") + $" of {Path.GetFileName(input ?? EventFile ?? string.Empty)}…";
+                return joined;
+            }
             string template = Command;
             if (string.IsNullOrWhiteSpace(template)) return null;
             int count = events > 0 ? events : Events;
@@ -789,6 +1171,39 @@ namespace RootView.Rendering
         /// apart from what was wrongly reconstructed.
         /// </summary>
         public virtual bool HoldsNoise(string collection) => false;
+
+        /// <summary>
+        /// What a collection is, by its name, beside what its type says (<see cref="RootView.Physics.CollectionRole"/>):
+        /// its own (the simulation, or what the reconstruction made); a step of the reconstruction kept in its output,
+        /// neither the simulation nor its result; or a repeat of what another collection holds, in another form or by
+        /// another route. A step or a repeat is off until the user switches it on, and marked so in the lists of
+        /// collections; the towers and the judgement of the reconstruction can leave it aside. Said to
+        /// <see cref="RootView.Physics.CollectionRoles"/> while the display is on; every collection its own by default.
+        /// </summary>
+        public virtual RootView.Physics.CollectionRole RoleOf(string collection) => RootView.Physics.CollectionRole.Own;
+
+        /// <summary>
+        /// The sampling fraction of a sampling calorimeter, by its collection of simulated hits: the share of a shower's
+        /// energy its sensitive layers take, which a simulated hit holds, while the reconstruction calibrates its hits back
+        /// to the whole shower. A simulated hit's energy over it compares with the reconstructed hits' (the towers say
+        /// both). Said to <see cref="RootView.Physics.CollectionRoles"/> while the display is on; 1 by default, and for a
+        /// value outside (0, 1].
+        /// </summary>
+        public virtual double SamplingFraction(string collection) => 1;
+
+        /// <summary>
+        /// The bits of a collection's cell ids that name the cell its hits are read out in, by its name: where a simulated
+        /// hit's cell id names something finer that the readout leaves out (a fibre within the cell, a place along it),
+        /// those bits are not in it. A reconstructed hit is compared with the simulated hits of its readout cell (the
+        /// reconstruction's judgement). Said to <see cref="RootView.Physics.CollectionRoles"/> while the display is on;
+        /// every bit by default.
+        /// </summary>
+        public virtual ulong ReadoutMask(string collection) => ulong.MaxValue;
+
+        // Whether this experiment says what its collections are (it overrides RoleOf): only then are roles declared, and
+        // nothing is left off at first in another experiment's scene.
+        private bool SaysRoles =>
+            GetType().GetMethod(nameof(RoleOf), BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(string) }, null)?.DeclaringType != typeof(EventDisplay);
 
         /// <summary>
         /// How the particles of the sources merged into one event are told apart, when the experiment's chain
@@ -827,15 +1242,29 @@ namespace RootView.Rendering
             RootView.Physics.Verdict.Layout = Classifier;
             RootView.Physics.Truth.Code = StatusCode;
             RootView.Physics.Kinematics.ClassesOf = ClassesOf;
+            Func<string, RootView.Physics.CollectionRole> roles = RootView.Physics.CollectionRoles.RoleOf;
+            Func<string, double> fractions = RootView.Physics.CollectionRoles.SamplingFractionOf;
+            Func<string, ulong> masks = RootView.Physics.CollectionRoles.ReadoutMaskOf;
+            RootView.Physics.CollectionRoles.RoleOf = SaysRoles ? RoleOf : (Func<string, RootView.Physics.CollectionRole>)null;
+            RootView.Physics.CollectionRoles.SamplingFractionOf = SamplingFraction;
+            RootView.Physics.CollectionRoles.ReadoutMaskOf = ReadoutMask;
             // An event shown before the layout was set (one restored after a script reload, say) was held to the window
             // about its impact alone: held again to the window that holds its collisions' hits, about its candidate's impact.
             RootView.Physics.EventQueue.Reframe();
+            // and drawn again where the roles, the fractions or the readout cells are others: a step or a repeat left off,
+            // the towers to scale, the hits judged again
+            if (!Equals(roles, RootView.Physics.CollectionRoles.RoleOf) || !Equals(fractions, RootView.Physics.CollectionRoles.SamplingFractionOf)
+                || !Equals(masks, RootView.Physics.CollectionRoles.ReadoutMaskOf))
+                RootView.Physics.EventQueue.NotifyStyleChanged();
         }
 
         protected virtual void OnDisable()
         {
             if (RootView.Physics.RecoQuality.NoiseIn == (Func<string, bool>)HoldsNoise) RootView.Physics.RecoQuality.NoiseIn = null;
             if (RootView.Physics.Kinematics.ClassesOf == (Func<RootView.Physics.Kinematics, IReadOnlyList<string>>)ClassesOf) RootView.Physics.Kinematics.ClassesOf = null;
+            if (RootView.Physics.CollectionRoles.RoleOf == (Func<string, RootView.Physics.CollectionRole>)RoleOf) RootView.Physics.CollectionRoles.RoleOf = null;
+            if (RootView.Physics.CollectionRoles.SamplingFractionOf == (Func<string, double>)SamplingFraction) RootView.Physics.CollectionRoles.SamplingFractionOf = null;
+            if (RootView.Physics.CollectionRoles.ReadoutMaskOf == (Func<string, ulong>)ReadoutMask) RootView.Physics.CollectionRoles.ReadoutMaskOf = null;
             RootView.Physics.Verdict.Layout = null;
             RootView.Physics.Truth.Code = null;
         }
@@ -843,17 +1272,28 @@ namespace RootView.Rendering
         /// <summary>Why <see cref="Reconstruction"/> gives nothing, for the user.</summary>
         public virtual string NoReconstruction => "There is no command: write one to reconstruct. Read file reads the file as it is.";
 
-        /// <summary>Where the reconstruction of <see cref="EventFile"/> is written: beside the project's data, under the file's name.</summary>
+        /// <summary>
+        /// Where the reconstruction of <see cref="EventFile"/> is written: beside the project's data, under the file's name.
+        /// For a display with steps, the plan's {output} (the same path for a run named after the file).
+        /// </summary>
         public virtual string ReconstructionOutput
         {
             get
             {
-                string name = Path.GetFileName(EventFile ?? string.Empty);
-                foreach (string ending in new[] { ".edm4hep.root", ".root" })
-                    if (name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) { name = name.Substring(0, name.Length - ending.Length); break; }
-                if (name.Length == 0) name = "events";
-                return ExperimentScene.Absolute(Path.Combine("var", "data", "reconstruction", name + ".reconstructed.root"));
+                if (Steps == null) return OutputOfBefore();
+                string made = PlanFor().Value("output");
+                return made.Length > 0 ? made : OutputOfBefore();
             }
+        }
+
+        // Where the reconstruction of the event file is written by the command of before steps: var/data/reconstruction/<name>.reconstructed.root.
+        private string OutputOfBefore()
+        {
+            string name = Path.GetFileName(EventFile ?? string.Empty);
+            foreach (string ending in new[] { ".edm4hep.root", ".root" })
+                if (name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) { name = name.Substring(0, name.Length - ending.Length); break; }
+            if (name.Length == 0) name = "events";
+            return ExperimentScene.Absolute(Path.Combine("var", "data", "reconstruction", name + ".reconstructed.root"));
         }
 
         /// <summary>A file this display declares (<see cref="EventInputAttribute"/>): its field, what it is called, its path as set.</summary>
@@ -888,16 +1328,37 @@ namespace RootView.Rendering
             return found;
         }
 
-        /// <summary>What is still to be provided before anything can be shown, in a line; null when all is there.</summary>
+        /// <summary>
+        /// What is still to be provided before anything can be shown, in a line; null when all is there. For a display with
+        /// steps, a file a step running here makes is not missing (the simulation, made from a Generation file).
+        /// </summary>
         public virtual string Missing()
         {
+            Pipeline planned = Steps != null ? PlanFor() : null;
             foreach (InputFile input in Inputs())
             {
                 if (!input.Is.Required && !input.Set) continue;
+                if (planned != null && MadeHere(planned, VariableOf(input))) continue;
                 if (!input.Set) return $"{input.Is.Label}: to be chosen.";
                 if (!input.There) return $"{input.Is.Label}: not on this computer ({input.Full}).";
             }
             return null;
+        }
+
+        // Whether a step a plan runs here writes a variable's file.
+        private static bool MadeHere(Pipeline planned, string variable)
+        {
+            if (string.IsNullOrEmpty(variable)) return false;
+            foreach (PlannedStep step in planned.Running)
+                if (step.Writes.ContainsKey(variable)) return true;
+            return false;
+        }
+
+        // The variable a file of the display stands for: its placeholder, or {input} for the event file; null: none.
+        private string VariableOf(InputFile input)
+        {
+            if (!string.IsNullOrEmpty(input.Is.Placeholder)) return input.Is.Placeholder;
+            return string.Equals(input.Path ?? string.Empty, EventFile ?? string.Empty, StringComparison.Ordinal) ? "input" : null;
         }
 
         private static EventDisplay lastFound;

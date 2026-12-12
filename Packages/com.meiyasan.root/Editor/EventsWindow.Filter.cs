@@ -205,7 +205,7 @@ namespace RootView.EditorTools
 
         private static string Span((double From, double To) window) => $"{window.From:F0}–{window.To:F0} ns";
 
-        private const string CollisionTip = "Which of the event's collisions is shown: All, the whole frame (no time window, its clock free, whatever the time window below says), or one of them. A collision is a group by what belongs to it, not by time: its hits, the particles of the true collision matched to it and what they made, what the file links to them. What belongs to another collision is left out; the background, the detector's noise and what was rejected or not scored stay, grey under the highlight. The window of time and the clock are the collision's, the outreach light stands at its vertex. Each new event starts at All: a collision's number says nothing of another event's.";
+        private const string CollisionTip = "Which of the event's collisions is shown: All, the whole frame (no time window, its clock free, whatever the time window below says), or one of them. A collision is a group by what belongs to it, as the file says, not by time: the hits the reconstruction put in it, the particles of the true collision matched to it (the one it shares the most hits with; none on a tie; two may be matched to the same one) and what they made, and what the file links to those alone. What the file ties to no collision, or to several, is of none. What belongs to another collision is left out; what is of none stays (the background, the detector's noise, what the reconstruction rejected or did not score), grey under the highlight. The window of time and the clock are the collision's, the outreach light stands at its vertex. Each new event starts at All: a collision's number says nothing of another event's.";
 
         /// <summary>
         /// The collision shown of an event of several (<see cref="FrameCollisions.Collisions"/>): a slider from All to the
@@ -236,7 +236,7 @@ namespace RootView.EditorTools
             {
                 double reach = Math.Max(one.Reach, FrameCollisions.NarrowestNs);
                 double half = filter.CollisionHalfWidth > 0 && filter.CollisionHalfWidth < reach ? filter.CollisionHalfWidth : reach;
-                GUILayout.Label(new GUIContent("Around it", "How far about the collision's time the window reaches, ns: a part of it about the moment it happens. At the right end, the collision whole: from its first hit to its last, or as long as its particles are made, and at least the time they take to fly out."), GUILayout.Width(PanelStyle.NameWidth));
+                GUILayout.Label(new GUIContent("Around it", "How far about the collision's time the window reaches, ns: a part of it about the moment it happens. At the right end, the collision whole: from the first to the last of its hits and of its particles' births, as the file names them."), GUILayout.Width(PanelStyle.NameWidth));
                 float set = GUILayout.HorizontalSlider((float)half, (float)(FrameCollisions.NarrowestNs / 2), (float)reach, GUILayout.MinWidth(60), GUILayout.MaxWidth(160));
                 if (Math.Abs(set - half) > 1e-4) filter.CollisionHalfWidth = set >= reach - 0.01 * reach ? 0 : Math.Round(set, set < 10 ? 1 : 0);
                 string width = filter.CollisionHalfWidth > 0 && filter.CollisionHalfWidth < reach ? $"±{filter.CollisionHalfWidth:G3} ns" : "whole";
@@ -255,14 +255,32 @@ namespace RootView.EditorTools
         // "dempq10to20, 1509.9 ns": a collision in a few words.
         private static string CollisionLine(FrameCollisions.Collision c) => (c.Process.Length > 0 ? c.Process + ", " : "") + $"{c.Time:F1} ns";
 
-        /// <summary>What a collision is, for a tooltip: whose, its process, when and where, what belongs to it.</summary>
+        /// <summary>
+        /// What a collision is, for a tooltip: whose, the true collision matched to it and its process, when (and where the
+        /// time comes from) and where, what belongs to it, and how many hits the file says are shared.
+        /// </summary>
         internal static string CollisionTooltip(Physics.Event current, FrameCollisions.Collision c)
         {
             Verdict verdict = Verdict.Of(current);
-            string whose = c.OfSegmentation ? (verdict != null && verdict.By.Length > 0 ? "The " + verdict.By + "'s" : "The reconstruction's") + $" collision {c.Number}" : $"The truth's collision {c.Number}";
-            string what = c.Process.Length > 0 ? $": {c.Process}" + (c.OfSegmentation ? " (the true collision matched to it)" : "") : c.OfSegmentation ? ": no true collision matched to it" : "";
-            string when = c.HasVertex ? $", at {c.Time:F1} ns, its vertex at z = {c.Vertex.Z:F1} cm" : $", its first hits at {c.Time:F1} ns (no primary of its own known: the light stands at the interaction point)";
-            return whose + what + when + $". {c.Hits:N0} hits and {c.Particles:N0} particles belong to it; what belongs to another collision is left out, and the window of time is this one's.";
+            // the true collisions: the candidate's, as its file lists or numbers them; else the truth's
+            string trueOnes = FrameCollisions.Of(current).OfCandidate ? "the candidate's collision" : "the truth's collision";
+            string whose = c.OfSegmentation ? (verdict != null && verdict.By.Length > 0 ? "The " + verdict.By + "'s" : "The reconstruction's") + $" collision {c.Number}"
+                : char.ToUpperInvariant(trueOnes[0]) + trueOnes.Substring(1) + $" {c.Number}";
+            string what = !c.OfSegmentation ? (c.Process.Length > 0 ? $": {c.Process}" : "")
+                : c.TrueCollision > 0 ? $": {trueOnes} {c.TrueCollision}" + (c.Process.Length > 0 ? $", {c.Process}" : "") + ", the true collision it shares the most hits with"
+                : ": no true collision matched to it (it shares no hit with one, or as many with two)";
+            string when;
+            switch (c.TimeFrom)
+            {
+                case FrameCollisions.TimeSource.Listed: when = $", at {c.Time:F1} ns, the time its file lists"; break;
+                case FrameCollisions.TimeSource.Primaries: when = $", at {c.Time:F1} ns, when its own primaries start"; break;
+                case FrameCollisions.TimeSource.Births: when = $", its first particle made at {c.Time:F1} ns"; break;
+                case FrameCollisions.TimeSource.Hits: when = $", its first hits at {c.Time:F1} ns"; break;
+                default: when = $", at the event's impact, {c.Time:F1} ns: nothing of it holds a time"; break;
+            }
+            string where = c.HasVertex ? $", its vertex at z = {c.Vertex.Z:F1} cm" : " (no primary of its own in the event: its vertex is not known)";
+            string shared = c.SharedHits > 0 ? $" {c.SharedHits:N0} hits are shared: the file ties each both to its true collision and to another, and its per-hit truth gives it neither, so they are of none." : "";
+            return whose + what + when + where + $". {c.Hits:N0} hits and {c.Particles:N0} particles belong to it." + shared + " What belongs to another collision is left out, and the window of time is this one's.";
         }
 
         // ", 1480–1620 ns with the collisions found": where the window about the impact reaches further than its
@@ -283,8 +301,10 @@ namespace RootView.EditorTools
             string off = filter.CollisionOf(current) > 0 ? "A collision is chosen: the window is its own, set by Around it, above."
                 : filter.IsWholeFrame(current) ? "All of this frame's collisions is the frame whole, with no time window: the window is for events of one collision."
                 : filter.TimeWindow ? null : "The time window is off: its switch is above.";
-            // the width, "ns about", the centre's popup and the impact's time take some 280 points after the name
-            bool oneLine = PanelStyle.LineWidth - PanelStyle.NameWidth >= 280f;
+            // the width, "ns about", the centre's popup and the impact's time take some 280 points after the name; the span
+            // the impact is looked for in, for an event whose impact is no start's, some 90 more
+            bool densest = filter.TimeAtImpact && current != null && !current.IsEmpty && FrameCollisions.Of(current).ImpactStart < 0;
+            bool oneLine = PanelStyle.LineWidth - PanelStyle.NameWidth >= (densest ? 370f : 280f);
             using (new EditorGUI.DisabledScope(off != null))
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -305,12 +325,30 @@ namespace RootView.EditorTools
             }
         }
 
-        // The time window's centre: the impact (its time beside it) or a time given.
+        private const string ImpactTip = "This event's impact. Of a frame whose file lists its collisions, the time it lists for the true collision matched to the one the reconstruction put the most hits in (else for the one the file names the most hits of, none on a tie; else for the only one listed). Else when its own primaries start (the simulation's; the generator's too where background was merged into it, never the reconstruction's); of a frame of several collisions, the start of the one the reconstruction put the most hits in, as the file names them. With nothing to say it (a list that names no collision, several the file prefers none of: no rule of time picks one), where its hits (with none, the points of its paths) are densest: the start of the span set beside it. The window reaches further where it must to hold every hit of the event's collisions: those the reconstruction put in one, and those its file says belong to one.";
+
+        // The time window's centre: the impact (its time beside it) or a time given. For an event with nothing to say when
+        // its collision happens, the span its impact is looked for in, where its hits (with none, the points of its paths)
+        // are densest: what was placed at the impact follows it when it moves.
         private static void TimeWindowCentre(Physics.Event current, EventFilter filter)
         {
             filter.TimeAtImpact = EditorGUILayout.Popup(filter.TimeAtImpact ? 0 : 1, new[] { "the impact", "a time" }, GUILayout.Width(80)) == 0;
             // the impact's time gives way first: cut at its edge, explained in the tooltip
-            if (filter.TimeAtImpact) GUILayout.Label(new GUIContent($"{EventFilter.ImpactTime(current):F0} ns", "This event's impact: when its own primaries start (the simulation's; the generator's too where background was merged into it, never the reconstruction's), else where its hits are densest. The window reaches further where it must to hold every hit of the event's collisions: those the reconstruction put in one, and those its file says belong to one."), PanelStyle.Value, GUILayout.MinWidth(0));
+            if (filter.TimeAtImpact)
+            {
+                GUILayout.Label(new GUIContent($"{EventFilter.ImpactTime(current):F0} ns", ImpactTip), PanelStyle.Value, GUILayout.MinWidth(0));
+                if (current != null && !current.IsEmpty && FrameCollisions.Of(current).ImpactStart < 0)
+                {
+                    GUILayout.Label(new GUIContent("densest", "Nothing in this event says when its collision happens (its file's list names no collision of it; without a list, it has no own primary; or the file prefers none of several): its impact is the start of the span of time where its hits (with none, the points of its paths) are densest, this many ns long. A choice of the display: it says nothing of which collision anything belongs to. What the reconstruction holds no time for, placed at the impact, moves with it."), GUILayout.ExpandWidth(false));
+                    double span = Math.Max(0.1, EditorGUILayout.DelayedDoubleField(filter.ImpactSpanNs, GUILayout.Width(44)));
+                    if (span != filter.ImpactSpanNs)
+                    {
+                        filter.ImpactSpanNs = span;
+                        // the impact moves: what was placed at it moves with it, in every event kept
+                        Paths.FollowImpact();
+                    }
+                }
+            }
             else filter.TimeCentre = EditorGUILayout.DoubleField(filter.TimeCentre, GUILayout.MinWidth(40));
             GUILayout.FlexibleSpace();
         }
@@ -406,12 +444,13 @@ namespace RootView.EditorTools
         {
             List<EventCollections.Group> groups = EventCollections.Groups(current, filter);
             if (groups.Count == 0) return;
+            int off = EventCollections.Off(current, filter);
             using (new EditorGUILayout.HorizontalScope())
             {
-                showCollections = EditorGUILayout.Foldout(showCollections, new GUIContent($"Collections ({filter.HiddenCollections.Count} off)",
-                    "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in (found from where they are, not from their names). Hidden collections are hidden in every event, and in the plots."), true, PanelStyle.SubFoldout);
+                showCollections = EditorGUILayout.Foldout(showCollections, new GUIContent($"Collections ({off} off)",
+                    "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in (found from where they are, not from their names). Hidden collections are hidden in every event, and in the plots. A step of the reconstruction, or a collection that repeats what another holds, as the experiment declares them, is off until switched on, and said so."), true, PanelStyle.SubFoldout);
                 GUILayout.FlexibleSpace();
-                if (filter.HiddenCollections.Count > 0 && PanelStyle.RowButton("All on", "Every collection shown again.")) filter.HiddenCollections.Clear();
+                if (off > 0 && PanelStyle.RowButton("All on", "Every collection shown again, the steps and the repeats too, in every event.")) EventCollections.AllOn(filter);
             }
             if (!showCollections) return;
             foreach (EventCollections.Group group in groups)
@@ -424,8 +463,8 @@ namespace RootView.EditorTools
                     EventCollections.Entry entry = group.Entries[0];
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        bool on = !filter.HiddenCollections.Contains(entry.Name);
-                        bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
+                        bool on = filter.ShowsCollection(entry.Name);
+                        bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), RowTip(current, entry)), on, GUILayout.MinWidth(0));
                         if (now != on) EventCollections.Set(filter, entry.Name, now);
                         if (PanelStyle.RowButton("Only", "This collection alone; every other off.")) EventCollections.Only(filter, groups, group);
                     }
@@ -446,13 +485,23 @@ namespace RootView.EditorTools
                 if (grouped) EditorGUI.indentLevel++;
                 foreach (EventCollections.Entry entry in group.Entries)
                 {
-                    bool on = !filter.HiddenCollections.Contains(entry.Name);
-                    bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), entry.Name), on, GUILayout.MinWidth(0));
+                    bool on = filter.ShowsCollection(entry.Name);
+                    bool now = EditorGUILayout.ToggleLeft(new GUIContent(EventCollections.Describe(entry), RowTip(current, entry)), on, GUILayout.MinWidth(0));
                     if (now != on) EventCollections.Set(filter, entry.Name, now);
                 }
                 if (grouped) EditorGUI.indentLevel--;
                 EditorGUI.indentLevel--;
             }
+        }
+
+        // A collection's row tip, with the hits of it left out of the event as exact repeats when it was read (ExactRepeats).
+        private static string RowTip(Physics.Event current, EventCollections.Entry entry)
+        {
+            string tip = EventCollections.Tip(entry);
+            int repeats = ExactRepeats.Of(current, entry.Name);
+            if (repeats == 0) return tip;
+            string said = ExactRepeats.Said(repeats) + ": hits the file holds more than once, alike bit for bit in cell, energy, place, time and particle, and in the scores and labels it relates to them; the first copy is kept and takes the others' links.";
+            return string.IsNullOrEmpty(tip) ? said : tip + "\n\n" + said;
         }
 
         // The span a quantity has in the event shown, with a little room: what a range slider runs over.

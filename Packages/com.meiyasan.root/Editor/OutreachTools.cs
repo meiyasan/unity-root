@@ -143,6 +143,7 @@ namespace RootView.EditorTools
             OutreachDisplay display = OutreachDisplay.Current;
             if (display == null || !display.On || !display.Look.Caption || !display.Look.InSceneView) return;
             if (UnityEngine.Event.current.type != EventType.Repaint) return;
+            if (SceneViewVisibility.HiddenFrom(sceneView.camera, display.gameObject)) return; // the eye hides the detector here: no caption over it
             Handles.BeginGUI();
             Rect area = sceneView.position;
             OutreachDisplay.DrawCaption(new Rect(0, 0, area.width, area.height), Mathf.Max(0.5f, area.height / 1080f), display.Look);
@@ -246,7 +247,7 @@ namespace RootView.EditorTools
             look.TowersInside = EditorGUILayout.Toggle(new GUIContent("Inside calorimeter", "Each tower stops where it leaves the calorimeter it starts in, as the detector description says (the magnets file, " + Where.ViewerField + "). Off: as long as its energy says (metres per GeV), however far that reaches."), look.TowersInside);
             using (new EditorGUI.DisabledScope(!look.Towers))
             {
-                look.TowerColour = EditorGUILayout.ColorField("Colour", look.TowerColour);
+                look.TowerColour = EditorGUILayout.ColorField(new GUIContent("Colour", "The towers' colour with the stages not told apart by colour (Stage colours off, " + Where.ViewerStyle + "). With them, a tower is in the legend's colours, darker: a reconstructed hit's judgement (good, ambiguous, wrong…), a segmentation's colours, the simulation's, the background's; grey and faint under the highlight. Its opacity is every tower's."), look.TowerColour);
                 look.TowerMetresPerGeV = EditorGUILayout.FloatField(new GUIContent("Metres per GeV", "How long a tower is for the energy in it."), look.TowerMetresPerGeV);
                 look.TowerMinimumGeV = EditorGUILayout.FloatField(new GUIContent("Threshold (GeV)", "The least energy a cell has to be drawn."), look.TowerMinimumGeV);
                 look.Calorimeters = EditorGUILayout.TextField(new GUIContent("Calorimeters", "By name. Which collections are a calorimeter's (towers, not green points) is read off the detector's description: a collection whose hits lie in a part it calls a calorimeter. These names, separated by commas, decide only where that cannot — no description, or hits in no part."), look.Calorimeters);

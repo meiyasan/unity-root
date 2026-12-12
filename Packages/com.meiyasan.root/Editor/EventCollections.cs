@@ -10,7 +10,11 @@ namespace RootView.EditorTools
     /// <summary>The player bar's menu of the event's collections: <see cref="EventCollections"/> as a <see cref="GenericMenu"/>.</summary>
     public static class CollectionMenu
     {
-        /// <summary>A menu of the collections, grouped by part, each a tick; a part's own line switches the whole part, "only" keeps it alone.</summary>
+        /// <summary>
+        /// A menu of the collections, grouped by part, each a tick; a part's own line switches the whole part, "only" keeps it
+        /// alone. A step of the reconstruction or a repeat of another collection (<see cref="CollectionRoles"/>) is said so, and
+        /// off until ticked; "All on" ticks those too, in every event, and "All off" puts them back off at first.
+        /// </summary>
         public static GenericMenu Of(Event e, EventFilter filter)
         {
             var menu = new GenericMenu();
@@ -26,8 +30,8 @@ namespace RootView.EditorTools
                 SceneView.RepaintAll();
                 UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             }
-            menu.AddItem(new GUIContent("All on"), false, () => { filter.HiddenCollections.Clear(); Changed(); });
-            menu.AddItem(new GUIContent("All off"), false, () => { foreach (EventCollections.Group g in groups) EventCollections.Set(filter, g, false); Changed(); });
+            menu.AddItem(new GUIContent("All on"), false, () => { EventCollections.AllOn(filter); Changed(); });
+            menu.AddItem(new GUIContent("All off"), false, () => { EventCollections.AllOff(filter, groups); Changed(); });
             menu.AddSeparator(string.Empty);
             foreach (EventCollections.Group group in groups)
             {
@@ -42,8 +46,9 @@ namespace RootView.EditorTools
                 foreach (EventCollections.Entry entry in group.Entries)
                 {
                     string name = entry.Name;
-                    bool on = !filter.HiddenCollections.Contains(name);
-                    menu.AddItem(new GUIContent(part + "/" + EventCollections.Describe(entry).Replace("   ", "   (") + ")"), on, () => { EventCollections.Set(filter, name, !on); Changed(); });
+                    bool on = filter.ShowsCollection(name);
+                    string role = entry.Role == CollectionRole.Own ? string.Empty : " (" + EventCollections.RoleWords(entry.Role) + ")";
+                    menu.AddItem(new GUIContent(part + "/" + name + "   (" + EventCollections.Counted(entry) + ")" + role), on, () => { EventCollections.Set(filter, name, !on); Changed(); });
                 }
             }
             return menu;

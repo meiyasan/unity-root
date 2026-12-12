@@ -160,7 +160,8 @@ namespace RootView.EditorTools
         }
 
         // True while what is selected is still drawn. The towers and cones are made again whenever
-        // the style or the filter changes: the same tower (collection and cell) or cone (its most
+        // the style or the filter changes: the same tower (collection and cell; the piece of the same
+        // colour and collision if it is still there, else the tower's first) or cone (its most
         // energetic particle) is found again in what was made, and kept.
         private static bool Current(out OutreachLayer layer)
         {
@@ -168,7 +169,9 @@ namespace RootView.EditorTools
             if (!Open || layer == null || layer != openOn || layer.Shown != openFor) return false;
             if (Tower != null && !layer.TowerRecords.Contains(Tower))
             {
-                OutreachLayer.TowerRecord same = layer.TowerRecords.Find(t => t.Collection == Tower.Collection && System.Math.Abs(t.EtaLow - Tower.EtaLow) < 1e-9 && System.Math.Abs(t.PhiLow - Tower.PhiLow) < 1e-9);
+                OutreachLayer.TowerRecord was = Tower;
+                bool SameCell(OutreachLayer.TowerRecord t) => t.Collection == was.Collection && System.Math.Abs(t.EtaLow - was.EtaLow) < 1e-9 && System.Math.Abs(t.PhiLow - was.PhiLow) < 1e-9;
+                OutreachLayer.TowerRecord same = layer.TowerRecords.Find(t => SameCell(t) && t.Says == was.Says && t.Slot == was.Slot) ?? layer.TowerRecords.Find(SameCell);
                 if (same == null) return false;
                 Tower = same;
             }
@@ -182,10 +185,12 @@ namespace RootView.EditorTools
             return true;
         }
 
-        // The tower or cone selected, outlined in the Scene view through whatever is in front of it.
+        // The tower or cone selected, outlined in the Scene view through whatever is in front of it; not in a view where
+        // the Hierarchy's eye hides the detector it is drawn on.
         private static void Outline(SceneView view)
         {
             if (UnityEngine.Event.current.type != EventType.Repaint || !Current(out OutreachLayer layer)) return;
+            if (SceneViewVisibility.HiddenFrom(view.camera, layer.gameObject)) return;
             Transform frame = layer.transform;
             using (new Handles.DrawingScope(new Color(1f, 0.9f, 0.2f, 1f), frame.localToWorldMatrix))
             {
@@ -239,10 +244,22 @@ namespace RootView.EditorTools
         private static void TowerInspector(Physics.Event shown, OutreachLayer.TowerRecord t)
         {
             HitTable hits = shown.Hits;
-            PanelStyle.Header($"Tower · {Energy(t.Energy)}", "Hits of one calorimeter collection summed in one cell of pseudorapidity and azimuth, drawn as a box pointing away from the vertex.", first: true);
+            bool pieces = t.Pieces > 1;
+            PanelStyle.Header($"Tower · {Energy(t.Energy)}" + (pieces ? $" of {Energy(t.TowerEnergy)}" : ""),
+                "Hits of one calorimeter collection summed in one cell of pseudorapidity and azimuth, drawn as a box pointing away from the vertex. Its hits drawn in several colours (the legend's, the highlight's grey), or put in several collisions, make pieces end to end, each as long as its share of the cell's energy" + (pieces ? ": this is one of them." : "."), first: true);
             Row("Cell", $"η {t.EtaLow:F2} – {t.EtaHigh:F2}    φ {t.PhiLow:F1}° – {t.PhiHigh:F1}°");
             Row("Collection", t.Collection >= 0 && t.Collection < shown.Collections.Count ? shown.Collections[t.Collection] : "?");
+            if (!string.IsNullOrEmpty(t.Says))
+                Row("Colour", t.Says + (pieces ? $", {100 * t.Energy / System.Math.Max(1e-12, t.TowerEnergy):F0} % of the tower (one of its {t.Pieces} pieces)" : ""));
+            // a simulated hit holds what the sensitive layers took of the shower: the tower stands for it over the sampling fraction
+            if (System.Math.Abs(t.SamplingFraction - 1) > 1e-9)
+                Row("Energy", $"{Energy(t.Deposited)} deposited, {Energy(t.Energy)} at the sampling fraction {t.SamplingFraction:G3}");
             Row("Hits", $"{t.Hits.Count:N0}, from {t.Time:F1} ns");
+            // simulated hits read out in a coarser cell (a fibre read at its ends) stand where the reconstruction placed that cell
+            if (t.AtReadout > 0)
+                Row("Placed", (t.AtReadout == t.Hits.Count ? "all of them" : $"{t.AtReadout:N0} of them") + " where the reconstruction placed their readout cell");
+            // the shares below are of what the hits deposited
+            double deposited = t.Deposited > 0 ? t.Deposited : t.Energy;
             // the particles that left the energy, most first
             var byParticle = new Dictionary<int, (double Energy, int Hits)>();
             foreach (int i in t.Hits)
@@ -273,7 +290,7 @@ namespace RootView.EditorTools
                     Vec3 p = shown.Particles.Momentum[kv.Key];
                     energy = Energy(System.Math.Sqrt(p.SqrMagnitude + shown.Particles.Mass[kv.Key] * shown.Particles.Mass[kv.Key]));
                 }
-                ParticleRow(kv.Key, known ? NameOf(shown.Particles.Pdg[kv.Key]) : "no particle recorded", Energy(kv.Value), $"{100 * kv.Value / t.Energy:F1} %", energy);
+                ParticleRow(kv.Key, known ? NameOf(shown.Particles.Pdg[kv.Key]) : "no particle recorded", Energy(kv.Value), $"{100 * kv.Value / deposited:F1} %", energy);
             }
 
             var order = new List<KeyValuePair<int, (double Energy, int Hits)>>(byParticle);
@@ -284,7 +301,7 @@ namespace RootView.EditorTools
             foreach (KeyValuePair<int, (double Energy, int Hits)> kv in order)
             {
                 string name = kv.Key >= 0 && kv.Key < shown.Particles.Count ? NameOf(shown.Particles.Pdg[kv.Key]) : "no particle recorded";
-                ParticleRow(kv.Key, name, Energy(kv.Value.Energy), $"{100 * kv.Value.Energy / t.Energy:F1} %", kv.Value.Hits.ToString("N0"));
+                ParticleRow(kv.Key, name, Energy(kv.Value.Energy), $"{100 * kv.Value.Energy / deposited:F1} %", kv.Value.Hits.ToString("N0"));
             }
             EditorGUILayout.EndScrollView();
         }

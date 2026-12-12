@@ -211,8 +211,9 @@ namespace RootView.Player
                 var counter = new GUIContent(EventPlayer.Index >= 0 ? "event " + PlayControls.EventText : PlayControls.EventText);
                 GUILayout.Label(counter, small, GUILayout.Width(Mathf.Max(88f, small.CalcSize(counter).x))); // on one line, as long as it is
                 GUILayout.Space(6);
-                // at the end: stop, again, or the next event
+                // at the end: stop, again, or the next event; beside it, how long the event stays whole there first
                 EndChoice(240);
+                HoldChoice(78, false);
                 bool keep = GUILayout.Toggle(EventPlayer.KeepTime, " keep time");
                 if (keep != EventPlayer.KeepTime) EventPlayer.KeepTime = keep;
             }
@@ -411,7 +412,8 @@ namespace RootView.Player
 
         // The event's collections, grouped by the detector part their items lie in: each shown or
         // hidden, a part's line switching all of its own, "only" keeping it alone — as the Viewer's
-        // Filter section has them.
+        // Filter section has them. A step of the reconstruction or a repeat of another collection, as
+        // the experiment declares them (CollectionRoles), is said so, off until switched on, and counted off.
         private void Collections()
         {
             Physics.Event current = EventQueue.Current;
@@ -419,13 +421,13 @@ namespace RootView.Player
             if (current.IsEmpty) return;
             List<EventCollections.Group> groups = EventCollections.Groups(current, filter);
             if (groups.Count == 0) return;
-            int off = filter.HiddenCollections.Count;
-            if (!Header(ref openCollections, "Collections", off == 0 ? "all shown" : $"{off} hidden")) return;
+            int off = EventCollections.Off(current, filter);
+            if (!Header(ref openCollections, "Collections", off == 0 ? "all shown" : $"{off} off")) return;
             bool changed = false;
             using (new GUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("All on", GUILayout.Width(90))) { filter.HiddenCollections.Clear(); changed = true; }
-                if (GUILayout.Button("All off", GUILayout.Width(90))) { foreach (EventCollections.Group g in groups) EventCollections.Set(filter, g, false); changed = true; }
+                if (GUILayout.Button(new GUIContent("All on", "Every collection shown again, the steps and the repeats of the reconstruction too, in every event."), GUILayout.Width(90))) { EventCollections.AllOn(filter); changed = true; }
+                if (GUILayout.Button(new GUIContent("All off", "Every collection hidden; the steps and the repeats off at first again."), GUILayout.Width(90))) { EventCollections.AllOff(filter, groups); changed = true; }
             }
             var smallToggle = new GUIStyle(GUI.skin.toggle) { fontSize = 10 };
             collectionsScroll = GUILayout.BeginScrollView(collectionsScroll, GUILayout.Height(200));
@@ -445,8 +447,8 @@ namespace RootView.Player
                     using (new GUILayout.HorizontalScope())
                     {
                         if (grouped) GUILayout.Space(18);
-                        bool on = !filter.HiddenCollections.Contains(entry.Name);
-                        bool now = GUILayout.Toggle(on, " " + EventCollections.Describe(entry), smallToggle);
+                        bool on = filter.ShowsCollection(entry.Name);
+                        bool now = GUILayout.Toggle(on, new GUIContent(" " + EventCollections.Describe(entry), EventCollections.Tip(entry)), smallToggle);
                         if (now != on) { EventCollections.Set(filter, entry.Name, now); changed = true; }
                     }
             }
@@ -625,6 +627,11 @@ namespace RootView.Player
             EndChoice(330);
             using (new GUILayout.HorizontalScope())
             {
+                GUILayout.Label(new GUIContent("hold", EventPlayer.HoldTip), small, GUILayout.Width(40));
+                HoldChoice(286, true);
+            }
+            using (new GUILayout.HorizontalScope())
+            {
                 GUILayout.Label("time", small, GUILayout.Width(40));
                 float clock = (float)EventQueue.Clock;
                 float moved = GUILayout.HorizontalSlider(clock, (float)current.TimeMin, (float)current.TimeMax, GUILayout.Width(190));
@@ -672,6 +679,23 @@ namespace RootView.Player
             if (changed) EventFilter.NotifyChanged();
             using (new GUILayout.HorizontalScope())
             {
+                // What was merged into the event from other sources (the editor's Show and Highlight > Background): drawn or
+                // left out, highlighted or not; for an event that holds known background, else greyed.
+                bool merged = StageColours.HasBackground(current), was = GUI.enabled;
+                GUI.enabled = was && merged;
+                GUILayout.Label(new GUIContent("bkgd", merged ? "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions)" : StageColours.NoBackgroundTip), small, GUILayout.Width(40));
+                bool shown = GUILayout.Toggle(StageColours.ShowBackground, new GUIContent(" shown", "Drawn: its tracks, its hits, what was reconstructed of it alone"), GUILayout.Width(70));
+                if (shown != StageColours.ShowBackground) StageColours.ShowBackground = shown;
+                bool lit = GUILayout.Toggle(StageColours.HighlightBackground, new GUIContent(" highlighted", "In its own colour, everything else grey and faint; off, each event by its latest stage"), GUILayout.Width(110));
+                if (lit != StageColours.HighlightBackground)
+                {
+                    if (lit) StageColours.HighlightBackground = true;
+                    else StageColours.Highlight = Stage.Reconstruction; // let go: each event by its latest stage, the default
+                }
+                GUI.enabled = was;
+            }
+            using (new GUILayout.HorizontalScope())
+            {
                 // The momentum below which particles are left out: the filter's range on p (in play its lower end alone).
                 GUILayout.Label("p above", small, GUILayout.Width(40));
                 float least = PlayControls.MomentumAbove;
@@ -688,6 +712,27 @@ namespace RootView.Player
             for (int i = 0; i < choices.Length; i++) choices[i] = new GUIContent(PlayControls.EndNames[i], PlayControls.EndTips[i]);
             int end = GUILayout.Toolbar((int)PlayControls.EndChoice, choices, GUILayout.Width(width));
             if (end != (int)PlayControls.EndChoice) PlayControls.EndChoice = (EventPlayer.EndAction)end;
+        }
+
+        // How long the event stays whole at its end before it begins again or the next one does: a button that goes round
+        // the choices (the bar), or the choices in a row (the panel). For Loop and Next (Stop holds the event there for
+        // good); kept for next time.
+        private void HoldChoice(float width, bool row)
+        {
+            bool was = GUI.enabled;
+            GUI.enabled = was && PlayControls.EndChoice != EventPlayer.EndAction.Stop;
+            if (!row)
+            {
+                if (GUILayout.Button(new GUIContent(PlayControls.HoldButtonText, EventPlayer.HoldTip), GUILayout.Width(width))) PlayControls.NextHold();
+            }
+            else
+            {
+                var choices = new GUIContent[EventPlayer.HoldChoices.Length];
+                for (int i = 0; i < choices.Length; i++) choices[i] = new GUIContent(EventPlayer.HoldText(EventPlayer.HoldChoices[i]), EventPlayer.HoldTip);
+                int at = EventPlayer.HoldChoiceIndex, chosen = GUILayout.Toolbar(at, choices, GUILayout.Width(width));
+                if (chosen != at) PlayControls.HoldChoice = EventPlayer.HoldChoices[chosen];
+            }
+            GUI.enabled = was;
         }
 
         // One line: a switch, a name, and the line's one setting. True if either was changed.

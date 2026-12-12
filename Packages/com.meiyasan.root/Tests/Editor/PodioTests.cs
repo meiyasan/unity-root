@@ -192,7 +192,7 @@ namespace RootView.Tests
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
             List<Event> events = ReadAll(TreeSample, out _, "--bz", "2");
-            Assert.That(events.Count, Is.EqualTo(3));
+            Assert.That(events.Count, Is.EqualTo(4));
             Event e = events[0];
             Assert.That(e.Particles.Count, Is.EqualTo(2));
             Assert.That(e.Particles.Parent[1], Is.EqualTo(0), "the photon's parent, through MCParticles' own relation");
@@ -263,6 +263,113 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void ARawHitsLinksNameItsHitsCollisionAndTheReconstructionIsOfWhatItIsMadeOf()
+        {
+            Toolchain.AskBridgeAgain();
+            Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
+            Assume.That(Toolchain.BridgeHas("podioOneEndedLinks") && Toolchain.BridgeHas("podioRelationLinks") && Toolchain.BridgeHas("podioSegmentLinks"),
+                "this bridge keeps no link of one item, reads no relation as a link, or gives a track drawn by its segments none of its links");
+            string why = MakeSamples();
+            Assume.That(why, Is.Null, why);
+            var files = new List<string> { TreeSample };
+            if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
+            VerdictLayout layout = Verdict.Layout;
+            GeneratorStatusCode code = Truth.Code;
+            try
+            {
+                // the scheme the sample's statuses and weights are written in; no segmentation
+                Verdict.Layout = null;
+                Truth.Code = new GeneratorStatusCode
+                {
+                    ClassStep = 1000, FirstClassAt = 10000, BandStep = 1000, SlotStep = 1000000,
+                    ClassNames = new[] { "background", "first", "second" }, BandNames = new[] { "noise", "beam gas" },
+                };
+                foreach (string file in files)
+                {
+                    // entry 3: a frame of two collisions, whose raw hits and simulated hits the file does not hold; each track drawn
+                    // by a segment that follows it, the first by a projection of one point too
+                    Event e = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--statuses")[3];
+                    Assert.That(reply.Value<long>("linksOneEnded"), Is.EqualTo(6), file + ": each raw hit's link to a simulated hit, kept by the hit that stands for the raw hit");
+                    Assert.That(reply.Value<long>("linksOfRelations"), Is.EqualTo(17), file + ": what the particles and tracks of entries 2 and 3 are made of, entry 3's tracks' carried by what draws them too");
+                    Assert.That(reply.Value<long>("linksUnresolved"), Is.Zero, file);
+                    int oneEnded = 0;
+                    for (int k = 0; k < e.Links.Count; k++)
+                    {
+                        if (e.Links.To[k].IsValid) continue;
+                        oneEnded++;
+                        Assert.That(e.CollectionName(ItemKind.Link, k), Is.EqualTo("TrackerRawHitLinks"), file);
+                        Assert.That(TruthLinks.IsTruthLink(e, k), Is.False, file + ": a link of one item is no truth link");
+                    }
+                    Assert.That(oneEnded, Is.EqualTo(6), file);
+
+                    FrameCollisions f = FrameCollisions.Of(e);
+                    Assert.That(f.Collisions.Count, Is.EqualTo(2), file);
+                    Assert.That((f.Collisions[0].Process, f.Collisions[1].Process), Is.EqualTo(("first", "second")), file);
+                    int[] hit = Places(e, ItemKind.Hit, "TrackerHits", 6), particle = Places(e, ItemKind.Particle, "ReconstructedParticles", 4);
+                    var of = new int[6];
+                    for (int i = 0; i < 6; i++) of[i] = f.CollisionOf(ItemKind.Hit, hit[i]);
+                    Assert.That(of, Is.EqualTo(new[] { 1, 1, 2, 0, 0, 0 }), file + ": the first collision's two, the second's, one of both (of none), the background's, one with no link");
+                    Assert.That(f.SharedHits, Is.EqualTo(1), file);
+                    Assert.That(f.CollisionOf(ItemKind.Particle, particle[0]), Is.EqualTo(1), file + ": through its track and the track's measurements to the first collision's hits");
+                    Assert.That(f.CollisionOf(ItemKind.Particle, particle[1]), Is.EqualTo(2), file);
+                    Assert.That(f.CollisionOf(ItemKind.Particle, particle[2]), Is.EqualTo(2), file + ": its link's weight names it");
+                    Assert.That(f.CollisionOf(ItemKind.Particle, particle[3]), Is.EqualTo(0), file + ": nothing links it");
+
+                    // a track drawn by its segments: those that draw it carry the links of the track they stand for (its truth link
+                    // to a particle, its relations) and are of its collision, whatever the order of their collections in the file
+                    // (the projection's comes first); a segment that draws nothing carries none, and is not judged
+                    int Track(string collection, int id)
+                    {
+                        for (int t = 0; t < e.Tracks.Count; t++)
+                            if (e.CollectionName(ItemKind.Track, t) == collection && e.Tracks.Id[t] == id) return t;
+                        Assert.Fail(file + ": no track " + id + " in " + collection);
+                        return -1;
+                    }
+                    int first = Track("Tracks", 0), second = Track("Tracks", 1), ofSecond = Track("TrackSegments", 1), empty = Track("TrackSegments", 2);
+                    int[] drawing = { Track("TrackSegments", 0), Track("TrackProjections", 0) };
+                    Assert.That((e.Tracks.PointCount[first], e.Tracks.PointCount[drawing[0]], e.Tracks.PointCount[drawing[1]], e.Tracks.PointCount[ofSecond], e.Tracks.PointCount[empty]),
+                        Is.EqualTo((0, 3, 1, 3, 0)), file + ": each track drawn by its segment of three points");
+                    List<(ItemRef Item, double Weight)> truth = TruthLinks.Of(e, new ItemRef(ItemKind.Track, first), ItemKind.Particle);
+                    Assert.That(truth.Count, Is.EqualTo(1), file + ": the first track's link to the first particle");
+                    Assert.That(truth[0].Weight, Is.EqualTo(0.875).Within(1e-6), file);
+                    foreach (int t in drawing)
+                    {
+                        string which = file + ": " + e.CollectionName(ItemKind.Track, t);
+                        Assert.That(TruthLinks.Of(e, new ItemRef(ItemKind.Track, t), ItemKind.Particle), Is.EqualTo(truth), which + " carries the truth link of the track it draws");
+                        Assert.That(f.CollisionOf(ItemKind.Track, t), Is.EqualTo(f.CollisionOf(ItemKind.Track, first)), which);
+                    }
+                    Assert.That(f.CollisionOf(ItemKind.Track, first), Is.EqualTo(1), file + ": the first track's measurements are the first collision's hits");
+                    Assert.That((f.CollisionOf(ItemKind.Track, second), f.CollisionOf(ItemKind.Track, ofSecond)), Is.EqualTo((2, 2)), file + ": the second's, the second's");
+                    Assert.That(TruthLinks.Of(e, new ItemRef(ItemKind.Track, empty)), Is.Empty, file + ": a segment that draws nothing carries nothing");
+                    RecoQuality q = RecoQuality.Compare(e);
+                    Assert.That((q.OfTrack(first), q.OfTrack(drawing[0]), q.OfTrack(drawing[1])), Is.EqualTo((Reconstructed.Good, Reconstructed.Good, Reconstructed.Good)), file);
+                    Assert.That(q.OfTrack(empty), Is.EqualTo(Reconstructed.Unknown), file + ": no link and nothing drawn: not judged, not a ghost");
+                    Assert.That(q.OfTrack(ofSecond), Is.EqualTo(Reconstructed.Wrong), file + ": drawn, and no link where the others of its collection have one");
+                }
+            }
+            finally
+            {
+                Verdict.Layout = layout;
+                Truth.Code = code;
+            }
+        }
+
+        // The places in an event of a collection's hits or particles, by their id in the collection.
+        private static int[] Places(Event e, ItemKind kind, string collection, int count)
+        {
+            var at = new int[count];
+            int found = 0, items = kind == ItemKind.Hit ? e.Hits.Count : e.Particles.Count;
+            for (int i = 0; i < items; i++)
+            {
+                if (e.CollectionName(kind, i) != collection) continue;
+                at[kind == ItemKind.Hit ? e.Hits.Id[i] : e.Particles.Id[i]] = i;
+                found++;
+            }
+            Assert.That(found, Is.EqualTo(count), collection);
+            return at;
+        }
+
+        [Test]
         public void TheParticlesOfSourcesMergedIntoAnEventAreToldApartByTheirStatus()
         {
             Toolchain.AskBridgeAgain();
@@ -274,7 +381,8 @@ namespace RootView.Tests
             if (Toolchain.BridgeHas("rntuple")) files.Add(NTupleSample);
             foreach (string file in files)
             {
-                Event e = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--source-step", "1000")[1];
+                List<Event> read = ReadAll(file, out Newtonsoft.Json.Linq.JObject reply, "--source-step", "1000");
+                Event e = read[1];
                 ParticleTable p = e.Particles;
                 Assert.That(p.Count, Is.EqualTo(7), file);
                 for (int i = 0; i < 3; i++) Assert.That(p.Source[i], Is.EqualTo(0), file + ": the event's own");
@@ -283,7 +391,7 @@ namespace RootView.Tests
                 Assert.That((p.Source[5], p.Stage[5], p.Status[5]), Is.EqualTo(((byte)2, Stage.Generator, ParticleStatus.Primary)), file + ": 2001, source 2");
                 Assert.That((p.Source[6], p.Stage[6], p.Parent[6]), Is.EqualTo(((byte)2, Stage.Simulation, 5)), file + ": what source 2's photon made is source 2's too");
                 Assert.That(e.BackgroundParticles, Is.EqualTo(4), file);
-                Assert.That(reply.Value<long>("background"), Is.EqualTo(4), file + ": counted in the reply");
+                Assert.That(reply.Value<long>("background"), Is.EqualTo(read.Sum(one => (long)one.BackgroundParticles)), file + ": counted in the reply, over every entry read");
 
                 // without the step, every particle is the event's own, read as before
                 e = ReadAll(file, out reply)[1];
@@ -431,18 +539,20 @@ namespace RootView.Tests
             Assume.That(Toolchain.BridgeIsBuilt, "the bridge to ROOT is not built");
             string why = MakeSamples();
             Assume.That(why, Is.Null, why);
-            // Nothing knows myexp::WireHitData: the file says so, and the hit is left alone.
+            // Nothing knows myexp::WireHitData: the file says so, and the hit is left alone (so are the measurements, which
+            // nothing draws: what a track is made of is read through them).
             BridgeResult held = Toolchain.RunBridge("podio", TreeSample);
             Assert.That(held.Ok, held.Error);
-            Assert.That(held.Json["unknownTypes"].Values<string>(), Is.EquivalentTo(new[] { "myexp::WireHitData" }));
+            Assert.That(held.Json["unknownTypes"].Values<string>(), Is.EquivalentTo(new[] { "edm4eic::Measurement2DData", "myexp::WireHitData" }));
             Assert.That(held.Json["typesFiles"].Values<string>().Count(), Is.EqualTo(1), "the table installed beside the bridge");
             Assert.That(ReadAll(TreeSample, out _)[0].Hits.Count, Is.EqualTo(2));
 
-            // A types file says it has a simulated tracker hit's fields: read as one, its particle resolved.
+            // A types file says it has a simulated tracker hit's fields: read as one, its particle resolved (and that the
+            // measurements are left alone: nothing is unknown then).
             string types = Path.Combine(Path.GetTempPath(), "rootview-podio-types-test.json");
             try
             {
-                File.WriteAllText(types, "{ \"types\": { \"myexp::WireHitData\": \"simTrackerHits\" } }");
+                File.WriteAllText(types, "{ \"types\": { \"myexp::WireHitData\": \"simTrackerHits\", \"edm4eic::Measurement2DData\": \"other\" } }");
                 BridgeResult again = Toolchain.RunBridge("podio", TreeSample, "--types", types);
                 Assert.That(again.Ok, again.Error);
                 Assert.That(again.Json["unknownTypes"].Values<string>(), Is.Empty);

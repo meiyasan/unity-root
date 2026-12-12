@@ -200,13 +200,14 @@ namespace RootView.Player
         };
 
         /// <summary>
-        /// The end choice kept from a session before, put back. In the editor the session of the
-        /// editor's own windows already keeps it (what is chosen there is what plays): only a built
-        /// player takes it from here.
+        /// The end choice and the grace time kept from a session before, put back. In the editor the
+        /// session of the editor's own windows already keeps them (what is chosen there is what plays):
+        /// only a built player takes them from here.
         /// </summary>
         public static void RecallEndChoice()
         {
 #if !UNITY_EDITOR
+            if (PlayerPrefs.HasKey(HoldKey)) EventPlayer.HoldSeconds = Mathf.Max(0f, PlayerPrefs.GetFloat(HoldKey));
             if (!PlayerPrefs.HasKey(EndKey)) return;
             int kept = PlayerPrefs.GetInt(EndKey);
             if (kept >= 0 && kept <= (int)EventPlayer.EndAction.Next) EventPlayer.AtTheEnd = (EventPlayer.EndAction)kept;
@@ -218,6 +219,37 @@ namespace RootView.Player
 
         /// <summary>The end choice as kept for next time (-1: none kept).</summary>
         public static int KeptEndChoice => PlayerPrefs.GetInt(EndKey, -1);
+
+        // ---- the grace time at the end of an event, kept between sessions ---------------------
+
+        private const string HoldKey = "RootView.Play.HoldSeconds";
+
+        /// <summary>
+        /// How long an event that has played to its end stays there, whole, before it begins again or
+        /// the next one does (<see cref="EventPlayer.HoldSeconds"/>), seconds; 0: at once. Chosen here,
+        /// it is kept for the next session (<see cref="RecallEndChoice"/>).
+        /// </summary>
+        public static double HoldChoice
+        {
+            get => EventPlayer.HoldSeconds;
+            set
+            {
+                EventPlayer.HoldSeconds = value;
+                PlayerPrefs.SetFloat(HoldKey, (float)EventPlayer.HoldSeconds);
+            }
+        }
+
+        /// <summary>The next of the grace times offered (<see cref="EventPlayer.HoldChoices"/>), after the longest none: what a button that goes round them does.</summary>
+        public static void NextHold() => HoldChoice = EventPlayer.HoldChoices[(EventPlayer.HoldChoiceIndex + 1) % EventPlayer.HoldChoices.Length];
+
+        /// <summary>The grace time in words for a button of the bar: "Hold 3 s", "No hold".</summary>
+        public static string HoldButtonText => EventPlayer.HoldSeconds > 0 ? "Hold " + EventPlayer.HoldText(EventPlayer.HoldSeconds) : "No hold";
+
+        /// <summary>The grace time kept for next time, as it is now (however it was chosen).</summary>
+        public static void KeepHoldChoice() => PlayerPrefs.SetFloat(HoldKey, (float)EventPlayer.HoldSeconds);
+
+        /// <summary>The grace time as kept for next time, seconds (-1: none kept).</summary>
+        public static float KeptHoldChoice => PlayerPrefs.GetFloat(HoldKey, -1f);
 
         // ---- the filter --------------------------------------------------------------------------
 

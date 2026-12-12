@@ -49,6 +49,13 @@ namespace RootView.Physics
         /// theory's path beside Geant4's.
         /// </summary>
         public bool GeneratorOnlyWhereNotSimulated = true;
+
+        /// <summary>
+        /// The stage the display highlights (the rendering's highlight, kept here for the filter; null: none). Where it is
+        /// the generator, the generator's own paths are what is asked to be seen: they are drawn whatever
+        /// <see cref="GeneratorOnlyWhereNotSimulated"/> says.
+        /// </summary>
+        public static Stage? StageHighlighted = Stage.Reconstruction;
         /// <summary>PDG codes switched off, signs included.</summary>
         public List<int> HiddenPdg = new List<int>();
 
@@ -58,6 +65,18 @@ namespace RootView.Physics
         /// is called is the file's business.
         /// </summary>
         public List<string> HiddenCollections = new List<string>();
+        /// <summary>
+        /// Collections of a step of the reconstruction or that repeat what another holds, as the experiment declares them
+        /// (<see cref="CollectionRoles"/>), switched on: such a collection is off at first, and stays on once switched on
+        /// (unless switched off again, <see cref="HiddenCollections"/>). Names, as there.
+        /// </summary>
+        public List<string> ShownCollections = new List<string>();
+        /// <summary>
+        /// Every collection of a step or a repeat switched on at once (the lists' "All on"), in every event, those of an
+        /// event shown later too, which no list held then; one switched off afterwards by its name stays off
+        /// (<see cref="HiddenCollections"/>). "All off" puts them back off at first.
+        /// </summary>
+        public bool StepsAndRepeatsOn;
         public List<QuantityRange> Ranges = new List<QuantityRange>
         {
             new QuantityRange("p", 0, 20), new QuantityRange("pT", 0, 20), new QuantityRange("eta", -4, 4),
@@ -85,6 +104,14 @@ namespace RootView.Physics
         /// the collision about the moment it happens. 0: the collision whole, as long as what belongs to it.
         /// </summary>
         public double CollisionHalfWidth;
+        /// <summary>
+        /// For an event with nothing to say when its collision happens (a list of its collisions that names none; without a
+        /// list, no own primary: a gun's, a file without its truth; or several collisions the file prefers none of): the span
+        /// of time, ns, whose start is taken for its impact where its hits (with none, the points of its paths) are densest
+        /// (<see cref="ImpactTime"/>). Where to look first, a choice of the display: it says nothing of which collision
+        /// anything belongs to. What was placed at the impact moves with it.
+        /// </summary>
+        public double ImpactSpanNs = FrameCollisions.BusiestSpanNs;
 
         // the collision chosen among those of an event (FrameCollisions.Collisions: 1, 2, 3…), and the event: a choice for that
         // event alone, as a collision's number says nothing of another's
@@ -105,18 +132,47 @@ namespace RootView.Physics
             }
         }
 
-        /// <summary>True if nothing is filtered out.</summary>
-        public bool IsOpen
+        /// <summary>
+        /// True if nothing is filtered out, of any event: while the experiment declares roles (<see cref="CollectionRoles"/>),
+        /// a collection of a step or a repeat may be off at first, which only an event says (<see cref="IsOpenFor"/>).
+        /// </summary>
+        public bool IsOpen => IsOpenFor(null);
+
+        /// <summary>
+        /// True if nothing of an event is filtered out: as <see cref="IsOpen"/>, its collections of a step or a repeat
+        /// switched on, and none of its generator's primaries drawn by its simulation alone (<see cref="TakesOverIn"/>).
+        /// Null: of any event.
+        /// </summary>
+        public bool IsOpenFor(Event e)
         {
-            get
-            {
-                if (!Positive || !Negative || !Neutral || !Generator || !Simulation || !Reconstruction || PrimariesOnly) return false;
-                if (HiddenPdg.Count > 0 || HiddenCollections.Count > 0 || !string.IsNullOrWhiteSpace(Selection) || TimeWindow || ChosenEvent != null) return false;
-                foreach (QuantityRange range in Ranges)
-                    if (range != null && range.On) return false;
-                return true;
-            }
+            if (!Positive || !Negative || !Neutral || !Generator || !Simulation || !Reconstruction || PrimariesOnly) return false;
+            if (HiddenPdg.Count > 0 || !CollectionsOpenFor(e) || !string.IsNullOrWhiteSpace(Selection) || TimeWindow || ChosenEvent != null) return false;
+            foreach (QuantityRange range in Ranges)
+                if (range != null && range.On) return false;
+            return !TakesOverIn(e);
         }
+
+        /// <summary>
+        /// True if the simulation takes over from the generator in an event (<see cref="GeneratorOnlyWhereNotSimulated"/>,
+        /// the generator not highlighted): a primary of its generator was simulated, and is drawn only as the simulation
+        /// transported it. A filter that leaves nothing else out still leaves that path out, so what draws or counts the
+        /// event filters it (<see cref="IsOpenFor"/>); whether anything is left out (<see cref="IsOpen"/>,
+        /// <see cref="LeavesNothingOut"/>) is not changed by it: one path each is how an event is shown, not a cut.
+        /// </summary>
+        public bool TakesOverIn(Event e)
+        {
+            if (e == null || !GeneratorOnlyWhereNotSimulated || !Simulation || StageHighlighted == Stage.Generator) return false;
+            KnowSimulated(e);
+            return anySimulated;
+        }
+
+        /// <summary>
+        /// True if nothing is left out but what the experiment leaves off at first: a collection of a step or a repeat
+        /// (<see cref="CollectionRoles"/>) not switched on is not counted, one switched off by its name is
+        /// (<see cref="HiddenCollections"/>). What says whether anything is left out (the band, Show all) asks this; what
+        /// draws or counts asks <see cref="IsOpenFor"/>.
+        /// </summary>
+        public bool LeavesNothingOut => IsOpenFor(Event.Empty);
 
         private void Compile()
         {
@@ -169,15 +225,16 @@ namespace RootView.Physics
         }
 
         /// <summary>
-        /// When an event's collision happens, ns: when its own primaries start (<see cref="FrameCollisions.IsOwnPrimary"/>) —
-        /// the simulation's; in an event with background merged into it, the generator's too, whatever the background's do —
-        /// never what a reconstruction made of it, whose particles hold no time of their own. Of a frame of several
-        /// collisions, the candidate's: with a segmentation, the start of the true collision matched to the reconstruction's
-        /// collision that holds the most hits; else the first that enough of the hits of its collisions follow
-        /// (<see cref="CollisionTimes"/>: from 5 ns before to 25 ns after it, at least <see cref="FrameCollisions.LeastHits"/>
-        /// and a tenth of the busiest start's); else the first. Without an own primary, where its hits (or, without hits,
-        /// its track points) are densest: the start of the 100 ns that hold the most of them; else its first item. Worked
-        /// out once for the event (<see cref="FrameCollisions"/>).
+        /// When an event's collision happens, ns, as its file says it (<see cref="FrameCollisions.Impact"/>). Of a frame whose
+        /// file lists its collisions (<see cref="VerdictLayout.CollisionsCollection"/>), the time it lists for the candidate's:
+        /// with a segmentation, the true collision matched to the reconstruction's collision that holds the most hits; else
+        /// the true collision the file names the most hits of (none on a tie); else the only one listed. Without a list, when
+        /// its own primaries start (<see cref="FrameCollisions.IsOwnPrimary"/>) — the simulation's; in an event with
+        /// background merged into it, the generator's too, whatever the background's do — never what a reconstruction made of
+        /// it, whose particles hold no time of their own; of a frame of several collisions, chosen as above. With nothing to
+        /// say it (a list that names none, several collisions the file prefers none of: no rule of time picks one), where its
+        /// hits (with none, the points of its paths) are densest: the start of the span of <see cref="ImpactSpanNs"/> (the
+        /// filter in use's) that holds the most of them; else its first item. Worked out once for the event.
         /// </summary>
         public static double ImpactTime(Event e)
         {
@@ -262,15 +319,16 @@ namespace RootView.Physics
 
         /// <summary>
         /// Whether an item of an event belongs to another collision than the one chosen (<see cref="ChooseCollision"/>): it is
-        /// left out. False with no collision chosen, and for what belongs to none that can be said (the background, the
-        /// detector's noise, what the reconstruction rejected or did not score, what nothing links to a collision).
+        /// left out (<see cref="FrameCollisions.LeftOutUnder"/>). False with no collision chosen, for what belongs to none that
+        /// can be said (the background, the detector's noise, what the reconstruction rejected or did not score, what nothing
+        /// links to a collision, what the file ties to several), and for what belongs to a true collision the chosen one is
+        /// matched to with another.
         /// </summary>
         public bool OfAnotherCollision(Event source, ItemKind kind, int index)
         {
             int chosen = CollisionOf(source);
             if (chosen < 1) return false;
-            int of = FrameCollisions.Of(source).CollisionOf(kind, index);
-            return of != 0 && of != chosen;
+            return FrameCollisions.Of(source).LeftOutUnder(chosen, kind, index);
         }
 
         /// <summary>The centre of the time window for an event, ns: the collision chosen's time, the impact, or the time given.</summary>
@@ -360,9 +418,39 @@ namespace RootView.Physics
 
         private bool PassesCharge(double charge) => charge > 0 ? Positive : charge < 0 ? Negative : Neutral;
 
-        /// <summary>True unless the item's collection is switched off.</summary>
-        public bool PassesCollection(Event source, ItemKind kind, int index) =>
-            HiddenCollections.Count == 0 || !HiddenCollections.Contains(source.CollectionName(kind, index));
+        /// <summary>
+        /// True unless the item's collection is switched off: by its name (<see cref="HiddenCollections"/>), or, a step of
+        /// the reconstruction or a repeat of what another collection holds (<see cref="CollectionRoles"/>), off at first
+        /// and not switched on (<see cref="ShownCollections"/>, <see cref="StepsAndRepeatsOn"/>).
+        /// </summary>
+        public bool PassesCollection(Event source, ItemKind kind, int index)
+        {
+            if (HiddenCollections.Count > 0 && HiddenCollections.Contains(source.CollectionName(kind, index))) return false;
+            if (!CollectionRoles.Declared || StepsAndRepeatsOn) return true;
+            int of = source.Table(kind).Collection[index];
+            return CollectionRoles.In(source)[of] == CollectionRole.Own || (ShownCollections != null && ShownCollections.Contains(source.Collections[of]));
+        }
+
+        /// <summary>
+        /// True unless a collection, by its name, is switched off: hidden (<see cref="HiddenCollections"/>), or of a step or a
+        /// repeat (<see cref="CollectionRoles"/>) and not switched on (<see cref="ShownCollections"/>, <see cref="StepsAndRepeatsOn"/>).
+        /// </summary>
+        public bool ShowsCollection(string collection) =>
+            !HiddenCollections.Contains(collection)
+            && (StepsAndRepeatsOn || !CollectionRoles.OffAtFirst(collection) || (ShownCollections != null && ShownCollections.Contains(collection)));
+
+        // Whether no collection is switched off: none by its name, none of a step or a repeat left off — of the event given;
+        // of any event (null), none then while the experiment declares roles, unless every one of them is switched on.
+        private bool CollectionsOpenFor(Event e)
+        {
+            if (HiddenCollections.Count > 0) return false;
+            if (!CollectionRoles.Declared || StepsAndRepeatsOn) return true;
+            if (e == null) return false;
+            IReadOnlyList<CollectionRole> roles = CollectionRoles.In(e);
+            for (int c = 0; c < roles.Count; c++)
+                if (roles[c] != CollectionRole.Own && (ShownCollections == null || !ShownCollections.Contains(e.Collections[c]))) return false;
+            return true;
+        }
 
         /// <summary>True if a particle of an event is to be shown.</summary>
         public bool PassesParticle(Event source, int index)
@@ -375,7 +463,7 @@ namespace RootView.Physics
             if (!PassesCollection(source, ItemKind.Particle, index)) return false;
             if (!PassesTime(source, particles.Time[index]) || OfAnotherCollision(source, ItemKind.Particle, index)) return false;
             if (!PassesRanges(source, ItemKind.Particle, index)) return false;
-            if (GeneratorOnlyWhereNotSimulated && Simulation && particles.Stage[index] == Stage.Generator && particles.Status[index] == ParticleStatus.Primary && WasSimulated(source, index)) return false;
+            if (GeneratorOnlyWhereNotSimulated && Simulation && StageHighlighted != Stage.Generator && particles.Stage[index] == Stage.Generator && particles.Status[index] == ParticleStatus.Primary && WasSimulated(source, index)) return false;
             Compile();
             return forParticles == null || forParticles.Passes(source, index);
         }

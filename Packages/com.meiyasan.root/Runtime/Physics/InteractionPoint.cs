@@ -12,10 +12,14 @@ namespace RootView.Physics
         /// <summary>
         /// Where an event's collision happens, in the detector's frame (cm): the vertex of the own primary its impact is
         /// the start of (<see cref="FrameCollisions.ImpactPrimary"/>: of a frame of several collisions, the candidate's,
-        /// <see cref="EventFilter.ImpactTime"/>); else of its earliest primary, or of its earliest particle of any kind if
-        /// none is marked primary, one that is not the reconstruction's before one that is at the same time (a
-        /// reconstruction placed at the impact has no vertex of its own to give). What was merged into the event from
-        /// another source (background) is not its primary. False for an event without particles, which has no such point.
+        /// <see cref="EventFilter.ImpactTime"/>); else, for an event with no collision's start at all (no list of its
+        /// collisions, no own primary with a time), of its earliest primary, or of its earliest particle of any kind if none
+        /// is marked primary, one that is not the reconstruction's before one that is at the same time (a reconstruction
+        /// placed at the impact has no vertex of its own to give). What was merged into the event from another source
+        /// (background) is not its primary. False for an event without particles; for one whose impact is the start of a
+        /// collision the file holds no primary of (a collision a frame lists, whose particles the event does not hold); and
+        /// for one whose impact is no start's though its file says its collisions (a list that names none, several starts it
+        /// prefers none of): no other collision's vertex stands for it.
         /// </summary>
         public static bool TryFind(Event source, out Vec3 point)
         {
@@ -23,12 +27,14 @@ namespace RootView.Physics
             if (source == null) return false;
             ParticleTable particles = source.Particles;
             if (particles.Count == 0) return false;
-            int own = FrameCollisions.Of(source).ImpactPrimary;
+            FrameCollisions collisions = FrameCollisions.Of(source);
+            int own = collisions.ImpactPrimary;
             if (own >= 0 && own < particles.Count)
             {
                 point = particles.Vertex[own];
                 return true;
             }
+            if (collisions.ImpactStart >= 0 || collisions.Starts.Count > 0 || collisions.Listed != null) return false;
             int found = -1;
             bool foundPrimary = false;
             for (int i = 0; i < particles.Count; i++)

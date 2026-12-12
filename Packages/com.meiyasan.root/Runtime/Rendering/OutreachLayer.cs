@@ -15,7 +15,19 @@ namespace RootView.Rendering
     ///
     /// Towers: the hits of the calorimeters (collections whose name contains one of
     /// <see cref="Calorimeters"/>) summed in cells of pseudorapidity and azimuth, each cell a box at
-    /// its energy-weighted place, pointing away from the vertex, as long as its energy says. Jets:
+    /// its energy-weighted place, pointing away from the vertex, as long as its energy says — a simulated
+    /// hit's energy over its collection's sampling fraction (<see cref="CollectionRoles.SamplingFraction"/>),
+    /// so that a shower's simulated and reconstructed towers compare; never of a step of the
+    /// reconstruction or of a repeat of another collection. A simulated hit read out in a cell coarser than itself
+    /// (<see cref="CollectionRoles.ReadoutMask"/>: a fibre read at its two ends, which do not say where along it the light
+    /// was made) stands where the reconstruction placed its readout cell's hit, where it made one, so that the two towers
+    /// of a shower share their cells. With the stages told apart by colour, a tower
+    /// is in the legend's colours, darker (<see cref="StageColours.TowerShade"/>): its hits split by how
+    /// they are drawn (a reconstructed hit's judgement, a segmentation's colours, the simulation's), the
+    /// pieces end to end in the legend's order, each as long as its share; where a lit tower stands in a reference (the
+    /// other stage's tower of its cell, drawn under it: grey, or the simulation's with nothing highlighted), the reference a
+    /// little wider and the lit one's colour see-through enough over a solid detector to show where the reference ends
+    /// (<see cref="SeeThroughOpacity"/>). Jets:
     /// <see cref="ConeJets"/> on the final state of the stage shown — a picture, not an analysis.
     /// Both follow the stage highlighted (<see cref="StageColours.Highlight"/>) and a segmentation's colours
     /// as the hits do. And a light where the collision happens (<see cref="Light"/>).
@@ -25,8 +37,12 @@ namespace RootView.Rendering
     public sealed class OutreachLayer : MonoBehaviour, IEventSink
     {
         private const string DrawnName = "Outreach (generated)";
-        private static readonly int ClockId = Shader.PropertyToID("_RVClock");
+        private static readonly int ClockId = Shader.PropertyToID("_RVClock"), SeeThroughId = Shader.PropertyToID("_RVSeeThroughOpacity");
 
+        /// <summary>
+        /// The towers' colour while the stages are not told apart by colour (<see cref="StageColours.On"/> off); with them, a
+        /// tower is in the legend's colours. Its opacity is every tower's.
+        /// </summary>
         public Color TowerColour = new Color(0.25f, 0.66f, 1f, 0.9f);
         public Color JetColour = new Color(1f, 0.55f, 0.1f, 0.55f);
         /// <summary>Metres of tower per GeV in it.</summary>
@@ -42,8 +58,39 @@ namespace RootView.Rendering
 
         /// <summary>Towers kept inside their calorimeter (when <see cref="CalorimeterAt"/> can say where that is).</summary>
         public bool TowersInside = true;
-        /// <summary>A cell with less than this, GeV, is not drawn.</summary>
+        /// <summary>A cell with less than this, GeV, is not drawn (a simulated hit counted over its sampling fraction).</summary>
         public float TowerMinimumGeV = 0.02f;
+
+        /// <summary>
+        /// How much wider than a tower a reference is drawn where a lit tower stands in it (1.25: as wide as its cell, where a
+        /// tower is 0.8 of it). A reference: a tower of one stage drawn under the rest (grey and faint under the highlight; with
+        /// nothing highlighted and the stages told apart by colour, the simulation's), and a lit one of the other stage at the
+        /// same place, in the same cell of pseudorapidity and azimuth and along the same stretch out from the vertex: the
+        /// simulation's tower of a shower and the reconstruction's. The lit one stands inside it, drawn over it, and both are
+        /// seen. A reference with nothing standing in it, and a grey tower of the lit one's own stage (another collection's
+        /// background, say), are as wide as any tower.
+        /// </summary>
+        public const float UnderWidth = 1.25f;
+
+        /// <summary>
+        /// How opaque a piece of a tower in a judgement's colour (the reconstruction's good, ambiguous, wrong, not judged,
+        /// noise, background, where its hits are held against the simulation; a segmentation's right or wrong collision), or,
+        /// with the stages told apart by colour, any lit piece of a tower standing in a reference (<see cref="UnderWidth"/>:
+        /// the other stage's tower of its cell, grey, or with nothing highlighted the simulation's), stays while the detector is
+        /// drawn solid (its Opacity above its half; fully at 1), where every other tower is drawn solid, in the colour it has
+        /// seen over black. Below 1, what is behind such a piece shows through it — the reference's end among it, where the
+        /// reference was meant to stop — while its colour stays as strong as the rest's (the legend's, darker:
+        /// <see cref="StageColours.TowerShade"/>): the same over black, with the rest of what is behind it laid under. 0.7:
+        /// about the opacity a tower facing the viewer has anyway with the detector see-through (<see cref="TowerColour"/>'s
+        /// 0.9 at three quarters), so such a piece looks alike whatever the detector's opacity; 30 % of what is behind it
+        /// shows, enough to see the reference's end through green, orange or red. 1: as solid as the rest. The Outreach shader
+        /// reads it (_RVSeeThroughOpacity) as the towers are drawn: changed in the Inspector, they take it at once. The grey,
+        /// the references themselves, the reconstruction's plain colour where nothing judges it, the look's own colour (the
+        /// stages not told apart) and the jets stay as solid as the detector.
+        /// </summary>
+        [Tooltip("How opaque a tower piece in a judgement's colour (green, orange, red…), or a lit one standing in a reference (the other stage's tower of its cell: grey, or with nothing highlighted the simulation's), stays with the detector solid: below 1, what is behind it (the reference's end) shows through, its colour as strong as the rest's. 0.7: about what a tower has with the detector see-through. 1: solid. The grey, the look's own colour and the jets stay solid.")]
+        [Range(0f, 1f)]
+        public float SeeThroughOpacity = 0.7f;
         /// <summary>Cells in pseudorapidity and azimuth.</summary>
         public float CellEta = 0.1f;
         public int CellsPhi = 64;
@@ -187,7 +234,7 @@ namespace RootView.Rendering
         /// <summary>Metres of cone per GeV of jet, and the shortest and longest cone.</summary>
         public float JetMetresPerGeV = 0.35f, JetShortest = 0.8f, JetLongest = 6f;
 
-        /// <summary>What was drawn for the event shown.</summary>
+        /// <summary>What was drawn for the event shown: towers (one for each cell, of one or more colours, <see cref="TowerRecords"/>) and cones.</summary>
         public int Towers { get; private set; }
         public int Jets { get; private set; }
 
@@ -249,6 +296,12 @@ namespace RootView.Rendering
 
         public void OnStyleChanged() => Rebuild();
 
+        // A value changed in the Inspector: the see-through kept over a solid detector, which the material holds, taken at once.
+        private void OnValidate()
+        {
+            if (material != null) material.SetFloat(SeeThroughId, Mathf.Clamp01(SeeThroughOpacity));
+        }
+
         public void Clear()
         {
             current = Physics.Event.Empty;
@@ -283,6 +336,9 @@ namespace RootView.Rendering
         private readonly List<Vector3> normals = new List<Vector3>();
         private readonly List<Color> colours = new List<Color>();
         private readonly List<Vector2> when = new List<Vector2>();
+        // whether each corner keeps some see-through while the detector is solid (Outreach.shader's uv2.x: 1, as much as
+        // SeeThroughOpacity leaves; 0, as solid as the detector)
+        private readonly List<Vector2> seeThrough = new List<Vector2>();
         private readonly List<int> indices = new List<int>();
 
         /// <summary>Builds the towers and cones of the event shown.</summary>
@@ -297,6 +353,7 @@ namespace RootView.Rendering
             normals.Clear();
             colours.Clear();
             when.Clear();
+            seeThrough.Clear();
             indices.Clear();
             // Towers and cones point from the vertex through the detector as it is assembled: taken
             // apart, they would point at nothing. They stand down until it is put back together.
@@ -304,13 +361,19 @@ namespace RootView.Rendering
             builtExploded = view != null && view.Exploded;
             if (!builtExploded)
             {
-                // what the highlight leaves grey first, under the rest: the faint towers, the jets if they are faint, then
-                // the quiet towers and the others, then the jets
-                List<Cell> cells = ShowTowers ? TowerCells() : new List<Cell>();
+                // what the highlight leaves grey first, under the rest: the jets if they are faint, then the towers drawn under
+                // (and the grey of the others), then the quiet pieces and the others, then the jets. The order is what sets
+                // what is over what: the shader writes no depth (ZWrite Off), so a box drawn later is laid over one drawn
+                // before wherever both are, whichever stands in front. Drawn before the lit tower standing in it, a reference
+                // stays under it, seen where it sticks out and, through the lit one's colour (SeeThroughOpacity), where it
+                // ends; drawn after the faint cones, it is not hidden by one (a jet's cone lies over its own towers, and over
+                // a solid detector a faint cone is as solid as the rest).
+                List<Stack> stacks = ShowTowers ? TowerCells() : new List<Stack>();
+                PlaceTowers(stacks);
                 bool faintJets = JetsFaint();
-                BuildTowers(cells, faint: true);
                 if (ShowJets && faintJets) BuildJets(true);
-                BuildTowers(cells, faint: false);
+                BuildTowers(stacks, under: true);
+                BuildTowers(stacks, under: false);
                 if (ShowJets && !faintJets) BuildJets(false);
             }
             // when towers and cones appear paces the skipping of quiet time, as the hits and tracks do
@@ -344,8 +407,10 @@ namespace RootView.Rendering
             mesh.SetNormals(normals);
             mesh.SetColors(colours);
             mesh.SetUVs(1, when);
+            mesh.SetUVs(2, seeThrough);
             mesh.SetTriangles(indices, 0, true);
             material.SetFloat(ClockId, (float)clock);
+            material.SetFloat(SeeThroughId, Mathf.Clamp01(SeeThroughOpacity));
         }
 
         // The light where the collision happens: one quad the shader turns to face the view and sizes in pixels. Not a
@@ -528,37 +593,103 @@ namespace RootView.Rendering
         /// <summary>Which part of the detector a point is in (or −1), when a detector can say; the editor sets it beside <see cref="CalorimeterAt"/>.</summary>
         public static Func<Vec3, int> PartAt;
 
-        private struct Cell
+        // One colour of a tower: the hits of one collection in one cell of pseudorapidity and azimuth that are drawn alike
+        // (and were put in one collision), with their energy — a simulated hit's over its sampling fraction — and what they
+        // deposited.
+        private sealed class Piece
         {
-            public double Energy, Time;
-            public Vec3 Weighted;
-            public int Collection;
-            public long Eta, Phi;
-            public int Slot;
-            public List<int> Hits;
-            // how its hits are drawn, which they share: its colour, faint or quiet, and what the legend counts it as
+            public double Energy, Deposited, Time;
+            public int Slot, Paint;
+            // how many of its hits stand where the reconstruction placed their readout cell (TowerCells)
+            public int AtReadout;
+            public readonly List<int> Hits = new List<int>();
+            // how its hits are drawn, which they share: its colour, faint or quiet, what the legend counts it as, what it is called
             public Color Colour;
             public bool Faint, Quiet, NotScored, BySegmentation;
+            // in a judgement's colour (OfAJudgement; the reconstruction's plain colour, where nothing judges its hits, is none)
+            public bool Judgement;
             public Segmented Judged;
+            public string Says;
         }
 
-        /// <summary>A tower as drawn, and what went into it: its cell, its collection, its hits.</summary>
+        // A cell of one collection — its η and φ — whose pieces stand end to end along one tower, in the legend's order: the
+        // tower as long as the cell's energy, each colour as long as its share of it.
+        private sealed class Stack
+        {
+            public int Collection;
+            public long Eta, Phi;
+            public bool Reconstructed;
+            public double Energy, Fraction = 1;
+            public Vec3 Weighted;
+            public readonly List<Piece> Pieces = new List<Piece>();
+            // drawn under the rest: grey under the highlight, or, with nothing highlighted, the simulation's in its colour
+            public bool Under;
+            // a reference a lit tower of the other stage stands in (drawn a little wider, UnderWidth), and a lit tower standing
+            // in a reference (its lit pieces see-through over a solid detector with the stages told apart, SeeThroughOpacity):
+            // found by PlaceTowers
+            public bool Widened, InReference;
+            // where it is drawn (PlaceTowers): from where, which way, how far out from the vertex (m), how wide and how long;
+            // not placed, under the threshold
+            public bool Placed;
+            public Vector3 Start, Axis;
+            public float Distance, Width, Length;
+        }
+
+        /// <summary>
+        /// A tower as drawn, and what went into it: its cell, its collection, its hits. One colour of a tower: a cell's hits
+        /// drawn in several colours make a tower of several pieces, end to end (<see cref="Pieces"/>), each a record of its own.
+        /// </summary>
         public sealed class TowerRecord
         {
             /// <summary>Where it starts and the way it points, in the layer's own space; its width and length (m).</summary>
             public Vector3 Start, Axis;
             public float Width, Length;
-            public double Energy, Time;
+            /// <summary>
+            /// The energy it stands for, GeV: what its hits hold, a simulated hit's over its collection's sampling fraction
+            /// (<see cref="SamplingFraction"/>); what sets its length, as its share of the tower's.
+            /// </summary>
+            public double Energy;
+            /// <summary>
+            /// When it appears, ns: the first deposit of its own hits. A piece appears with its hits, whether or not the pieces
+            /// under it in its tower have (a time frame's noise, or another collision, in the same cell): the time is the hits'.
+            /// </summary>
+            public double Time;
+            /// <summary>The energy its hits deposited, GeV: of simulated hits, what the calorimeter's sensitive share took of the shower.</summary>
+            public double Deposited;
+            /// <summary>The sampling fraction its energy is taken at (<see cref="Energy"/> is <see cref="Deposited"/> over it): 1 but for simulated hits of a collection the experiment gives one.</summary>
+            public double SamplingFraction = 1;
             /// <summary>The cell: η from <see cref="EtaLow"/> to <see cref="EtaHigh"/>, φ (degrees) from <see cref="PhiLow"/> to <see cref="PhiHigh"/>.</summary>
             public double EtaLow, EtaHigh, PhiLow, PhiHigh;
             public int Collection;
             /// <summary>The collision its hits were put in by the event's reconstruction (3 the third and later), 0 rejected; -1 none (no segmentation, or hits it does not hold).</summary>
             public int Slot = -1;
             public List<int> Hits;
-            /// <summary>The colour it is drawn in: the towers' own, a segmentation's (<see cref="HitLayer.SegmentedColour"/>), or the highlight's grey.</summary>
+            /// <summary>
+            /// The colour it is drawn in: the legend's, darker (<see cref="StageColours.Shaded"/>) — a reconstructed hit's
+            /// judgement, a segmentation's (<see cref="HitLayer.SegmentedColour"/>), the simulation's, the background's — the
+            /// towers' own with the stages not told apart by colour, or the highlight's grey.
+            /// </summary>
             public Color Colour;
             /// <summary>Drawn grey and faint under the highlight (<see cref="StageColours.Faded"/>); or smaller in opacity, what a segmentation rejected.</summary>
             public bool Faint, Quiet;
+            /// <summary>What its colour stands for, as the legend names it: "good", "ambiguous", "collision 1", "kept", "simulated", "grey"…</summary>
+            public string Says = string.Empty;
+            /// <summary>The energy of the whole tower it is a piece of: the cell's, GeV.</summary>
+            public double TowerEnergy;
+            /// <summary>How many pieces the tower it is one of has: 1, a tower of one colour. (Two pieces may share a colour: of two collisions, say.)</summary>
+            public int Pieces = 1;
+            /// <summary>
+            /// Kept see-through while the detector is drawn solid (<see cref="SeeThroughOpacity"/>): a lit piece in a judgement's
+            /// colour (not the reconstruction's plain colour, where nothing judges its hits), or, with the stages told apart by
+            /// colour, a lit piece of a tower standing in a reference.
+            /// </summary>
+            public bool SeeThrough;
+            /// <summary>
+            /// How many of its hits stand where the reconstruction placed their readout cell, not where they were made: simulated
+            /// hits read out in a cell coarser than themselves (<see cref="CollectionRoles.ReadoutMask"/>), placed at the
+            /// reconstructed hit of that cell. 0 for the rest.
+            /// </summary>
+            public int AtReadout;
         }
 
         /// <summary>A cone as drawn, and the jet it stands for.</summary>
@@ -580,34 +711,124 @@ namespace RootView.Rendering
         // where the towers of the event shown point from
         private Vec3 towerVertex;
 
-        // The cells of the calorimeters' hits the filter lets through (the stage shown, the collections on: a
-        // reconstructed view's towers are the reconstructed hits', not the simulation's), each cell split by the
-        // collision its hits were put in and by how they are drawn: as the hits are (HitLayer), in the stage's own
-        // colour (the towers'), a segmentation's colours, or grey and faint under the highlight.
-        private List<Cell> TowerCells()
+        // The pieces' colours, by how their hits are drawn (a piece of each). The grey of the highlight (what was not scored
+        // apart, for the legend), the towers' own colour (the stages not told apart), a collision's (rejected, 1, 2, 3 and
+        // later), a judgement of the segmentation's (quiet apart), kept and dropped, a reconstructed hit's judgement (by
+        // its Reconstructed), the simulation's, the background's, the generator's.
+        private const int FaintPaint = 0, NotScoredPaint = 1, OwnPaint = 2, CollisionPaint = 3, JudgedPaint = 7, KeptPaint = 15, DroppedPaint = 16,
+            QualityPaint = 17, SimulatedPaint = 23, BackgroundPaint = 24, GeneratedPaint = 25;
+
+        // Where a piece of each paint stands in its tower, from the tower's foot: in the legend's order. A segmentation's
+        // colours first (by collision 1, 2, 3, then rejected; right, shared, wrong, not judged, what it rejected after what
+        // it kept; kept, dropped), then a judgement's or a stage's (good, ambiguous, wrong, not judged, noise, background),
+        // then the grey, what was not scored last.
+        private static int Rank(int paint)
         {
-            var made = new List<Cell>();
+            if (paint == FaintPaint) return 40;
+            if (paint == NotScoredPaint) return 41;
+            if (paint >= CollisionPaint && paint < JudgedPaint) return paint == CollisionPaint ? 3 : paint - CollisionPaint - 1;
+            if (paint >= JudgedPaint && paint < KeptPaint)
+            {
+                int judged = (paint - JudgedPaint) / 2, quiet = (paint - JudgedPaint) % 2;
+                return 2 * (judged == (int)Segmented.Unknown ? 3 : judged - 1) + quiet;
+            }
+            if (paint == KeptPaint) return 0;
+            if (paint == DroppedPaint) return 1;
+            if (paint >= QualityPaint && paint < SimulatedPaint)
+            {
+                switch ((Reconstructed)(paint - QualityPaint))
+                {
+                    case Reconstructed.Good: return 20;
+                    case Reconstructed.Ambiguous: return 21;
+                    case Reconstructed.Wrong: return 22;
+                    case Reconstructed.Noise: return 24;
+                    case Reconstructed.Background: return 25;
+                    default: return 23;
+                }
+            }
+            return paint == BackgroundPaint ? 25 : 20; // the simulation's, the generator's, the towers' own
+        }
+
+        // What a piece of a paint is called, as the legend names its colour; compared: the reconstruction's hits held against
+        // simulated ones (what is not judged is said so, else it is the reconstruction's plain colour).
+        private static string Says(int paint, bool compared)
+        {
+            if (paint == FaintPaint) return "grey";
+            if (paint == NotScoredPaint) return "not scored";
+            if (paint == OwnPaint) return "the towers' colour";
+            if (paint >= CollisionPaint && paint < JudgedPaint) return paint == CollisionPaint ? "rejected" : "collision " + (paint - CollisionPaint);
+            if (paint >= JudgedPaint && paint < KeptPaint)
+            {
+                var judged = (Segmented)((paint - JudgedPaint) / 2);
+                string said = judged == Segmented.Right ? "right collision" : judged == Segmented.Shared ? "shared" : judged == Segmented.Wrong ? "wrong collision" : "collision not judged";
+                return (paint - JudgedPaint) % 2 == 1 ? said + ", rejected" : said;
+            }
+            if (paint == KeptPaint) return "kept";
+            if (paint == DroppedPaint) return "dropped";
+            if (paint >= QualityPaint && paint < SimulatedPaint)
+            {
+                var quality = (Reconstructed)(paint - QualityPaint);
+                return quality == Reconstructed.Unknown ? (compared ? "not judged" : "reconstructed") : quality.ToString().ToLowerInvariant();
+            }
+            return paint == BackgroundPaint ? "background" : paint == GeneratedPaint ? "generated" : "simulated";
+        }
+
+        // Whether a paint is a judgement's colour: a reconstructed hit's (good, ambiguous, wrong, not judged, noise,
+        // background), or a segmentation's, of whether each hit was put in the right collision; compared: the reconstruction's
+        // hits held against simulated ones (else what is not judged is the reconstruction's plain colour, no judgement's).
+        private static bool OfAJudgement(int paint, bool compared) =>
+            (paint >= QualityPaint && paint < SimulatedPaint && (compared || paint != QualityPaint + (int)Reconstructed.Unknown)) || (paint >= JudgedPaint && paint < KeptPaint);
+
+        // A colour of the legend at the towers' opacity, darker (StageColours.Shaded).
+        private Color TowerShaded(Color legend) => StageColours.Shaded(new Color(legend.r, legend.g, legend.b, TowerColour.a));
+
+        // The cells of the calorimeters' hits the filter lets through (the stage shown, the collections on: a reconstructed
+        // view's towers are the reconstructed hits', not the simulation's), each cell's hits split into the pieces of its
+        // tower by how they are drawn, as the hit layer draws them (HitLayer.Rebuild): with the stages told apart, a
+        // reconstructed hit by its judgement (RecoQuality), a simulated one in the simulation's colour, the background in its
+        // own; else in the towers' own colour; a segmentation's colours, by the collision its hits were put in; grey and faint
+        // under the highlight. A colour of the legend switched off leaves its hits out here too. A step of the reconstruction
+        // or a repeat of another collection (CollectionRoles) makes no tower: none of photo-electrons counted, none drawn
+        // twice. A simulated hit counts as its energy over its collection's sampling fraction, as the reconstruction
+        // calibrates its own hits to the whole shower; one read out in a cell coarser than itself stands where the
+        // reconstruction placed that cell's hit, where there is one (ReadoutPlaces).
+        private List<Stack> TowerCells()
+        {
+            var made = new List<Stack>();
             HitTable hits = current.Hits;
+            stagesToldApart = StageColours.On;
             if (hits.Count == 0) return made;
             towerVertex = InteractionPoint.TryFind(current, out Vec3 found) ? found : default;
             bool[] isCalorimeter = CalorimeterCollections(current);
+            IReadOnlyList<CollectionRole> roles = CollectionRoles.In(current);
+            var fractions = new double[isCalorimeter.Length]; // each collection's sampling fraction, asked once (0: not yet)
+            var masks = new ulong[isCalorimeter.Length]; // each collection's readout cell's bits (every bit: its hits' own cells)
+            Dictionary<ulong, int> readoutPlaces = ReadoutPlaces(current, isCalorimeter, roles, masks);
+            ReadOnlySpan<ulong> cellIds = hits.CellId;
             EventFilter filter = EventFilter.Current;
-            // the collisions the reconstruction separated its hits into, when its file says: a tower for each collision of a cell
+            // the collisions the reconstruction separated its hits into, when its file says: a piece for each collision of a cell
             Verdict verdict = Verdict.Of(current);
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
             Stage? lit = StageColours.HighlightOf(current, filter);
             SegmentationColouring? colouring = verdict != null ? StageColours.SegmentationOf(current, lit) : null;
             SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
+            bool compared = quality != null && quality.HitsCompared;
+            // the background highlighted (StageColours.BackgroundHighlightedIn): its towers in its colour, the rest grey and faint
+            bool litBackground = StageColours.BackgroundHighlightedIn(current);
+            // the reconstructed hits that stand for the background alone, known wherever it is left out or highlighted
+            RecoQuality known = quality ?? (StageColours.HasBackground(current) && (litBackground || !StageColours.ShowBackground) ? RecoQuality.Of(current) : null);
             ParticleTable particles = current.Particles;
-            var cells = new Dictionary<long, Cell>();
+            var stacks = new Dictionary<long, Stack>();
+            var pieces = new Dictionary<long, Piece>();
             for (int i = 0; i < hits.Count; i++)
             {
                 int collection = hits.Collection[i];
                 if (collection < 0 || collection >= isCalorimeter.Length || !isCalorimeter[collection]) continue;
+                if (collection < roles.Count && roles[collection] != CollectionRole.Own) continue;
                 if (!filter.PassesHit(current, i)) continue;
-                double energy = hits.Energy[i];
-                if (!(energy > 0)) continue;
+                double deposited = hits.Energy[i];
+                if (!(deposited > 0)) continue;
                 Stage stage = hits.Stage[i];
                 bool reconstructed = stage == Stage.Reconstruction;
                 int slot = reconstructed && verdict != null ? Math.Min(verdict.SlotOf(current, i), 3) : -1;
@@ -618,79 +839,169 @@ namespace RootView.Rendering
                 int particle = hits.Particle[i];
                 bool background = !reconstructed && particle >= 0 && particle < particles.Count && particles.IsBackground(particle);
                 Reconstructed of = quality != null && reconstructed ? quality.OfHit(i) : Reconstructed.Good;
+                // of the background, as the hit layer has it: a simulated hit of it, a reconstructed one that stands for it alone;
+                // left out with it (Show's Background, the legend's chip), but for what a segmentation's judgement draws
+                bool ofBackground = background || (reconstructed && known != null && known.OfHit(i) == Reconstructed.Background);
+                if (ofBackground && !judged && !StageColours.ShowBackground) continue;
+                // a colour of the legend switched off: what was reconstructed that well (a hit drawn by its collision's
+                // judgement, that judgement's), what was missed — left out of the towers as of the hits
+                if (quality != null)
+                {
+                    if (judged && !StageColours.Shows(judgement)) continue;
+                    if (!judged && reconstructed && quality.HitsCompared && !StageColours.Shows(of)) continue;
+                    if (!StageColours.ShowMissed && quality.HitMissed(i)) continue;
+                }
                 bool notScored = reconstructed && colouring != null && slot < 0;
                 // what the segmentation rightly rejected (noise), grey and faint, as the hits
                 bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;
                 bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background || of == Reconstructed.Background || of == Reconstructed.Noise || notScored
                                               || (judged && judgement == Segmented.Unknown)
-                                              || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && of == Reconstructed.Unknown)));
+                                              || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && of == Reconstructed.Unknown)))
+                             || (litBackground && !ofBackground); // the background highlighted: all that is not of it
                 bool quiet = !faint && bySegmentation && slot <= 0 && colouring != SegmentationColouring.Collisions; // as the hits
-                // one number for each way of drawing: the highlight's grey (what was not scored apart, for the legend), the
-                // towers' own colour, a collision's, a judgement's (quiet apart), kept, dropped
-                int paint = faint ? (notScored ? 1 : 0) : !bySegmentation ? 2
-                    : colouring == SegmentationColouring.RightOrWrong ? 7 + 2 * (int)judgement + (quiet ? 1 : 0)
-                    : colouring == SegmentationColouring.KeptOrDropped ? (slot >= 1 ? 15 : 16)
-                    : 3 + Math.Max(slot, 0);
-                Vec3 from = hits.Position[i] - towerVertex;
+                int paint = faint ? (notScored ? NotScoredPaint : FaintPaint)
+                    : litBackground ? BackgroundPaint // (all else is faint then)
+                    : bySegmentation ? (colouring == SegmentationColouring.RightOrWrong ? JudgedPaint + 2 * (int)judgement + (quiet ? 1 : 0)
+                        : colouring == SegmentationColouring.KeptOrDropped ? (slot >= 1 ? KeptPaint : DroppedPaint)
+                        : CollisionPaint + Math.Max(slot, 0))
+                    : quality == null ? OwnPaint
+                    : reconstructed ? QualityPaint + (int)of
+                    : background ? BackgroundPaint : stage == Stage.Generator ? GeneratedPaint : SimulatedPaint;
+                // a simulated hit holds what the calorimeter's sensitive share took of the shower: over the sampling fraction,
+                // the shower's energy, as the reconstruction has it
+                double fraction = 1;
+                if (stage == Stage.Simulation)
+                {
+                    if (fractions[collection] == 0) fractions[collection] = CollectionRoles.SamplingFraction(current.Collections[collection]);
+                    fraction = fractions[collection];
+                }
+                double energy = deposited / fraction, time = hits.Time[i];
+                // where it stands: where it was made; a simulated hit read out in a cell coarser than itself, where the
+                // reconstruction placed that cell's hit (the readout does not say where in the cell the energy was made: along
+                // a fibre read at its two ends, the reconstruction works it out), so that both stages' towers share the cell
+                Vec3 at = hits.Position[i];
+                bool atReadout = false;
+                if (readoutPlaces != null && stage == Stage.Simulation && masks[collection] != ulong.MaxValue
+                    && readoutPlaces.TryGetValue(cellIds[i] & masks[collection], out int placed))
+                {
+                    at = hits.Position[placed];
+                    atReadout = true;
+                }
+                Vec3 from = at - towerVertex;
                 long eta = (long)Math.Floor(from.Eta / CellEta);
                 long phi = (long)Math.Floor((Math.Atan2(from.Y, from.X) + Math.PI) / (2 * Math.PI) * CellsPhi);
-                long key = ((((collection * 100003L) + eta) * 1009L + phi) * 5L + slot + 1) * 32L + paint;
-                cells.TryGetValue(key, out Cell cell);
-                if (cell.Hits == null)
+                long cell = ((collection * 100003L) + eta) * 1009L + phi;
+                if (!stacks.TryGetValue(cell, out Stack stack))
                 {
-                    cell.Hits = new List<int>();
-                    cell.Collection = collection;
-                    cell.Eta = eta;
-                    cell.Phi = phi;
-                    cell.Slot = slot;
-                    cell.Faint = faint;
-                    cell.Quiet = quiet;
-                    cell.NotScored = notScored;
-                    cell.BySegmentation = bySegmentation && !faint;
-                    cell.Judged = judgement;
-                    if (faint) cell.Colour = StageColours.Faded(TowerColour);
-                    else if (!bySegmentation) cell.Colour = TowerColour;
-                    else
+                    stacks[cell] = stack = new Stack { Collection = collection, Eta = eta, Phi = phi, Reconstructed = reconstructed, Fraction = fraction };
+                    made.Add(stack);
+                }
+                long key = (cell * 5L + slot + 1) * 32L + paint;
+                if (!pieces.TryGetValue(key, out Piece piece))
+                {
+                    pieces[key] = piece = new Piece
+                    {
+                        Slot = slot, Paint = paint, Faint = faint, Quiet = quiet, NotScored = notScored, BySegmentation = bySegmentation && !faint, Judged = judgement,
+                        Judgement = OfAJudgement(paint, compared), Time = time, Says = Says(paint, compared),
+                    };
+                    if (faint) piece.Colour = StageColours.Faded(TowerColour);
+                    else if (litBackground) piece.Colour = TowerShaded(StageColours.Background);
+                    else if (bySegmentation)
                     {
                         Color by = HitLayer.SegmentedColour(colouring.Value, slot, judgement);
-                        cell.Colour = new Color(by.r, by.g, by.b, quiet ? by.a * HitLayer.NoiseOpacity : TowerColour.a);
+                        piece.Colour = StageColours.Shaded(new Color(by.r, by.g, by.b, quiet ? by.a * HitLayer.NoiseOpacity : TowerColour.a));
                     }
+                    else if (quality == null) piece.Colour = TowerColour;
+                    else if (reconstructed) piece.Colour = TowerShaded(StageColours.Of(of, quality.HitsCompared));
+                    else piece.Colour = TowerShaded(background ? StageColours.Background : StageColours.Key(stage));
+                    stack.Pieces.Add(piece);
                 }
-                cell.Hits.Add(i);
-                if (cell.Energy == 0) cell.Time = hits.Time[i];
-                cell.Energy += energy;
-                cell.Time = Math.Min(cell.Time, hits.Time[i]);
-                cell.Weighted += hits.Position[i] * energy;
-                cells[key] = cell;
+                piece.Hits.Add(i);
+                piece.Energy += energy;
+                piece.Deposited += deposited;
+                piece.Time = Math.Min(piece.Time, time);
+                if (atReadout) piece.AtReadout++;
+                stack.Energy += energy;
+                stack.Weighted += at * energy;
             }
-            made.AddRange(cells.Values);
-            // the quiet before the rest: drawn under them
-            made.Sort((a, b) => (a.Quiet ? 0 : 1).CompareTo(b.Quiet ? 0 : 1));
+            foreach (Stack stack in made)
+            {
+                // from the tower's foot in the legend's order; what is of one colour, by its collision (1, 2, 3, rejected, none)
+                stack.Pieces.Sort((a, b) =>
+                {
+                    int by = Rank(a.Paint).CompareTo(Rank(b.Paint));
+                    if (by != 0) return by;
+                    by = SlotOrder(a.Slot).CompareTo(SlotOrder(b.Slot));
+                    return by != 0 ? by : a.Paint.CompareTo(b.Paint);
+                });
+                // grey all of it, or, with nothing highlighted and the stages told apart by colour, the simulation's: drawn under
+                // the rest (a little wider where a lit tower stands in it, PlaceTowers)
+                stack.Under = stack.Pieces.TrueForAll(p => p.Faint) || (StageColours.On && !lit.HasValue && !litBackground && !stack.Reconstructed);
+            }
             segmentationOf = colouring;
             return made;
+        }
+
+        // A collision's place among the pieces of one colour: the first, the second, the third and later, then rejected, then none.
+        private static int SlotOrder(int slot) => slot >= 1 ? slot : slot == 0 ? 10 : 11;
+
+        // Where the reconstruction placed each readout cell's hit, where a calorimeter's collection of its own says its hits
+        // are finer than the cell they are read out in (CollectionRoles.ReadoutMask: a fibre and the place along it, read
+        // out at the fibres' ends): the first reconstructed hit of a calorimeter's collection of its own in each readout cell
+        // (a hit's cell id and its collection's bits), by that cell; null where no collection says so. masks: filled with
+        // each collection's bits (every bit for one that says nothing, or that makes no tower).
+        private static Dictionary<ulong, int> ReadoutPlaces(Physics.Event e, bool[] isCalorimeter, IReadOnlyList<CollectionRole> roles, ulong[] masks)
+        {
+            bool coarser = false;
+            for (int c = 0; c < masks.Length; c++)
+            {
+                masks[c] = ulong.MaxValue;
+                if (!isCalorimeter[c] || (c < roles.Count && roles[c] != CollectionRole.Own)) continue;
+                masks[c] = CollectionRoles.ReadoutMask(e.Collections[c]);
+                coarser |= masks[c] != ulong.MaxValue;
+            }
+            if (!coarser) return null;
+            HitTable hits = e.Hits;
+            ReadOnlySpan<ulong> cellIds = hits.CellId;
+            var places = new Dictionary<ulong, int>();
+            for (int i = 0; i < hits.Count; i++)
+            {
+                int c = hits.Collection[i];
+                if (c < 0 || c >= masks.Length || !isCalorimeter[c] || (c < roles.Count && roles[c] != CollectionRole.Own) || hits.Stage[i] != Stage.Reconstruction) continue;
+                ulong cell = cellIds[i] & masks[c];
+                if (cell != 0 && !places.ContainsKey(cell)) places[cell] = i;
+            }
+            return places;
         }
 
         // what the segmented towers of the event shown are coloured by (TowerCells), for the legend's count
         private SegmentationColouring? segmentationOf;
 
-        // The towers of the cells, the faint ones or the rest: a box for each cell with enough energy, pointing away from the vertex.
-        private void BuildTowers(List<Cell> cells, bool faint)
+        // whether the towers of the event shown were made with the stages told apart by colour (TowerCells)
+        private bool stagesToldApart;
+
+        // Where each tower stands: from the energy-weighted place of its cell, pointing away from the vertex, as long as the
+        // cell's energy says (and no further than the calorimeter it starts in, TowersInside), as wide as its cell — a
+        // reference a lit tower of the other stage stands in a little wider (UnderWidth). A cell with less than the threshold
+        // is not drawn.
+        private void PlaceTowers(List<Stack> stacks)
         {
             Vec3 vertex = towerVertex;
             float cellAngle = (float)(2 * Math.PI / Math.Max(8, CellsPhi));
-            foreach (Cell cell in cells)
+            foreach (Stack stack in stacks)
             {
-                if (cell.Faint != faint || cell.Energy < TowerMinimumGeV) continue;
-                Vec3 at = cell.Weighted * (1.0 / cell.Energy);
+                stack.Placed = stack.Energy >= TowerMinimumGeV;
+                if (!stack.Placed) continue;
+                Vec3 at = stack.Weighted * (1.0 / stack.Energy);
                 Vector3 start = DetectorFrame.Point(at);
                 Vector3 outward = (start - DetectorFrame.Point(vertex)).normalized;
                 if (outward.sqrMagnitude < 0.5f) outward = Vector3.up;
                 float distance = (start - DetectorFrame.Point(vertex)).magnitude;
                 float width = Mathf.Clamp(0.8f * cellAngle * distance, 0.02f, 0.4f);
-                float length = Mathf.Clamp((float)cell.Energy * TowerMetresPerGeV, 0.03f, 5f);
+                float length = Mathf.Clamp((float)stack.Energy * TowerMetresPerGeV, 0.03f, 5f);
                 if (TowersInside && CalorimeterAt != null)
                 {
-                    // Up to where it leaves the calorimeter it starts in (2 cm steps along it).
+                    // Up to where it leaves the calorimeter it starts in (2 cm steps along it): the whole tower, its pieces with it.
                     int calorimeter = CalorimeterAt(at);
                     if (calorimeter >= 0)
                     {
@@ -705,31 +1016,88 @@ namespace RootView.Rendering
                         length = Mathf.Max(0.03f, (float)(inside / 100));
                     }
                 }
-                Box(start, outward, width, length, cell.Colour, (float)cell.Time);
-                double phiStep = 360.0 / CellsPhi;
-                TowerRecords.Add(new TowerRecord
-                {
-                    Start = start, Axis = outward, Width = width, Length = length, Energy = cell.Energy, Time = cell.Time,
-                    EtaLow = cell.Eta * CellEta, EtaHigh = (cell.Eta + 1) * CellEta, PhiLow = cell.Phi * phiStep - 180, PhiHigh = (cell.Phi + 1) * phiStep - 180,
-                    Collection = cell.Collection, Slot = cell.Slot, Hits = cell.Hits, Colour = cell.Colour, Faint = cell.Faint, Quiet = cell.Quiet,
-                });
+                stack.Start = start;
+                stack.Axis = outward;
+                stack.Distance = distance;
+                stack.Width = width;
+                stack.Length = length;
                 Towers++;
-                TowerGeV += cell.Energy;
-                // what the legend and the caption's key may name: the colours drawn
-                if (cell.Faint)
-                {
-                    Drew.Faint += cell.Hits.Count;
-                    if (cell.NotScored) Drew.NotScored += cell.Hits.Count;
-                }
-                else if (cell.BySegmentation && segmentationOf.HasValue) Drew.AddSegmented(segmentationOf.Value, cell.Slot, cell.Judged, cell.Hits.Count);
+                TowerGeV += stack.Energy;
             }
+            // A reference and a lit tower at the same place: a tower of one stage drawn under the rest and a lit one of the other
+            // (the simulation's tower of a shower and the reconstruction's), in the same cell of η and φ, along the same stretch
+            // out from the vertex (a calorimeter's further out stands elsewhere). The reference a little wider, so that both are
+            // seen; the lit one's pieces see-through over a solid detector. A grey tower of the lit one's own stage (another
+            // collection's background, say) is none: it stands for something else.
+            var references = new Dictionary<(long, long), List<Stack>>();
+            foreach (Stack stack in stacks)
+            {
+                if (!stack.Placed || !stack.Under) continue;
+                if (!references.TryGetValue((stack.Eta, stack.Phi), out List<Stack> there)) references[(stack.Eta, stack.Phi)] = there = new List<Stack>();
+                there.Add(stack);
+            }
+            if (references.Count == 0) return;
+            foreach (Stack stack in stacks)
+            {
+                if (!stack.Placed || stack.Under || !references.TryGetValue((stack.Eta, stack.Phi), out List<Stack> there)) continue;
+                foreach (Stack reference in there)
+                    if (reference.Reconstructed != stack.Reconstructed
+                        && reference.Distance < stack.Distance + stack.Length && stack.Distance < reference.Distance + reference.Length)
+                    {
+                        reference.Widened = true;
+                        stack.InReference = true;
+                    }
+            }
+            foreach (Stack stack in stacks)
+                if (stack.Widened) stack.Width *= UnderWidth;
         }
 
+        // The pieces of the towers drawn under the rest (the towers drawn under, and the grey of the others), or the rest:
+        // each a box from where the pieces before it in its tower end, as long as its share of the tower's energy, appearing
+        // with its own first deposit; the quiet (what a segmentation rejected) before the others, under them. A lit piece in a
+        // judgement's colour, or, with the stages told apart by colour, of a tower standing in a reference, kept see-through
+        // over a solid detector (SeeThroughOpacity); the look's own colour, the stages not told apart, stays solid.
+        private void BuildTowers(List<Stack> stacks, bool under)
+        {
+            double phiStep = 360.0 / CellsPhi;
+            for (int pass = 0; pass < 2; pass++)
+                foreach (Stack stack in stacks)
+                {
+                    if (!stack.Placed) continue;
+                    float from = 0f;
+                    foreach (Piece piece in stack.Pieces)
+                    {
+                        float length = (float)(stack.Length * (piece.Energy / stack.Energy));
+                        Vector3 start = stack.Start + stack.Axis * from;
+                        from += length;
+                        if ((stack.Under || piece.Faint) != under || (under || piece.Quiet ? 0 : 1) != pass) continue;
+                        bool kept = !stack.Under && !piece.Faint && (piece.Judgement || (stack.InReference && stagesToldApart));
+                        Box(start, stack.Axis, stack.Width, length, piece.Colour, (float)piece.Time, kept);
+                        TowerRecords.Add(new TowerRecord
+                        {
+                            Start = start, Axis = stack.Axis, Width = stack.Width, Length = length, Energy = piece.Energy, Time = piece.Time,
+                            Deposited = piece.Deposited, SamplingFraction = stack.Fraction,
+                            EtaLow = stack.Eta * CellEta, EtaHigh = (stack.Eta + 1) * CellEta, PhiLow = stack.Phi * phiStep - 180, PhiHigh = (stack.Phi + 1) * phiStep - 180,
+                            Collection = stack.Collection, Slot = piece.Slot, Hits = piece.Hits, Colour = piece.Colour, Faint = piece.Faint, Quiet = piece.Quiet,
+                            Says = piece.Says, TowerEnergy = stack.Energy, Pieces = stack.Pieces.Count, SeeThrough = kept, AtReadout = piece.AtReadout,
+                        });
+                        // what the legend and the caption's key may name: the colours drawn
+                        if (piece.Faint)
+                        {
+                            Drew.Faint += piece.Hits.Count;
+                            if (piece.NotScored) Drew.NotScored += piece.Hits.Count;
+                        }
+                        else if (piece.BySegmentation && segmentationOf.HasValue) Drew.AddSegmented(segmentationOf.Value, piece.Slot, piece.Judged, piece.Hits.Count);
+                    }
+                }
+        }
         // Whether the jets are of a stage other than the one highlighted: drawn grey and faint then. They are the
         // reconstruction's where the filter shows it alone, else the generator's final state, the one the simulation takes
-        // over (ConeJets): theirs while the generator or the simulation is highlighted.
+        // over (ConeJets): theirs while the generator or the simulation is highlighted. The event's own, never the
+        // background's: faint while the background is highlighted.
         private bool JetsFaint()
         {
+            if (StageColours.BackgroundHighlightedIn(current)) return true;
             EventFilter filter = EventFilter.Current;
             Stage? lit = StageColours.HighlightOf(current, filter);
             if (!lit.HasValue) return false;
@@ -737,7 +1105,8 @@ namespace RootView.Rendering
             return reconstructed ? lit.Value != Stage.Reconstruction : lit.Value == Stage.Reconstruction;
         }
 
-        private void Box(Vector3 start, Vector3 axis, float width, float length, Color colour, float appears)
+        // A box, each face flat; keepsSeeThrough: some of what is behind it still shows while the detector is solid (SeeThroughOpacity).
+        private void Box(Vector3 start, Vector3 axis, float width, float length, Color colour, float appears, bool keepsSeeThrough)
         {
             Vector3 side = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized * (0.5f * width);
             Vector3 up = Vector3.Cross(side, axis).normalized * (0.5f * width);
@@ -762,6 +1131,7 @@ namespace RootView.Rendering
                     normals.Add(normal);
                     colours.Add(colour);
                     when.Add(new Vector2(appears, 0f));
+                    seeThrough.Add(new Vector2(keepsSeeThrough ? 1f : 0f, 0f));
                 }
                 // Wound to face out, whichever way the corners were listed.
                 bool outward = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) > 0;
@@ -807,6 +1177,7 @@ namespace RootView.Rendering
                         normals.Add((radial * length - axis * radius).normalized);
                         colours.Add(colour);
                         when.Add(new Vector2(t0, slant * f));
+                        seeThrough.Add(Vector2.zero);
                     }
                 }
                 for (int r = 0; r < rings; r++)
@@ -823,6 +1194,7 @@ namespace RootView.Rendering
                 normals.Add(axis);
                 colours.Add(colour);
                 when.Add(new Vector2(t0, length));
+                seeThrough.Add(Vector2.zero);
                 for (int k = 0; k <= around; k++)
                 {
                     float angle = 2f * Mathf.PI * k / around;
@@ -830,6 +1202,7 @@ namespace RootView.Rendering
                     normals.Add(axis);
                     colours.Add(colour);
                     when.Add(new Vector2(t0, slant));
+                    seeThrough.Add(Vector2.zero);
                 }
                 for (int k = 0; k < around; k++)
                 {

@@ -37,6 +37,9 @@ int CmdCapabilities(const Args &)
    features["podioStatuses"] = true; // podio --statuses: each particle's generator status as the file has it, as numbers
    features["podioValueMembers"] = true; // podio --values: a collection's vector members of numbers ("_<name>_weights") as numbers too
    features["podioUnmeasuredTimes"] = true; // podio: a time the file does not measure (a track no detector timed; a reconstructed particle's, but for a timed track's) given as not known (NaN)
+   features["podioOneEndedLinks"] = true; // podio: an association whose other end the file does not hold kept as a link of the item it names, to none, with its weight
+   features["podioRelationLinks"] = true; // podio: a reconstructed particle's tracks and clusters, a track's or a cluster's hits (through its measurements too) as links
+   features["podioSegmentLinks"] = true; // podio: a track drawn by its segments (TrackSegments) has its links carried by them, the links of what it stands for
 
    Json commands = Json::array();
    for (const Command &command : Commands())

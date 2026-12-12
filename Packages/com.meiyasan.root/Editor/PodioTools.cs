@@ -493,16 +493,18 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// The stage highlighted (<see cref="StageColours.Highlight"/>) is shown when the event holds it and the filter
-        /// hides it: the reconstruction, the default, stands for the latest stage each event holds, and an event builder's
-        /// frame read after a Geant4 event (which left the filter at the generator and the simulation) was otherwise
-        /// highlighted by the simulation its file holds, its reconstruction hidden; a stage picked by hand likewise. As
-        /// the Player's Highlight does when it is clicked. Nothing changes with nothing highlighted, or every stage
-        /// switched off (the user's choice).
+        /// The stage picked to highlight the event by (<see cref="StageColours.HighlightPickedFor"/>: the stage highlighted,
+        /// or the reconstruction, as by default, while the background is highlighted and the event holds none) is shown when
+        /// the event holds it and the filter hides it: the reconstruction, the default, stands for the latest stage each
+        /// event holds, and an event builder's frame read after a Geant4 event (which left the filter at the generator and
+        /// the simulation) was otherwise highlighted by the simulation its file holds, its reconstruction hidden; a stage
+        /// picked by hand likewise. As the Player's Highlight does when it is clicked. Nothing changes with nothing
+        /// highlighted (nor with the background highlighted in an event that holds it), or every stage switched off (the
+        /// user's choice).
         /// </summary>
         public static void ShowHighlightHeld(Event shown)
         {
-            Stage? picked = StageColours.Highlight;
+            Stage? picked = StageColours.HighlightPickedFor(shown);
             EventFilter filter = EventFilter.Current;
             if (!picked.HasValue || shown == null || shown.IsEmpty || filter.StagesShown == 0) return;
             if (filter.Passes(picked.Value) || !StageColours.Holds(shown, picked.Value)) return;
@@ -622,18 +624,39 @@ namespace RootView.EditorTools
                 ShowStagesHeld(read);
                 if (EventPlayer.Events.Count > at) EventPlayer.Show(at, EventPlayer.KeepTime); // brought by the read, not gone to by hand: never plays on
                 JObject j = result.Json;
-                long tracks = j.Value<long>("tracks"), links = j.Value<long>("links");
+                long tracks = j.Value<long>("tracks");
+                // the hits and links as read: without the hits that repeat another exactly (ExactRepeats), said beside them,
+                // nor the links of theirs that the copy kept has too; each counted as the bridge counts them
+                long hitsRead = 0, links = 0, oneEnded = 0, ofRelations = 0, withoutParticle = 0;
+                int repeats = 0;
+                foreach (Event one in read)
+                {
+                    hitsRead += one.Hits.Count;
+                    repeats += ExactRepeats.Of(one);
+                    CountLinks(one, ref links, ref oneEnded, ref ofRelations);
+                    for (int i = 0; i < one.Hits.Count; i++)
+                        if (one.Hits.Stage[i] == Stage.Simulation && one.Hits.Particle[i] < 0) withoutParticle++;
+                }
+                long linksLeftOut = repeats > 0 ? Math.Max(0, j.Value<long>("links") - links) : 0;
+                // what the links are, in one parenthesis: those of one item alone, those of the relations (what the
+                // reconstruction made an item of), the associations left out, and the exact repeats' left out
+                long unresolved = j.Value<long>("linksUnresolved");
+                var linksAre = new List<string>();
+                if (oneEnded > 0) linksAre.Add($"{oneEnded:N0} of one item alone: the file does not hold the other");
+                if (ofRelations > 0) linksAre.Add($"{ofRelations:N0} of what the reconstruction made an item of");
+                if (unresolved > 0) linksAre.Add($"{unresolved:N0} associations point to collections the file does not hold, left out");
+                if (linksLeftOut > 0) linksAre.Add($"{linksLeftOut:N0} of the exact repeats left out: the copy kept has the same");
                 // the whole of it: the bridge's reading, then the paths traced through the field
                 took = EditorApplication.timeSinceStartup - startedAt;
                 Status = $"{read.Count} event" + (read.Count == 1 ? "" : "s") + $" of {Path.GetFileName(File)} read in {took:F1} s" +
                          (string.IsNullOrWhiteSpace(Where) ? "" : " (kept by the selection: entries " + string.Join(", ", (j["read"] as JArray)?.Values<long>() ?? new long[0]) + ")") + ": " +
-                         $"{j.Value<long>("particles"):N0} particles" + (j.Value<long>("background") > 0 ? $" ({j.Value<long>("background"):N0} background)" : "") + $", {j.Value<long>("hits"):N0} hits" +
+                         $"{j.Value<long>("particles"):N0} particles" + (j.Value<long>("background") > 0 ? $" ({j.Value<long>("background"):N0} background)" : "") + $", {hitsRead:N0} hits" +
+                         (repeats > 0 ? $" ({ExactRepeats.Said(repeats)})" : "") +
                          (j.Value<long>("clusters") > 0 ? $", {j.Value<long>("clusters"):N0} clusters" : "") +
                          (tracks > 0 ? $", {tracks:N0} reconstructed tracks ({onHits:N0} followed through the field to their last hit)" : "") +
-                         (links > 0 ? $", {links:N0} truth ↔ reconstruction links" : "") +
-                         (j.Value<long>("linksUnresolved") > 0 ? $" ({j.Value<long>("linksUnresolved"):N0} associations point to collections the file does not hold)" : "") +
+                         (links > 0 || linksAre.Count > 0 ? $", {links:N0} links" + (linksAre.Count > 0 ? " (" + string.Join("; ", linksAre) + ")" : "") : "") +
                          (j.Value<long>("tracksWithoutField") > 0 ? $"; {j.Value<long>("tracksWithoutField"):N0} tracks have no momentum: no field is in use to turn their curvature into one" : "") +
-                         (j.Value<long>("hitsWithoutParticle") > 0 ? $"; {j.Value<long>("hitsWithoutParticle"):N0} simulated hits without a particle" : "") +
+                         (withoutParticle > 0 ? $"; {withoutParticle:N0} simulated hits without a particle" : "") +
                          $"; {traced:N0} paths traced through the field in use (the file keeps no steps)";
                 SceneView.RepaintAll();
             }
@@ -647,6 +670,34 @@ namespace RootView.EditorTools
                 if (!string.IsNullOrEmpty(output) && System.IO.File.Exists(output)) System.IO.File.Delete(output);
                 UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             }
+        }
+
+        // An event's links, counted as the bridge counts them: all of them, those of one item alone (the file does not hold
+        // the other), and those of the relations, named "<collection>.<relation>" after a collection the event holds items of.
+        private static void CountLinks(Event e, ref long all, ref long oneEnded, ref long ofRelations)
+        {
+            var l = e.Links;
+            all += l.Count;
+            if (l.Count == 0) return;
+            var ofItems = new bool[e.Collections.Count];
+            foreach (ItemKind kind in new[] { ItemKind.Particle, ItemKind.TrackPoint, ItemKind.Hit, ItemKind.Cluster, ItemKind.Track })
+            {
+                var t = e.Table(kind);
+                for (int i = 0; i < t.Count; i++) ofItems[t.Collection[i]] = true;
+            }
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            for (int c = 0; c < ofItems.Length; c++)
+                if (ofItems[c]) named.Add(e.Collections[c]);
+            var relation = new bool[e.Collections.Count];
+            for (int c = 0; c < relation.Length; c++)
+            {
+                string name = e.Collections[c];
+                int dot = name.LastIndexOf('.');
+                relation[c] = dot > 0 && named.Contains(name.Substring(0, dot));
+            }
+            for (int i = 0; i < l.Count; i++)
+                if (!l.From[i].IsValid || !l.To[i].IsValid) oneEnded++;
+                else if (relation[l.Collection[i]]) ofRelations++;
         }
     }
 }

@@ -334,7 +334,9 @@ namespace RootView.EditorTools
             public bool Playing, Loop = true, Continuous, KeepTime = true, SkipQuiet = true;
             public bool PlayedThrough; // the event shown stood at its end, played through: the next gone to starts at its beginning
             public double Duration = 4, Speed = 1, Pace = 1, SecondsPerMicrosecond;
+            public double HoldSeconds = EventPlayer.DefaultHoldSeconds; // the grace time at an event's end (a session kept before it: the default)
             public bool WholeTracks, OutsideDetector, HideTracks, HideHits, HidePassive;
+            public bool HideBackground; // what was merged into the events from other sources, left out (Show > Background, the legend's background)
             public float HiddenOpacity = 0.35f;
             public bool HasLayer;
             public List<ScoringSurface> Surfaces = new List<ScoringSurface>();
@@ -369,7 +371,9 @@ namespace RootView.EditorTools
                     Style = ParticleStyleTable.Current, Filter = EventFilter.Own, Index = EventPlayer.Index, Clock = EventQueue.Clock, PlayedThrough = EventPlayer.PlayedThrough,
                     Playing = EventPlayer.Playing, Loop = EventPlayer.Loop, Continuous = EventPlayer.Continuous, KeepTime = EventPlayer.KeepTime, SkipQuiet = EventPlayer.SkipQuiet,
                     Duration = EventPlayer.Duration, Speed = EventPlayer.Speed, Pace = EventPlayer.Pace, SecondsPerMicrosecond = EventPlayer.SecondsPerMicrosecond,
+                    HoldSeconds = EventPlayer.HoldSeconds,
                     Surfaces = gun.Surfaces, Beams = gun.Beams, Fire = FireSettings, OutsideDetector = EventDrawing.OutsideDetector, HideTracks = !EventDrawing.ShowTracks, HideHits = !EventDrawing.ShowHits, HidePassive = !EventDrawing.PassiveMaterial,
+                    HideBackground = !StageColours.ShowBackground,
                 };
                 foreach (HitLayer hits in HitLayer.All)
                 {
@@ -409,6 +413,8 @@ namespace RootView.EditorTools
                 EventPlayer.SkipQuiet = session.SkipQuiet;
                 EventPlayer.Continuous = session.Continuous;
                 EventPlayer.KeepTime = session.KeepTime;
+                EventPlayer.HoldSeconds = session.HoldSeconds >= 0 ? session.HoldSeconds : EventPlayer.DefaultHoldSeconds;
+                StageColours.ShowBackground = !session.HideBackground;
                 EventPlayer.Duration = session.Duration > 0 ? session.Duration : 4;
                 EventPlayer.SecondsPerMicrosecond = Math.Max(0, session.SecondsPerMicrosecond);
                 EventPlayer.Speed = 1; // the slow-down is the one control; a speed is no longer offered

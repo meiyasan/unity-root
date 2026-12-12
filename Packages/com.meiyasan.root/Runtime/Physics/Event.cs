@@ -112,6 +112,11 @@ namespace RootView.Physics
         /// simulation of something the file does not hold (its ancestry cut off).
         /// </summary>
         public byte Source;
+        /// <summary>
+        /// Whether its time is not the file's but was placed with its collision, at the event's impact: the reader gave it
+        /// none (a reconstruction's particle: <see cref="Paths.Placed"/>). Placed again when the impact moves.
+        /// </summary>
+        public bool TimePlaced;
     }
 
     public struct TrackPoint
@@ -128,6 +133,12 @@ namespace RootView.Physics
         public double PathLength;
         /// <summary>The particle (simulation) or track (reconstruction) this point belongs to.</summary>
         public ItemRef Owner;
+        /// <summary>
+        /// Whether its time is not the file's but was placed with its collision, from the event's impact: the reader gave
+        /// it none (a point of a reconstructed track no detector timed, and the path followed from it: <see cref="Paths.Placed"/>).
+        /// Placed again when the impact moves.
+        /// </summary>
+        public bool TimePlaced;
     }
 
     public struct Hit
@@ -204,6 +215,117 @@ namespace RootView.Physics
         public long Timestamp;
         /// <summary>The numbers its file holds beside what is drawn (a reconstruction's scores and labels); null or empty for most events.</summary>
         public EventValues Values;
+        /// <summary>
+        /// The hits left out when it was read, each an exact repeat of one it keeps (<see cref="ExactRepeats"/>); null when
+        /// none was. An event built keeps what this says of the collections it holds hits of.
+        /// </summary>
+        public RepeatsLeftOut Repeats;
+    }
+
+    /// <summary>
+    /// What was left out of an event when it was read: hits that repeat one it keeps, exactly (<see cref="ExactRepeats"/>).
+    /// For each, its collection, its number there (<see cref="ItemTable.Id"/>) and the number of the copy kept in its
+    /// place, in the order they were left out. Immutable.
+    /// </summary>
+    public sealed class RepeatsLeftOut
+    {
+        private readonly string[] collections;
+        private readonly long[] ids, kept;
+        private Dictionary<string, int> counts; // how many of each collection, counted when first asked
+
+        /// <summary>The hits left out, one for each place of the three lists (as many as the shortest has).</summary>
+        /// <param name="collections">Each hit's collection.</param>
+        /// <param name="ids">Each hit's number in its collection.</param>
+        /// <param name="kept">The number of the copy kept in its place.</param>
+        public RepeatsLeftOut(IReadOnlyList<string> collections, IReadOnlyList<long> ids, IReadOnlyList<long> kept)
+        {
+            int n = Math.Min(collections?.Count ?? 0, Math.Min(ids?.Count ?? 0, kept?.Count ?? 0));
+            this.collections = new string[n];
+            this.ids = new long[n];
+            this.kept = new long[n];
+            for (int k = 0; k < n; k++)
+            {
+                this.collections[k] = collections[k] ?? string.Empty;
+                this.ids[k] = ids[k];
+                this.kept[k] = kept[k];
+            }
+        }
+
+        /// <summary>How many hits were left out.</summary>
+        public int Count => ids.Length;
+        /// <summary>The collection of the <paramref name="k"/>-th hit left out.</summary>
+        public string Collection(int k) => collections[k];
+        /// <summary>Its number in its collection (<see cref="ItemTable.Id"/>).</summary>
+        public long Id(int k) => ids[k];
+        /// <summary>The number of the copy kept in its place, in the same collection.</summary>
+        public long KeptId(int k) => kept[k];
+
+        /// <summary>How many hits of a collection were left out.</summary>
+        public int In(string collection)
+        {
+            if (collection == null) return 0;
+            Dictionary<string, int> of = counts;
+            if (of == null)
+            {
+                of = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (string name in collections)
+                {
+                    of.TryGetValue(name, out int n);
+                    of[name] = n + 1;
+                }
+                counts = of;
+            }
+            return of.TryGetValue(collection, out int found) ? found : 0;
+        }
+
+        /// <summary>Both together, each hit left out once (by its collection and number); null when neither has any.</summary>
+        public static RepeatsLeftOut Joined(RepeatsLeftOut a, RepeatsLeftOut b)
+        {
+            bool hasA = a != null && a.Count > 0, hasB = b != null && b.Count > 0;
+            if (!hasB || ReferenceEquals(a, b)) return hasA ? a : null;
+            if (!hasA) return b;
+            var seen = new HashSet<(string, long)>();
+            var c = new List<string>(a.collections);
+            var i = new List<long>(a.ids);
+            var k = new List<long>(a.kept);
+            for (int j = 0; j < a.Count; j++) seen.Add((a.collections[j], a.ids[j]));
+            for (int j = 0; j < b.Count; j++)
+                if (seen.Add((b.collections[j], b.ids[j])))
+                {
+                    c.Add(b.collections[j]);
+                    i.Add(b.ids[j]);
+                    k.Add(b.kept[j]);
+                }
+            return c.Count == a.Count ? a : new RepeatsLeftOut(c, i, k);
+        }
+
+        // What it says of the collections some hits are in (by the index of their names): itself when that is all of it,
+        // null when it is none of it.
+        internal RepeatsLeftOut OfHitsIn(ReadOnlySpan<int> hitCollections, IReadOnlyList<string> names)
+        {
+            var heldAt = new bool[names.Count];
+            foreach (int c in hitCollections)
+                if (c >= 0 && c < heldAt.Length) heldAt[c] = true;
+            var held = new HashSet<string>(StringComparer.Ordinal);
+            for (int c = 0; c < heldAt.Length; c++)
+                if (heldAt[c]) held.Add(names[c] ?? string.Empty);
+            int n = 0;
+            foreach (string c in collections)
+                if (held.Contains(c)) n++;
+            if (n == collections.Length) return this;
+            if (n == 0) return null;
+            var kc = new List<string>(n);
+            var ki = new List<long>(n);
+            var kk = new List<long>(n);
+            for (int j = 0; j < collections.Length; j++)
+                if (held.Contains(collections[j]))
+                {
+                    kc.Add(collections[j]);
+                    ki.Add(ids[j]);
+                    kk.Add(kept[j]);
+                }
+            return new RepeatsLeftOut(kc, ki, kk);
+        }
     }
 
     // ---- tables: the immutable, columnar form ------------------------------------------------
@@ -243,6 +365,7 @@ namespace RootView.Physics
         private bool[] hasEndpoint = Array.Empty<bool>();
         private int[] parent = Array.Empty<int>();
         private byte[] source = Array.Empty<byte>();
+        private bool[] timePlaced = Array.Empty<bool>();
 
         public override ItemKind Kind => ItemKind.Particle;
         public ReadOnlySpan<int> Pdg => pdg;
@@ -257,6 +380,8 @@ namespace RootView.Physics
         public ReadOnlySpan<int> Parent => parent;
         /// <summary>Where each particle comes from (<see cref="Particle.Source"/>): 0, the event itself.</summary>
         public ReadOnlySpan<byte> Source => source;
+        /// <summary>Whether each particle's time was placed at the impact rather than read (<see cref="Particle.TimePlaced"/>).</summary>
+        public ReadOnlySpan<bool> TimePlaced => timePlaced;
 
         /// <summary>
         /// Whether particle <paramref name="i"/> is background: merged into the event from another source, or
@@ -286,6 +411,7 @@ namespace RootView.Physics
             t.hasEndpoint = new bool[n];
             t.parent = new int[n];
             t.source = new byte[n];
+            t.timePlaced = new bool[n];
             for (int i = 0; i < n; i++)
             {
                 Particle r = rows[i];
@@ -303,6 +429,7 @@ namespace RootView.Physics
                 t.hasEndpoint[i] = r.HasEndpoint;
                 t.parent[i] = r.Parent;
                 t.source[i] = r.Source;
+                t.timePlaced[i] = r.TimePlaced;
             }
             return t;
         }
@@ -316,6 +443,7 @@ namespace RootView.Physics
         private double[] time = Array.Empty<double>();
         private double[] pathLength = Array.Empty<double>();
         private ItemRef[] owner = Array.Empty<ItemRef>();
+        private bool[] timePlaced = Array.Empty<bool>();
 
         public override ItemKind Kind => ItemKind.TrackPoint;
         public ReadOnlySpan<Vec3> Position => position;
@@ -324,6 +452,8 @@ namespace RootView.Physics
         public ReadOnlySpan<double> Time => time;
         public ReadOnlySpan<double> PathLength => pathLength;
         public ReadOnlySpan<ItemRef> Owner => owner;
+        /// <summary>Whether each point's time was placed from the impact rather than read (<see cref="TrackPoint.TimePlaced"/>).</summary>
+        public ReadOnlySpan<bool> TimePlaced => timePlaced;
 
         internal static TrackPointTable From(List<TrackPoint> rows, CollectionNames names)
         {
@@ -336,6 +466,7 @@ namespace RootView.Physics
             t.time = new double[n];
             t.pathLength = new double[n];
             t.owner = new ItemRef[n];
+            t.timePlaced = new bool[n];
             for (int i = 0; i < n; i++)
             {
                 TrackPoint r = rows[i];
@@ -348,6 +479,7 @@ namespace RootView.Physics
                 t.time[i] = r.Time;
                 t.pathLength[i] = r.PathLength;
                 t.owner[i] = r.Owner;
+                t.timePlaced[i] = r.TimePlaced;
             }
             return t;
         }
@@ -553,7 +685,7 @@ namespace RootView.Physics
         /// <summary>The event with nothing in it. Sinks are handed this instead of null.</summary>
         public static readonly Event Empty = new EventBuilder().Build();
 
-        public EventHeader Header { get; }
+        public EventHeader Header { get; private set; }
         public ParticleTable Particles { get; }
         public TrackPointTable TrackPoints { get; }
         public HitTable Hits { get; }
@@ -583,6 +715,20 @@ namespace RootView.Physics
         public double TimeLast { get; }
         /// <summary>The time of the very first item, ns: <see cref="TimeMin"/>, or earlier when a time window holds the clock.</summary>
         public double TimeFirst => activityMin;
+        /// <summary>Whether track point <paramref name="k"/>'s time was placed from the impact rather than read (<see cref="TrackPoint.TimePlaced"/>).</summary>
+        public bool IsPlacedPoint(int k) => k >= 0 && k < TrackPoints.Count && TrackPoints.TimePlaced[k];
+        /// <summary>
+        /// The time of the first item whose time was read, not placed (<see cref="Particle.TimePlaced"/>), ns: of its track points,
+        /// hits and clusters, else of its particles; 0 when none has a time.
+        /// </summary>
+        public double FirstUnplacedTime { get; }
+        /// <summary>
+        /// The impact the times without a reading were placed at (<see cref="Paths.Placed"/>), ns: what they move with when the
+        /// impact moves; NaN when no time of the event is placed.
+        /// </summary>
+        public double PlacedAt { get; }
+        /// <summary>Whether any of its times was placed at the impact rather than read (<see cref="PlacedAt"/>).</summary>
+        public bool HasPlacedTimes => !double.IsNaN(PlacedAt);
 
         private readonly double activityMin, activityMax;
         private bool windowed;
@@ -648,11 +794,23 @@ namespace RootView.Physics
             if (changed) FrameCollisions.Forget(this);
         }
 
+        /// <summary>
+        /// Keeps, beside what was left out of it as exact repeats when it was built (<see cref="ExactRepeats"/>), what its
+        /// file says was left out when it was first read, of the collections it holds hits of: before anyone draws it.
+        /// </summary>
+        internal void SetRepeats(RepeatsLeftOut repeats)
+        {
+            EventHeader header = Header;
+            RepeatsLeftOut joined = RepeatsLeftOut.Joined(repeats, header.Repeats);
+            header.Repeats = joined?.OfHitsIn(Hits.Collection, Collections);
+            Header = header;
+        }
+
         public bool IsEmpty => ItemCount == 0;
         public int ItemCount => Particles.Count + TrackPoints.Count + Hits.Count + Clusters.Count + Tracks.Count + Links.Count;
 
         internal Event(EventHeader header, ParticleTable particles, TrackPointTable trackPoints, HitTable hits,
-            ClusterTable clusters, TrackTable tracks, LinkTable links, string[] collections)
+            ClusterTable clusters, TrackTable tracks, LinkTable links, string[] collections, double placedAt = double.NaN)
         {
             Header = header;
             Particles = particles;
@@ -672,6 +830,29 @@ namespace RootView.Physics
             activityMin = min <= max ? min : 0;
             TimeLast = min <= max ? max : 0;
             activityMax = ActivityEnd(activityMin, TimeLast, trackPoints.Time, hits.Time, clusters.Time);
+
+            // what was placed with the collision moves with the impact: when it was placed, and the first time read
+            bool placed = false;
+            foreach (bool p in particles.TimePlaced) placed |= p;
+            foreach (bool p in trackPoints.TimePlaced) placed |= p;
+            PlacedAt = placed && !double.IsNaN(placedAt) ? placedAt : double.NaN;
+            if (!placed) FirstUnplacedTime = activityMin;
+            else
+            {
+                double first = double.PositiveInfinity;
+                First(trackPoints.Time, trackPoints.TimePlaced, ref first);
+                First(hits.Time, default, ref first);
+                First(clusters.Time, default, ref first);
+                if (double.IsPositiveInfinity(first)) First(particles.Time, particles.TimePlaced, ref first);
+                FirstUnplacedTime = double.IsPositiveInfinity(first) ? 0 : first;
+            }
+        }
+
+        // The least time known of those not placed (of all, without a record of which are), into first.
+        private static void First(ReadOnlySpan<double> times, ReadOnlySpan<bool> placed, ref double first)
+        {
+            for (int i = 0; i < times.Length; i++)
+                if (!double.IsNaN(times[i]) && (placed.Length == 0 || !placed[i]) && times[i] < first) first = times[i];
         }
 
         // Where the clock ends: at the last item, unless the last half percent of the items alone
@@ -743,6 +924,8 @@ namespace RootView.Physics
         private readonly List<Link> links = new List<Link>();
 
         public EventHeader Header = new EventHeader { Entry = -1, Source = string.Empty };
+        /// <summary>The impact the times marked placed were placed at (<see cref="Event.PlacedAt"/>), ns; NaN: none is.</summary>
+        public double PlacedAt = double.NaN;
 
         public int Add(in Particle particle) { particles.Add(particle); return particles.Count - 1; }
         public int Add(in TrackPoint point) { trackPoints.Add(point); return trackPoints.Count - 1; }
@@ -760,7 +943,12 @@ namespace RootView.Physics
             var c = ClusterTable.From(clusters, names);
             var t = TrackTable.From(tracks, names);
             var l = LinkTable.FromRows(links, names);
-            return new Event(Header, p, tp, h, c, t, l, names.ToArray());
+            string[] collections = names.ToArray();
+            // what was left out as exact repeats is said of the collections it holds hits of: a stage of an event kept
+            // alone, or two events laid together, keeps what concerns its own hits
+            EventHeader header = Header;
+            if (header.Repeats != null) header.Repeats = header.Repeats.OfHitsIn(h.Collection, collections);
+            return new Event(header, p, tp, h, c, t, l, collections, PlacedAt);
         }
     }
 

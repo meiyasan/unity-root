@@ -27,6 +27,8 @@ namespace RootView.Tests
         private readonly double duration = EventPlayer.Duration, speed = EventPlayer.Speed, slowDown = EventPlayer.SecondsPerMicrosecond, pace = EventPlayer.Pace;
         private readonly int capacity = EventPlayer.Capacity;
         private readonly bool skipQuiet = EventPlayer.SkipQuiet;
+        // the grace time at an event's end (attract mode's own, while on, is not the user's: it stood down above)
+        private readonly double hold = EventPlayer.HoldSeconds;
         // the user's own filter: the one in use, in either look
         private readonly EventFilter filter = EventFilter.Own;
         private readonly ParticleStyleTable style = ParticleStyleTable.Current;
@@ -39,10 +41,24 @@ namespace RootView.Tests
         // The stage highlighted greys the others: a test's layers draw every stage in its own colours (the picture most
         // tests were written for; a test of the highlight sets it), a segmentation's hits judged where they can be.
         private readonly Stage? highlight = StageColours.Highlight;
+        // The background highlighted greys everything else, and the background left out is not drawn: a test's layers draw it, in its colour.
+        private readonly bool highlightBackground = StageColours.HighlightBackground, showBackground = StageColours.ShowBackground;
         private readonly bool segmentationOn = StageColours.SegmentationOn;
         private readonly SegmentationColouring segmentation = StageColours.Segmentation;
         // Where the outreach look's light stands, when something chooses (a collision picked): at the interaction point.
         private readonly Func<Event, OutreachLayer.LightPlace?> lightAt = OutreachLayer.LightAt;
+        // What the experiment's display declares of the collections (CollectionRoles): a step or a repeat off at first, a
+        // sampling calorimeter's fraction, the bits of a cell id that name its readout cell. A test's events are of no
+        // experiment: nothing is declared unless the test declares it. (The collections switched on, EventFilter's
+        // ShownCollections, go with the filter.)
+        private readonly Func<string, CollectionRole> roles = CollectionRoles.RoleOf;
+        private readonly Func<string, double> fractions = CollectionRoles.SamplingFractionOf;
+        private readonly Func<string, ulong> readoutMasks = CollectionRoles.ReadoutMaskOf;
+        // The experiment's steps: their plans take Run in and Set up from the user's settings, and ask the runner
+        // whether a step runs now, through hooks the editor sets. A test that stands its own in (and a fired event's
+        // folder of its own) gives them back even if it is dropped half way; a test sets its own, none is reset here.
+        private readonly Func<string, (string RunIn, string SetUp)> runnerOf = Pipeline.RunnerOf;
+        private readonly Func<string, bool> runningNow = Pipeline.RunningNow;
         // The user may have tracks or hits switched off: a test's layers draw both.
         private readonly bool showTracks = EventDrawing.ShowTracks, showHits = EventDrawing.ShowHits;
         // The user's plots hear every event the queue publishes: a test's would be added into their
@@ -69,15 +85,20 @@ namespace RootView.Tests
             EventPlayer.Speed = 1; // forwards at speed 1, paced by time, at the default slow-down, unless a test asks otherwise
             EventPlayer.Pace = 0;
             EventPlayer.SecondsPerMicrosecond = EventPlayer.DefaultSecondsPerMicrosecond;
+            EventPlayer.HoldSeconds = 0; // in turn, the next event at once unless a test asks for a grace time
             EventFilter.Own = new EventFilter();
             ParticleStyleTable.Current = ParticleStyleTable.ByCharge();
             TrackLayer.StyleOverride = null;
             HitLayer.ColourOverride = UnityEngine.Color.clear;
             HitLayer.SkipCollections = new string[0];
-            StageColours.Highlight = null;
+            StageColours.Highlight = null; // (the background's highlight let go with it)
+            StageColours.ShowBackground = true;
             StageColours.SegmentationOn = true;
             StageColours.Segmentation = SegmentationColouring.RightOrWrong;
             OutreachLayer.LightAt = null;
+            CollectionRoles.RoleOf = null;
+            CollectionRoles.SamplingFractionOf = null;
+            CollectionRoles.ReadoutMaskOf = null;
             EventDrawing.ShowTracks = EventDrawing.ShowHits = true;
         }
 
@@ -91,6 +112,7 @@ namespace RootView.Tests
             EventPlayer.Continuous = continuous;
             EventPlayer.KeepTime = keepTime;
             EventPlayer.SkipQuiet = skipQuiet;
+            EventPlayer.HoldSeconds = hold;
             EventPlayer.Duration = duration;
             EventPlayer.SecondsPerMicrosecond = slowDown;
             EventPlayer.Speed = speed;
@@ -103,9 +125,17 @@ namespace RootView.Tests
             HitLayer.ColourOverride = hitOverride;
             HitLayer.SkipCollections = skipCollections;
             StageColours.Highlight = highlight;
+            if (highlightBackground) StageColours.HighlightBackground = true; // (the stage's highlight none then, as it was)
+            StageColours.ShowBackground = showBackground; // after it: highlighting draws the background
             StageColours.SegmentationOn = segmentationOn;
             StageColours.Segmentation = segmentation;
             OutreachLayer.LightAt = lightAt;
+            CollectionRoles.RoleOf = roles;
+            CollectionRoles.SamplingFractionOf = fractions;
+            CollectionRoles.ReadoutMaskOf = readoutMasks;
+            Pipeline.RunnerOf = runnerOf;
+            Pipeline.RunningNow = runningNow;
+            EventDisplayRun.FiredFolder = null; // fired events' files in the project's own folder again
             // back before the user's events are, so that they see the event shown come back
             foreach (Plots.LiveHistogram plot in plots) plot.Listen();
             foreach (Plots.SpiderPlot spider in spiders) spider.Listen();

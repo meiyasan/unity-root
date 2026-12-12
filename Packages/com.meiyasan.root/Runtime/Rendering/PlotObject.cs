@@ -31,7 +31,7 @@ namespace RootView.Rendering
         private Mesh mesh, axesMesh;
         private Material material, axesMaterial;
         private MeshFilter filter;
-        private MeshRenderer renderer;
+        private MeshRenderer meshRenderer;
         private GameObject axes;
         private readonly List<TextMesh> labels = new List<TextMesh>();
 
@@ -63,9 +63,9 @@ namespace RootView.Rendering
             // Not "??": a missing component is a Unity null, which C#'s ?? takes for an object.
             if (filter == null) filter = gameObject.GetComponent<MeshFilter>();
             if (filter == null) filter = gameObject.AddComponent<MeshFilter>();
-            if (renderer == null) renderer = gameObject.GetComponent<MeshRenderer>();
-            if (renderer == null) renderer = gameObject.AddComponent<MeshRenderer>();
-            filter.hideFlags = renderer.hideFlags = HideFlags.DontSave;
+            if (meshRenderer == null) meshRenderer = gameObject.GetComponent<MeshRenderer>();
+            if (meshRenderer == null) meshRenderer = gameObject.AddComponent<MeshRenderer>();
+            filter.hideFlags = meshRenderer.hideFlags = HideFlags.DontSave;
             if (mesh == null) filter.sharedMesh = mesh = new Mesh { name = "Plot", hideFlags = HideFlags.DontSave, indexFormat = IndexFormat.UInt32 };
             if (material == null)
             {
@@ -75,10 +75,10 @@ namespace RootView.Rendering
                 if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
                 if (shader == null) { Debug.LogWarning("RootView: no shader to draw a plot with (RootView/PlotBox is missing from the build)."); return; }
                 material = new Material(shader) { name = "Plot", hideFlags = HideFlags.DontSave };
-                renderer.sharedMaterial = material;
+                meshRenderer.sharedMaterial = material;
             }
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
+            meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            meshRenderer.receiveShadows = false;
             built = -1;
         }
 

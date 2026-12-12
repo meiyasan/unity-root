@@ -37,10 +37,19 @@ namespace RootView.Physics
     /// none where other hits of its collection stand for something simulated, and not judged in a
     /// collection none of whose hits does (the event holds nothing of its detector's simulation to
     /// compare it with). A simulated hit with no reconstructed hit within <see cref="FarCm"/> was missed.
+    /// The hits of a step of the reconstruction kept in its output (<see cref="CollectionRoles"/>: light
+    /// attenuated along fibres, photo-electrons counted) are not the simulation and never missed. A
+    /// reconstructed hit whose links name such hits is judged by their particles, and stands for the simulated
+    /// hits of its cell as it is read out (<see cref="CollectionRoles.ReadoutMask"/>); with none there, and only
+    /// where the cells cannot be compared (a readout cell not declared), for those of the same particles within
+    /// <see cref="FarCm"/>, never for another detector's whose cells can. One with no link is compared with a
+    /// step's hits of its cell only where no simulated hit is in it (a file that kept the step and not the
+    /// simulated hits it was made from).
     /// A reconstructed track is compared by the links to the particles: one particle, good; several,
     /// ambiguous; none, wrong where other tracks of its collection have links, and not judged in a
-    /// collection that has none (nothing to compare it with). A charged particle that left hits and
-    /// has no track was missed.
+    /// collection that has none (nothing to compare it with), nor when it has no point of its own (a
+    /// segment that draws nothing, or a track its segments draw: what is drawn of it is judged there).
+    /// A charged particle that left hits and has no track was missed.
     ///
     /// In an event with background merged into it (particles of another source), a reconstructed hit
     /// or track that stands only for background is <see cref="Reconstructed.Background"/>, and what the
@@ -75,7 +84,10 @@ namespace RootView.Physics
         /// <summary>Reconstructed hits with nothing simulated about them, in collections that hold noise.</summary>
         public int Noise { get; private set; }
         /// <summary>Reconstructed hits and tracks not judged, in an event that is compared: their collection has nothing to hold them against.</summary>
-        /// <remarks>A hit: no hit of its collection stands for anything simulated. A track: no track of its collection is linked to a particle.</remarks>
+        /// <remarks>
+        /// A hit: no hit of its collection stands for anything simulated. A track: no track of its collection is linked to a particle,
+        /// or it has no link and no point of its own (nothing is drawn as it).
+        /// </remarks>
         public int NotJudged { get; private set; }
         /// <summary>Reconstructed hits and tracks that stand only for background merged into the event.</summary>
         public int Background { get; private set; }
@@ -133,6 +145,9 @@ namespace RootView.Physics
         private static RecoQuality kept;
         private static double keptGood, keptFar;
 
+        // Judged again when the experiment says otherwise of its collections: another step, another readout cell.
+        static RecoQuality() => CollectionRoles.Changed += () => kept = null;
+
         /// <summary>The comparison for an event, worked out once.</summary>
         public static RecoQuality Of(Event e)
         {
@@ -169,16 +184,21 @@ namespace RootView.Physics
             q.track = new Reconstructed[tracks.Count];
             q.particleMissed = new bool[particles.Count];
 
+            // A step of the reconstruction kept in its output (CollectionRoles) is not the simulation: its hits are
+            // kept apart, never missed, and compared with only where nothing else is.
+            IReadOnlyList<CollectionRole> roles = CollectionRoles.In(e);
+            bool IsStep(int i) => roles[hits.Collection[i]] == CollectionRole.Step;
             var simulated = new List<int>();
+            var stepped = new List<int>();
             var reconstructed = new List<int>();
             for (int i = 0; i < hits.Count; i++)
             {
-                if (hits.Stage[i] == Stage.Simulation) simulated.Add(i);
+                if (hits.Stage[i] == Stage.Simulation) (IsStep(i) ? stepped : simulated).Add(i);
                 else if (hits.Stage[i] == Stage.Reconstruction) reconstructed.Add(i);
             }
             bool tracksLinked = TruthLinks.Matched(e, ItemKind.Track) > 0;
-            q.HasSimulation = simulated.Count > 0 || e.Count(ItemKind.Particle, Stage.Simulation) > 0;
-            q.HitsCompared = simulated.Count > 0 && reconstructed.Count > 0;
+            q.HasSimulation = simulated.Count > 0 || stepped.Count > 0 || e.Count(ItemKind.Particle, Stage.Simulation) > 0;
+            q.HitsCompared = (simulated.Count > 0 || stepped.Count > 0) && reconstructed.Count > 0;
             q.TracksLinked = tracksLinked;
             q.Compared = q.HitsCompared || tracksLinked;
             q.HasBackground = e.HasBackground;
@@ -188,7 +208,7 @@ namespace RootView.Physics
                     if (particles.IsBackground(hits.Particle[s])) q.BackgroundHits++;
 
             // ---- hits ----
-            if (simulated.Count > 0 && reconstructed.Count > 0)
+            if (q.HitsCompared)
             {
                 double far = Math.Max(1e-6, FarCm), good = Math.Min(Math.Max(0, GoodCm), far);
                 var grid = new Dictionary<long, List<int>>();
@@ -201,19 +221,90 @@ namespace RootView.Physics
                     there.Add(i);
                 }
                 foreach (int s in simulated) Put(grid, s);
-                // The detector's own word for "the same place": the cell a hit is in. A calorimeter's cell is
-                // wider than any distance worth asking for, and its reconstructed hit sits at the cell's centre.
+                // The detector's own word for "the same place": the cell a hit is in, as it is read out (a simulated
+                // hit's cell id can name something finer that the readout leaves out, a fibre within the cell:
+                // CollectionRoles.ReadoutMask). A calorimeter's cell is wider than any distance worth asking for, and
+                // its reconstructed hit sits at the cell's centre.
+                var masks = new ulong[e.Collections.Count];
+                for (int c = 0; c < masks.Length; c++) masks[c] = CollectionRoles.ReadoutMask(e.Collections[c]);
+                ulong ReadoutCell(int i) => hits.CellId[i] & masks[hits.Collection[i]];
                 var byCell = new Dictionary<ulong, List<int>>();
                 foreach (int s in simulated)
                 {
-                    ulong id = hits.CellId[s];
+                    ulong id = ReadoutCell(s);
                     if (id == 0) continue;
                     if (!byCell.TryGetValue(id, out List<int> there)) byCell[id] = there = new List<int>();
+                    there.Add(s);
+                }
+                // The steps' hits by their cell: for a reconstructed hit with no link and no simulated hit in its cell (a
+                // file that kept a step and not the simulated hits it was made from), they still say which particles
+                // made it.
+                var stepsByCell = new Dictionary<ulong, List<int>>();
+                foreach (int s in stepped)
+                {
+                    ulong id = ReadoutCell(s);
+                    if (id == 0) continue;
+                    if (!stepsByCell.TryGetValue(id, out List<int> there)) stepsByCell[id] = there = new List<int>();
                     there.Add(s);
                 }
                 var seen = new HashSet<int>();
                 var seenFar = new HashSet<int>(); // the particles within FarCm, for a hit with nothing within GoodCm
                 var stoodFor = new bool[hits.Count];
+                // Whether a collection's cells can be compared, found once for each asked about: a reconstructed one's when
+                // one of its hits shares its readout cell with a simulated hit, a simulated one's when one of its hits shares
+                // its readout cell with a reconstructed hit or a step's.
+                var compared = new Dictionary<int, bool>();
+                HashSet<ulong> madeCells = null; // the readout cells of the reconstructed hits and the steps' hits
+                bool CellsCompared(int collection, bool simulation)
+                {
+                    if (compared.TryGetValue(collection, out bool known)) return known;
+                    bool shared = false;
+                    if (simulation)
+                    {
+                        if (madeCells == null)
+                        {
+                            madeCells = new HashSet<ulong>(stepsByCell.Keys);
+                            foreach (int r in reconstructed)
+                            {
+                                ulong id = ReadoutCell(r);
+                                if (id != 0) madeCells.Add(id);
+                            }
+                        }
+                        foreach (int s in simulated)
+                            if (hits.Collection[s] == collection && madeCells.Contains(ReadoutCell(s))) { shared = true; break; }
+                    }
+                    else
+                        foreach (int r in reconstructed)
+                            if (hits.Collection[r] == collection && byCell.ContainsKey(ReadoutCell(r))) { shared = true; break; }
+                    compared[collection] = shared;
+                    return shared;
+                }
+                // What a reconstructed hit made through a step stands for (its links name the step's hits, made from the
+                // simulated hits on the way: the fibres' light counted at their ends): the simulated hits of its readout
+                // cell. With none there, and only where its collection's cells cannot be compared (a readout cell not
+                // declared), those of the particles its links name (of) within FarCm whose cells cannot be compared either:
+                // another detector's hits, told apart by their cells, are not what it was made from.
+                void StandFor(int r, HashSet<int> of)
+                {
+                    ulong cell = ReadoutCell(r);
+                    if (cell != 0 && byCell.TryGetValue(cell, out List<int> sameCell))
+                    {
+                        foreach (int s in sameCell) stoodFor[s] = true;
+                        return;
+                    }
+                    if (CellsCompared(hits.Collection[r], false)) return;
+                    Vec3 p = hits.Position[r];
+                    int cx = At(p.X), cy = At(p.Y), cz = At(p.Z);
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dz = -1; dz <= 1; dz++)
+                            {
+                                if (!grid.TryGetValue(Cell(cx + dx, cy + dy, cz + dz), out List<int> there)) continue;
+                                foreach (int s in there)
+                                    if (of.Contains(hits.Particle[s]) && (hits.Position[s] - p).Magnitude <= far && !CellsCompared(hits.Collection[s], true))
+                                        stoodFor[s] = true;
+                            }
+                }
                 // each hit's particles kept, in the order of the hits (the reconstructed are in that order)
                 q.particlesEnd = new int[hits.Count];
                 var matched = new List<int>();
@@ -234,27 +325,39 @@ namespace RootView.Physics
                 // with nothing simulated about it a mistake. Elsewhere the event holds nothing of that
                 // detector's simulation (a file that kept only the reconstruction of it).
                 var comparedIn = new HashSet<int>();
+                // the hits each reconstructed hit's links name (found once for the event: TruthLinks.LinksOf)
+                var linked = new HashSet<int>();
+                LinkTable links = e.Links;
                 foreach (int r in reconstructed)
                 {
                     // the file's own word first: links from this hit to simulated hits
-                    HashSet<int> linked = TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Hit, r), ItemKind.Hit);
-                    if (linked != null && linked.Count > 0)
+                    linked.Clear();
+                    var me = new ItemRef(ItemKind.Hit, r);
+                    foreach (int k in TruthLinks.LinksOf(e, me))
+                    {
+                        ItemRef other = links.From[k].Equals(me) ? links.To[k] : links.From[k];
+                        if (other.Kind == ItemKind.Hit) linked.Add(other.Index);
+                    }
+                    if (linked.Count > 0)
                     {
                         seen.Clear();
-                        bool own = false;
+                        bool own = false, throughStep = false;
                         foreach (int s in linked)
                         {
                             if (s < 0 || s >= hits.Count) continue;
-                            stoodFor[s] = true;
+                            if (IsStep(s)) throughStep = true;
+                            else stoodFor[s] = true;
                             seen.Add(hits.Particle[s]);
                             own |= !particles.IsBackground(hits.Particle[s]);
                         }
                         q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                         comparedIn.Add(hits.Collection[r]);
                         Keep(r, seen);
+                        if (throughStep) StandFor(r, seen);
                         continue;
                     }
-                    if (hits.CellId[r] != 0 && byCell.TryGetValue(hits.CellId[r], out List<int> sameCell))
+                    ulong readout = ReadoutCell(r);
+                    if (readout != 0 && (byCell.TryGetValue(readout, out List<int> sameCell) || stepsByCell.TryGetValue(readout, out sameCell)))
                     {
                         seen.Clear();
                         bool own = false;
@@ -321,19 +424,36 @@ namespace RootView.Physics
                 var found = new bool[particles.Count];
                 var of = new HashSet<int>[tracks.Count];
                 // A collection the file links none of to a particle (a projection, a detector's own segments)
-                // has nothing to compare with: its tracks are not judged, not wrong.
+                // has nothing to compare with: its tracks are not judged, not wrong. Nor is a track with no link
+                // and no point of its own: a segment that draws nothing (its track's links go to the segments
+                // that draw it), or a track its segments draw, which are judged as it is.
                 var linkedIn = new HashSet<int>();
                 for (int t = 0; t < tracks.Count; t++)
                 {
                     of[t] = TruthLinks.IndicesOf(e, new ItemRef(ItemKind.Track, t), ItemKind.Particle);
                     if (of[t].Count > 0) linkedIn.Add(tracks.Collection[t]);
                 }
+                // whether a track has a point of its own: its count, else a point that names it (looked for once, when asked)
+                bool[] owning = null;
+                bool HasPoints(int t)
+                {
+                    if (tracks.PointCount[t] > 0) return true;
+                    if (owning == null)
+                    {
+                        owning = new bool[tracks.Count];
+                        ReadOnlySpan<ItemRef> owners = e.TrackPoints.Owner;
+                        foreach (ItemRef owner in owners)
+                            if (owner.Kind == ItemKind.Track && owner.Index >= 0 && owner.Index < owning.Length) owning[owner.Index] = true;
+                    }
+                    return owning[t];
+                }
                 for (int t = 0; t < tracks.Count; t++)
                 {
                     int n = of[t].Count;
                     bool own = false;
                     foreach (int p in of[t]) own |= !particles.IsBackground(p);
-                    q.track[t] = n > 0 && !own ? Reconstructed.Background : n == 1 ? Reconstructed.Good : n > 1 ? Reconstructed.Ambiguous : linkedIn.Contains(tracks.Collection[t]) ? Reconstructed.Wrong : Reconstructed.Unknown;
+                    q.track[t] = n > 0 && !own ? Reconstructed.Background : n == 1 ? Reconstructed.Good : n > 1 ? Reconstructed.Ambiguous
+                        : linkedIn.Contains(tracks.Collection[t]) && HasPoints(t) ? Reconstructed.Wrong : Reconstructed.Unknown;
                     q.Count(q.track[t]);
                     q.tracksBy[(int)q.track[t]]++;
                     foreach (int p in of[t])

@@ -64,9 +64,10 @@ namespace RootView.EditorTools
         private static List<Physics.Event> kept;
         private static string keptFor;
 
-        // Which of a frame's collisions is taken (FrameCollisions: the first that the hits of its collisions follow); a
-        // new rule, a new number.
-        private const int CollisionRule = 2;
+        // Which of a frame's collisions is taken (FrameCollisions: the one its impact is the start of, the time its file
+        // lists for the candidate's busiest collision where it lists them; none where the file prefers none); a new rule,
+        // a new number.
+        private const int CollisionRule = 4;
 
         /// <summary>
         /// The collisions of the file (of its first <see cref="MostEntries"/> entries), each the

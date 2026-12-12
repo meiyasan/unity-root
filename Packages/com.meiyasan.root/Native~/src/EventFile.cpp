@@ -9,7 +9,7 @@ namespace rb::rvev {
 namespace {
 
 constexpr uint32_t kMagic = 0x56455652; // "RVEV"
-constexpr int kNewest = 4, kOldest = 1;
+constexpr int kNewest = 5, kOldest = 1;
 
 struct Reader {
    std::FILE *file = nullptr;
@@ -68,6 +68,12 @@ Event ReadEvent(Reader &r, int version)
    }
    e.collections.resize(size_t(r.Count()));
    for (std::string &name : e.collections) name = r.S();
+   if (version >= 5) {
+      // which times were placed at the impact rather than read, and that impact: read past
+      r.F64();
+      for (int k = 0; k < 2; ++k)
+         for (int32_t i = 0, n = r.Count(); i < n; ++i) r.I32();
+   }
 
    e.particles.resize(size_t(r.Count()));
    for (Particle &p : e.particles) {

@@ -8,13 +8,15 @@ using Event = RootView.Physics.Event;
 namespace RootView.Tests
 {
     /// <summary>
-    /// The collisions of a time frame and the one chosen among them. A frame of three collisions: the first with no hit
-    /// of the candidate's, the two others put by the reconstruction in its collisions 1 and 2 (which the truth numbers
-    /// the other way round). Its impact is the start of the collision the reconstruction put the most hits in, not the
-    /// first there is; a collision is a group by what belongs to it (its hits, the particles of the true collision matched
-    /// to it in space and time, what they made); one chosen leaves the others out and holds the clock to its own window,
-    /// narrowed about its time on demand; all of them are the frame whole; and each event starts with all of them. A frame
-    /// whose file says nothing of its collisions is as before.
+    /// The collisions of a time frame and the one chosen among them, as the file says them. A frame of three collisions: the
+    /// first with no hit of the candidate's (of a process no slot names: of no collision of the candidate), the two others
+    /// the candidate's collisions 1 and 2, as the raw hits' links name them in their weights, put by the reconstruction in
+    /// its collisions 1 and 2. Its impact is
+    /// the start of the collision the reconstruction put the most hits in, not the first there is; a collision is a group by
+    /// what belongs to it (its hits, the particles of the true collision matched to it by the hits they share, what they
+    /// made); one chosen leaves the others out and holds the clock to its own window, narrowed about its time on demand; all
+    /// of them are the frame whole; and each event starts with all of them. Nothing is matched by where a hit lies: a hit
+    /// the file names no collision for is of none. A frame whose file says nothing of its collisions is as before.
     /// </summary>
     public sealed class CollisionChoiceTests
     {
@@ -32,18 +34,25 @@ namespace RootView.Tests
         private const double Early = 1000, Alpha = 1030, Beta = 1045; // when the three collisions happen, ns
         private static readonly Vec3 EarlyAt = new Vec3(0, 0, 9), AlphaAt = new Vec3(0, 0, -2), BetaAt = new Vec3(0, 0, 4);
 
+        // What a raw hit's link weighs: the candidate's collision k × 1 000 000 + the generator status of what made the hit;
+        // a status alone (slot 0), of no collision of the candidate.
+        internal const int AlphaLink = 1000000 + 10001, BetaLink = 2000000 + 11001, BeamGasLink = 2001;
+
         // A frame as the reader gives it, with the generator statuses (every status but 1 the generator's history):
         //   particles 0-1: beta's final state (the truth's collision 1: the first class its particles name)
         //   particles 2-3: alpha's (the truth's 2), 15 ns before
-        //   particle 4: gamma's (the truth's 3), 30 ns before alpha: no hit of the candidate follows it
+        //   particle 4: gamma's (the truth's 3), 30 ns before alpha: no hit of the candidate, no slot names gamma's process
         //   particle 5: a beam-gas photon (background)
         //   particles 6-7: what Geant4 made of particles 2 and 0
         //   paths: particle 2 along x, particle 0 along y
         //   hits: alpha's put in the reconstruction's collision 1 (one of them in 2), beta's in 2, one rejected, one not
         //   scored, a simulated hit of particle 6, and two more of alpha's (the reconstruction's collision 1 the busiest)
+        //   links: each reconstructed hit's raw hit to what made it, a hit the file does not hold (a link of one item, to
+        //   none): alpha's the candidate's collision 1, beta's its collision 2, the rejected one the beam gas's
         // segmented: without the reconstruction's segmentation and truth (the simulated hit kept)
+        // linked: without the raw hits' links
         // moreOfBeta: so many more of beta's hits, put in 2, after the others
-        private static Event Frame(bool segmented = true, int moreOfBeta = 0)
+        private static Event Frame(bool segmented = true, bool linked = true, int moreOfBeta = 0)
         {
             var b = new EventBuilder();
             var particleKeys = new List<ItemKey>();
@@ -79,29 +88,30 @@ namespace RootView.Tests
             var slots = new List<double>();
             var truths = new List<double>();
             var ids = new Dictionary<string, int>();
-            void AddHit(string collection, Vec3 at, double time, int slot = -1, int truth = -1, Stage stage = Stage.Reconstruction, int particle = -1)
+            void AddHit(string collection, Vec3 at, double time, int slot = -1, int truth = -1, Stage stage = Stage.Reconstruction, int particle = -1, int link = 0)
             {
                 ids.TryGetValue(collection, out int id);
                 ids[collection] = id + 1;
-                b.Add(new Hit { Stage = stage, Collection = collection, Id = id, Position = at, Energy = 0.01, Time = time, Particle = particle });
+                int hit = b.Add(new Hit { Stage = stage, Collection = collection, Id = id, Position = at, Energy = 0.01, Time = time, Particle = particle });
+                if (linked && link > 0) b.Add(new Link { Stage = Stage.Reconstruction, Collection = collection + "RawHitLinks", Id = id, From = new ItemRef(ItemKind.Hit, hit), To = ItemRef.None, Weight = link });
                 if (slot < 0) return; // not scored
                 hitKeys.Add(new ItemKey(ItemKind.Hit, collection, id));
                 slots.Add(slot);
                 truths.Add(truth);
             }
-            AddHit("Tracker", new Vec3(10, 0, -2), 1031.0, 1, 1); // hit 0
-            AddHit("Tracker", new Vec3(20, 0, -2), 1031.5, 1, 1); // 1
-            AddHit("Tracker", new Vec3(30, 0, -2), 1032.0, 1, 1); // 2
-            AddHit("Tracker", new Vec3(25, 0, -2), 1032.0, 2, 1); // 3: alpha's, put in 2
-            AddHit("Tracker", new Vec3(0, 10, 4), 1046.0, 2, 2); // 4
-            AddHit("Tracker", new Vec3(0, 20, 4), 1046.5, 2, 2); // 5
-            AddHit("Tracker", new Vec3(0, 30, 4), 1047.0, 2, 2); // 6
-            AddHit("Tracker", new Vec3(50, 50, 50), 1040.0, 0, 0); // 7: rejected
-            AddHit("SiHits", new Vec3(5, 5, 0), 1044.0); // 8: not scored
+            AddHit("Tracker", new Vec3(10, 0, -2), 1031.0, 1, 1, link: AlphaLink); // hit 0
+            AddHit("Tracker", new Vec3(20, 0, -2), 1031.5, 1, 1, link: AlphaLink); // 1
+            AddHit("Tracker", new Vec3(30, 0, -2), 1032.0, 1, 1, link: AlphaLink); // 2
+            AddHit("Tracker", new Vec3(25, 0, -2), 1032.0, 2, 1, link: AlphaLink); // 3: alpha's, put in 2
+            AddHit("Tracker", new Vec3(0, 10, 4), 1046.0, 2, 2, link: BetaLink); // 4
+            AddHit("Tracker", new Vec3(0, 20, 4), 1046.5, 2, 2, link: BetaLink); // 5
+            AddHit("Tracker", new Vec3(0, 30, 4), 1047.0, 2, 2, link: BetaLink); // 6
+            AddHit("Tracker", new Vec3(50, 50, 50), 1040.0, 0, 0, link: BeamGasLink); // 7: rejected
+            AddHit("SiHits", new Vec3(5, 5, 0), 1044.0); // 8: not scored, no link (the detector's noise)
             AddHit("SimHits", new Vec3(40, 0, -2), 1033.0, stage: Stage.Simulation, particle: 6); // 9: what particle 6 left
-            AddHit("Tracker", new Vec3(15, 0, -2), 1031.2, 1, 1); // 10
-            AddHit("Tracker", new Vec3(35, 0, -2), 1031.8, 1, 1); // 11
-            for (int k = 0; k < moreOfBeta; k++) AddHit("Tracker", new Vec3(0, 32 + k, 4), 1047.2, 2, 2);
+            AddHit("Tracker", new Vec3(15, 0, -2), 1031.2, 1, 1, link: AlphaLink); // 10
+            AddHit("Tracker", new Vec3(35, 0, -2), 1031.8, 1, 1, link: AlphaLink); // 11
+            for (int k = 0; k < moreOfBeta; k++) AddHit("Tracker", new Vec3(0, 32 + k, 4), 1047.2, 2, 2, link: BetaLink);
 
             var columns = new List<ValueColumn> { new ValueColumn { Collection = "MCParticles", Field = Truth.StatusField, Values = statuses.ToArray(), Of = particleKeys.ToArray() } };
             if (segmented)
@@ -148,9 +158,10 @@ namespace RootView.Tests
             {
                 Event e = scene.Decoded(Frame());
                 FrameCollisions f = FrameCollisions.Of(e);
-                Assert.That(f.Starts.Count, Is.EqualTo(3), "three own collisions, more than 5 ns apart");
-                Assert.That(f.Starts[0].CollisionHits, Is.EqualTo(0), "no hit of the collisions follows gamma");
-                Assert.That(f.Starts[1].CollisionHits, Is.EqualTo(9), "all nine follow alpha, from 5 ns before it to 25 ns after");
+                Assert.That(f.Starts.Count, Is.EqualTo(3), "a start for each true collision: gamma, alpha, beta");
+                Assert.That((f.Starts[0].Time, f.Starts[0].TrueCollision, f.Starts[0].CollisionHits), Is.EqualTo((Early, 0, 0)), "gamma's: a process no slot names, of no collision of the candidate");
+                Assert.That((f.Starts[1].TrueCollision, f.Starts[1].CollisionHits), Is.EqualTo((1, 7)), "alpha's: the candidate's collision 1, six hits its links name and what its particle left");
+                Assert.That((f.Starts[2].TrueCollision, f.Starts[2].CollisionHits), Is.EqualTo((2, 3)));
                 Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Alpha).Within(1e-9), "alpha's: matched to the reconstruction's collision 1, which holds 5 of its hits to 2's 4");
                 Assert.That(f.ImpactStart, Is.EqualTo(1));
                 Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex), Is.True);
@@ -160,15 +171,14 @@ namespace RootView.Tests
             using (var scene = new Scene(withLayout: false))
             {
                 Event e = scene.Decoded(Frame());
-                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Early).Within(1e-9), "nothing says which hits are the collisions': the first, as before");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Alpha).Within(1e-9), "without a segmentation: the collision the links name the most hits of");
                 Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex), Is.True);
-                Assert.That(vertex, Is.EqualTo(EarlyAt));
+                Assert.That(vertex, Is.EqualTo(AlphaAt));
             }
             using (var scene = new Scene())
             {
                 Event e = scene.Decoded(Frame(moreOfBeta: 3));
                 FrameCollisions f = FrameCollisions.Of(e);
-                Assert.That(f.Starts[1].CollisionHits, Is.GreaterThanOrEqualTo(FrameCollisions.LeastHits), "alpha's start is still followed by hits enough");
                 Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Beta).Within(1e-9), "beta's: the reconstruction put the most hits (7) in the collision matched to it, though alpha's start comes first");
                 Assert.That(f.ImpactStart, Is.EqualTo(2));
                 Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex), Is.True);
@@ -177,11 +187,11 @@ namespace RootView.Tests
         }
 
         [Test]
-        public void WithoutACollisionMatchedAStartAFewStrayHitsFollowIsNotTheImpact()
+        public void WhatTheFileNamesNoCollisionForLeavesTheImpactToTheDisplay()
         {
-            // two own collisions 30 ns apart; the reconstruction's hits lie on no path and name no particle, so neither of its
-            // collisions is matched to a true one: the impact is the first start enough hits follow — 3 follow the first, 40 the
-            // second, and 3 is less than a tenth of 40
+            // two own collisions 30 ns apart; the reconstruction's hits name no particle and have no link, so nothing says
+            // whose they are: neither of its collisions is matched to a true one, however its hits lie in time, and the file
+            // prefers neither start: the impact is the display's, where the hits are densest, not the first start
             var b = new EventBuilder();
             var keys = new List<ItemKey>();
             var statuses = new List<double>();
@@ -219,8 +229,11 @@ namespace RootView.Tests
                 FrameCollisions f = FrameCollisions.Of(e);
                 Assert.That(f.Collisions.Count, Is.EqualTo(2));
                 Assert.That(f.Collisions[0].TrueCollision + f.Collisions[1].TrueCollision, Is.EqualTo(0), "matched to none");
-                Assert.That((f.Starts[0].CollisionHits, f.Starts[1].CollisionHits), Is.EqualTo((3, 40)));
-                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(1030).Within(1e-9), "the second: 3 hits are fewer than a tenth of the busiest start's");
+                Assert.That((f.Starts[0].CollisionHits, f.Starts[1].CollisionHits), Is.EqualTo((0, 0)), "no hit named as either's");
+                Assert.That(f.ImpactStart, Is.EqualTo(-1), "no rule of time picks the first start");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(1001).Within(1e-9), "the start of the 100 ns that hold the most hits: all 43");
+                Assert.That(InteractionPoint.TryFind(e, out _), Is.False, "neither collision's vertex stands for it");
+                for (int i = 0; i < e.Hits.Count; i++) Assert.That(f.TrueCollisionOfHit(i), Is.EqualTo(0), $"hit {i}");
             }
         }
 
@@ -248,8 +261,8 @@ namespace RootView.Tests
                 Assert.That(all.Count, Is.EqualTo(2), "the reconstruction's two: gamma, with no hit of the candidate, is none of them");
                 FrameCollisions.Collision one = all[0], two = all[1];
                 Assert.That((one.Number, one.OfSegmentation, two.Number), Is.EqualTo((1, true, 2)));
-                Assert.That((one.TrueCollision, one.Process), Is.EqualTo((2, "alpha")), "matched by where its hits lie: on alpha's paths, which the truth numbers second");
-                Assert.That((two.TrueCollision, two.Process), Is.EqualTo((1, "beta")));
+                Assert.That((one.TrueCollision, one.Process), Is.EqualTo((1, "alpha")), "matched by the hits it shares with the candidate's collision 1, which the links name alpha's");
+                Assert.That((two.TrueCollision, two.Process), Is.EqualTo((2, "beta")));
                 Assert.That((one.Time, one.HasVertex, one.Vertex), Is.EqualTo((Alpha, true, AlphaAt)), "its own primaries' time and vertex");
                 Assert.That((two.Time, two.Vertex), Is.EqualTo((Beta, BetaAt)));
                 Assert.That(one.Hits, Is.EqualTo(6), "its five hits and what particle 6 left");
@@ -261,24 +274,25 @@ namespace RootView.Tests
                 Assert.That(hits, Is.EqualTo(new[] { 1, 1, 1, 2, 2, 2, 2, 0, 0, 1, 1, 1 }), "rejected and not scored: of none");
                 int[] particles = new int[e.Particles.Count];
                 for (int i = 0; i < particles.Length; i++) particles[i] = f.CollisionOf(ItemKind.Particle, i);
-                Assert.That(particles, Is.EqualTo(new[] { 2, 2, 1, 1, -1, 0, 1, 2 }), "gamma's a collision not among them, the background none's, what Geant4 made its parent's");
+                Assert.That(particles, Is.EqualTo(new[] { 2, 2, 1, 1, 0, 0, 1, 2 }), "gamma's of none (no slot names its process), the background none's, what Geant4 made its parent's");
 
-                // its window: from its first hit to its last, or as long as its particles fly out — but from no earlier than
-                // 5 ns before its time: the hit of alpha's put in it (1032 ns) cannot be beta's; narrowed about its time
-                Assert.That((two.First, two.Last), Is.EqualTo((Beta - FrameCollisions.HitsBeforeNs, Beta + FrameCollisions.FlightNs)));
-                Assert.That(two.Window(0), Is.EqualTo((Beta - FrameCollisions.HitsBeforeNs, Beta + FrameCollisions.FlightNs)));
+                // its window: from the first to the last of its time, its hits and its particles' births — the hit of alpha's
+                // the reconstruction put in it (1032 ns) is its, as the file says; narrowed about its time
+                Assert.That((two.First, two.Last), Is.EqualTo((1032.0, 1047.0)));
+                Assert.That(two.Window(0), Is.EqualTo((1032.0, 1047.0)));
                 Assert.That(two.Window(2), Is.EqualTo((Beta - 2, Beta + 2)));
                 Assert.That(two.Window(1000), Is.EqualTo(two.Window(0)), "as far as the group reaches: the group whole");
-                Assert.That(one.Window(0).From, Is.EqualTo(Alpha), "no hit before its time: from its time");
+                Assert.That(one.Window(0), Is.EqualTo((Alpha, 1033.0)), "no hit before its time: from its time to the hit particle 6 left");
             }
         }
 
         [Test]
-        public void AHitIsMatchedToThePathThatPassesItsPlaceAtItsTime()
+        public void AHitIsOfTheCollisionItsLinksNameNotOfThePathItLiesOn()
         {
             // two collisions 40 ns apart whose particles fly along the same line down the beam (as into a far-forward detector),
-            // alpha's half a centimetre from the reconstruction's hits, beta's a centimetre and a half: the hits, made as beta's
-            // particle passed, are beta's, though alpha's path lies nearer
+            // alpha's path through the reconstruction's hits at the very time they were made: the hits whose raw hits' links
+            // name beta's collision are beta's; the one whose link names no collision of the candidate, and the one with none, are
+            // of no collision, wherever they lie
             var b = new EventBuilder();
             var keys = new List<ItemKey>();
             var statuses = new List<double>();
@@ -298,8 +312,10 @@ namespace RootView.Tests
             {
                 double z = 1000 + 10 * k, flown = z / 30; // at the speed of light, 30 cm/ns
                 b.Add(new TrackPoint { Stage = Stage.Generator, Collection = "MCParticles", Id = k, Position = new Vec3(0, 0, z), Time = 1000 + flown, PathLength = z, Owner = new ItemRef(ItemKind.Particle, 0) });
-                b.Add(new TrackPoint { Stage = Stage.Generator, Collection = "MCParticles", Id = 100 + k, Position = new Vec3(2, 0, z), Time = 1040 + flown, PathLength = z, Owner = new ItemRef(ItemKind.Particle, 1) });
-                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "FarHits", Id = k, Position = new Vec3(0.5, 0, z), Energy = 0.01, Time = 1040.5 + flown, Particle = -1 });
+                int hit = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "FarHits", Id = k, Position = new Vec3(0, 0, z), Energy = 0.01, Time = 1000 + flown, Particle = -1 });
+                // eight name beta's collision (the candidate's 2), one the beam gas's, one none at all
+                if (k < 8) b.Add(new Link { Stage = Stage.Reconstruction, Collection = "FarRawHitLinks", Id = k, From = new ItemRef(ItemKind.Hit, hit), To = ItemRef.None, Weight = BetaLink });
+                else if (k == 8) b.Add(new Link { Stage = Stage.Reconstruction, Collection = "FarRawHitLinks", Id = k, From = new ItemRef(ItemKind.Hit, hit), To = ItemRef.None, Weight = BeamGasLink });
                 hitKeys.Add(new ItemKey(ItemKind.Hit, "FarHits", k));
                 slots.Add(1);
             }
@@ -315,28 +331,44 @@ namespace RootView.Tests
             using (var scene = new Scene())
             {
                 Event e = scene.Decoded(b.Build());
-                IReadOnlyList<FrameCollisions.Collision> all = FrameCollisions.Of(e).Collisions;
+                FrameCollisions f = FrameCollisions.Of(e);
+                IReadOnlyList<FrameCollisions.Collision> all = f.Collisions;
                 Assert.That(all.Count, Is.EqualTo(1));
-                Assert.That((all[0].TrueCollision, all[0].Process, all[0].Time), Is.EqualTo((2, "beta", 1040.0)), "beta's: its path passed there when the hits were made");
+                Assert.That((all[0].TrueCollision, all[0].Process, all[0].Time), Is.EqualTo((2, "beta", 1040.0)), "beta's: the links name its collision for eight of its hits, alpha's for none");
+                Assert.That(f.TrueCollisionOfHit(0), Is.EqualTo(2));
+                Assert.That((f.TrueCollisionOfHit(8), f.TrueCollisionOfHit(9)), Is.EqualTo((0, 0)), "the beam gas's and one without a link: of none, though alpha's path passes there");
                 Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(1040).Within(1e-9), "the impact at beta's start too");
                 Assert.That(new EventFilter { TimeWindow = true }.IsWholeFrame(e), Is.False, "one collision: the time window is the switch's");
             }
         }
 
         [Test]
-        public void WithoutASegmentationTheCollisionsAreTheTruths()
+        public void WithoutASegmentationTheCollisionsAreThoseTheFileNames()
         {
             using (var scene = new Scene())
             {
                 Event e = scene.Decoded(Frame(segmented: false));
                 FrameCollisions f = FrameCollisions.Of(e);
                 IReadOnlyList<FrameCollisions.Collision> all = f.Collisions;
+                Assert.That(all.Count, Is.EqualTo(2), "the two the links name: gamma's, which they do not, is none of them");
+                Assert.That(new[] { all[0].Process, all[1].Process }, Is.EqualTo(new[] { "alpha", "beta" }), "in the frame's order");
+                Assert.That((all[0].Number, all[0].OfSegmentation), Is.EqualTo((1, false)));
+                Assert.That(f.CollisionOf(ItemKind.Hit, 0), Is.EqualTo(1), "a reconstructed hit: the collision its link names");
+                Assert.That(f.CollisionOf(ItemKind.Hit, 9), Is.EqualTo(1), "a simulated hit: its particle's collision");
+                Assert.That(f.CollisionOf(ItemKind.Hit, 7), Is.EqualTo(0), "the beam gas's: of none");
+                Assert.That(f.CollisionOf(ItemKind.Particle, 4), Is.EqualTo(0), "gamma's particle: no slot names its process, of none");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Alpha).Within(1e-9), "the collision the file names the most hits of");
+
+                // without the links, the truth's: each process its particles' statuses name
+                Event plain = scene.Decoded(Frame(segmented: false, linked: false));
+                f = FrameCollisions.Of(plain);
+                all = f.Collisions;
                 Assert.That(all.Count, Is.EqualTo(3));
                 Assert.That(new[] { all[0].Process, all[1].Process, all[2].Process }, Is.EqualTo(new[] { "beta", "alpha", "gamma" }));
                 Assert.That(all[2].Time, Is.EqualTo(Early), "gamma, with no hit, at its primaries' time");
                 Assert.That(f.CollisionOf(ItemKind.Hit, 9), Is.EqualTo(2), "a simulated hit: its particle's collision");
-                Assert.That(f.CollisionOf(ItemKind.Hit, 0), Is.EqualTo(0), "a reconstructed hit that names no particle: none that can be said");
-                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(Early).Within(1e-9), "nothing says which hits are the collisions': the first collision");
+                Assert.That(f.CollisionOf(ItemKind.Hit, 0), Is.EqualTo(0), "a reconstructed hit that names no particle and has no link: none that can be said");
+                Assert.That(EventFilter.ImpactTime(plain), Is.EqualTo(Alpha).Within(1e-9), "the collision of the one hit the file names a particle for");
             }
         }
 
@@ -382,16 +414,15 @@ namespace RootView.Tests
                 var shown = new List<int>();
                 for (int i = 0; i < e.Hits.Count; i++)
                     if (filter.PassesHit(e, i)) shown.Add(i);
-                Assert.That(shown, Is.EqualTo(new[] { 4, 5, 6, 7, 8 }), "its hits, and what is of no collision within its window (alpha's hit put in it, 13 ns before it, is before its window)");
+                Assert.That(shown, Is.EqualTo(new[] { 3, 4, 5, 6, 7, 8 }), "its hits (alpha's the reconstruction put in it among them), and what is of no collision within its window");
                 shown.Clear();
                 for (int i = 0; i < e.Particles.Count; i++)
                     if (filter.PassesParticle(e, i)) shown.Add(i);
                 Assert.That(shown, Is.EqualTo(new[] { 0, 1, 7 }), "its particles and what Geant4 made of them; the background's photon is before its window");
 
                 filter.HoldClockOf(e);
-                Assert.That(e.TimeMin, Is.EqualTo(Beta - FrameCollisions.HitsBeforeNs).Within(1e-9), "the clock from 5 ns before the collision's time (its first hit is earlier)");
-                Assert.That(e.TimeMax, Is.LessThanOrEqualTo(Beta + FrameCollisions.FlightNs));
-                Assert.That(e.TimeMax, Is.GreaterThanOrEqualTo(1047.0), "to its last");
+                Assert.That(e.TimeMin, Is.EqualTo(1032.0).Within(1e-9), "the clock from its first hit, 13 ns before its time");
+                Assert.That(e.TimeMax, Is.EqualTo(1047.0).Within(1e-9), "to its last");
 
                 // a part of it about its time
                 filter.CollisionHalfWidth = 2;
@@ -407,7 +438,8 @@ namespace RootView.Tests
                 Assert.That(filter.PassesHit(e, 0), Is.True);
                 Assert.That(filter.PassesHit(e, 9), Is.True, "what its particle left");
                 Assert.That(filter.PassesHit(e, 4), Is.False);
-                Assert.That(filter.PassesParticle(e, 4), Is.False, "gamma's, a collision not among the reconstruction's, is another's");
+                Assert.That(filter.OfAnotherCollision(e, ItemKind.Particle, 4), Is.False, "gamma's is of none: it stays, as round 11 decided");
+                Assert.That(filter.PassesParticle(e, 4), Is.False, "though 30 ns before the collision's window");
 
                 // all of them again
                 filter.ChooseCollision(e, 0);
@@ -435,12 +467,12 @@ namespace RootView.Tests
                 Assert.That(filter.HasWindow(e), Is.True, "a collision chosen: its own window");
                 filter.ChooseCollision(e, 0);
 
-                // a file that does not separate the collisions: its truth's are there to choose among, the switch holds
+                // a file that does not separate the collisions: those its links name are there to choose among, the switch holds
                 Event plain = scene.Decoded(Frame(segmented: false));
-                Assert.That(FrameCollisions.Of(plain).Collisions.Count, Is.EqualTo(3));
+                Assert.That(FrameCollisions.Of(plain).Collisions.Count, Is.EqualTo(2));
                 Assert.That(filter.IsWholeFrame(plain), Is.False);
                 Assert.That(filter.HasWindow(plain), Is.True, "the time window, as the switch says");
-                Assert.That(filter.PassesHit(plain, 9), Is.False, "33 ns after the impact (gamma's, the first): out of ±2 ns");
+                Assert.That(filter.PassesHit(plain, 9), Is.False, "3 ns after the impact (alpha's, the collision the file names the most hits of): out of ±2 ns");
                 filter.TimeWindow = false;
                 Assert.That(filter.HasWindow(plain), Is.False);
             }
@@ -509,7 +541,7 @@ namespace RootView.Tests
 
                 EventFilter.Current.ChooseCollision(e, 2);
                 EventFilter.NotifyChanged();
-                Assert.That((e.TimeMin, EventQueue.Clock >= e.TimeMin && EventQueue.Clock <= e.TimeMax), Is.EqualTo((Beta - FrameCollisions.HitsBeforeNs, true)), "the clock held to its window");
+                Assert.That((e.TimeMin, EventQueue.Clock >= e.TimeMin && EventQueue.Clock <= e.TimeMax), Is.EqualTo((1032.0, true)), "the clock held to its window, from its first hit");
                 Assert.That(OutreachLayer.DefaultLightPlace(e, out place), Is.True);
                 Assert.That((place.Point, place.Time), Is.EqualTo((BetaAt, Beta)), "at the collision chosen's vertex, at its time");
 

@@ -1,5 +1,5 @@
 // RootView's file of events ("RVEV", Runtime/Physics/EventIO.cs) read back, every layout it has had
-// (1 to 4), field by field as EventIO writes them. What `write-podio` turns into a podio file.
+// (1 to 5), field by field as EventIO writes them. What `write-podio` turns into a podio file.
 #pragma once
 
 #include <cstdint>

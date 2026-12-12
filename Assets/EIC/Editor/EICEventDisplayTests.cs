@@ -13,16 +13,25 @@ namespace EIC.Tests
     /// <summary>
     /// The EIC's reconstruction as a command line: EICrecon on the simulation, or timeframe_builder then
     /// EICrecon with noise, run where EICrecon is installed; each file given whole, quoted for the shell;
-    /// laid out one option a line, and the same command, word for word, as it was on one line. And what
+    /// laid out one option a line, and the same command, word for word, as it was on one line; every
+    /// calorimeter's simulated hits kept, the command that kept four of them one of the EIC's of before. What
     /// the files say of each event: the campaign's statuses, and the event builder's GNN as its files hold it.
+    /// And what EICrecon's collections are (its steps on the way and its repeats, each off at first) and the
+    /// calorimeters' sampling fractions, declared while the display is on.
     /// </summary>
     public sealed class EICEventDisplayTests
     {
         private const string Output = "/Users/someone/My Project/var/data/reconstruction/pions.reconstructed.root";
         private const string Merged = "/Users/someone/My Project/var/data/reconstruction/pions.reconstructed.merged.edm4hep.root";
 
-        // The calorimeters' simulated hits and their links, kept in EICrecon's output.
-        private const string Kept = "-Ppodio:output_include_collections=HcalBarrelHits,HcalBarrelHitsContributions,HcalBarrelRawHitAssociations,HcalBarrelRawHitLinks,EcalEndcapPHits,EcalEndcapPHitsContributions,EcalEndcapPRawHitAssociations,EcalEndcapPRawHitLinks,EcalEndcapNHits,EcalEndcapNHitsContributions,EcalEndcapNRawHitAssociations,EcalEndcapNRawHitLinks,HcalEndcapNHits,HcalEndcapNHitsContributions,HcalEndcapNRawHitAssociations,HcalEndcapNRawHitLinks";
+        // The calorimeters' simulated hits and their links, kept in EICrecon's output: every calorimeter's.
+        private const string Kept = "-Ppodio:output_include_collections=" + FourCalorimeters + "," + SevenMore;
+
+        // As they were kept before: the four calorimeters' only.
+        private const string KeptBefore = "-Ppodio:output_include_collections=" + FourCalorimeters;
+
+        private const string FourCalorimeters = "HcalBarrelHits,HcalBarrelHitsContributions,HcalBarrelRawHitAssociations,HcalBarrelRawHitLinks,EcalEndcapPHits,EcalEndcapPHitsContributions,EcalEndcapPRawHitAssociations,EcalEndcapPRawHitLinks,EcalEndcapNHits,EcalEndcapNHitsContributions,EcalEndcapNRawHitAssociations,EcalEndcapNRawHitLinks,HcalEndcapNHits,HcalEndcapNHitsContributions,HcalEndcapNRawHitAssociations,HcalEndcapNRawHitLinks";
+        private const string SevenMore = "EcalBarrelScFiHits,EcalBarrelScFiHitsContributions,EcalBarrelScFiRawHitAssociations,EcalBarrelScFiRawHitLinks,EcalBarrelImagingHits,EcalBarrelImagingHitsContributions,EcalBarrelImagingRawHitAssociations,EcalBarrelImagingRawHitLinks,LFHCALHits,LFHCALHitsContributions,LFHCALRawHitAssociations,LFHCALRawHitLinks,HcalEndcapPInsertHits,HcalEndcapPInsertHitsContributions,HcalEndcapPInsertRawHitAssociations,HcalEndcapPInsertRawHitLinks,B0ECalHits,B0ECalHitsContributions,B0ECalRawHitAssociations,B0ECalRawHitLinks,EcalFarForwardZDCHits,EcalFarForwardZDCHitsContributions,EcalFarForwardZDCRawHitAssociations,EcalFarForwardZDCRawHitLinks,HcalFarForwardZDCHits,HcalFarForwardZDCHitsContributions,HcalFarForwardZDCRawHitAssociations,HcalFarForwardZDCRawHitLinks";
 
         // The commands as the display wrote them before they were laid out one option a line.
         private const string WithoutNoiseBefore = "eicrecon -Ppodio:output_file={output} -Pjana:nevents={events} " + Kept + " {input}";
@@ -85,7 +94,7 @@ namespace EIC.Tests
             Assert.That(code.Decode(4).Known, Is.False);
             // a collision of the frame, were it said
             GeneratorStatusCode.Origin o = code.Decode(1017001);
-            Assert.That((o.Slot, code.Name(o), o.Code), Is.EqualTo((1, "dvcs", 1)), "dvcs, of the frame's collision 1");
+            Assert.That((o.Slot, code.Name(o), o.Code), Is.EqualTo((1, "dvcs", 1)), "dvcs, of the candidate's collision 1");
             Assert.That(code.Through16Bits, Is.False, "35 999 fits in npsim's 16 bits: nothing to recover");
         }
 
@@ -157,7 +166,7 @@ namespace EIC.Tests
             {
                 VerdictLayout layout = display.Classifier;
                 Assert.That(layout.SegmentationHits, Is.EqualTo(SegmentedHits), "the collections, in the order of the numbers");
-                Assert.That(layout.Collections, Is.EqualTo(new[] { "CandidateGNNLabel", "CandidateGNNSegmentation", "CandidateGNNSegmentationTruth" }), "what the reader is asked for");
+                Assert.That(layout.Collections, Is.EqualTo(new[] { "CandidateGNNLabel", "CandidateGNNSegmentation", "CandidateGNNSegmentationTruth", "EventBuilderInfo" }), "what the reader is asked for");
                 Assert.That(layout.ClassNames.Length, Is.EqualTo(26));
                 Assert.That((layout.ClassNames[0], layout.ClassNames[7], layout.ClassNames[25]), Is.EqualTo(("ncdisq1", "dvcs", "photoprod")), "the GNN's classes, from 0");
                 var withBackground = new List<string> { "background" };
@@ -191,6 +200,41 @@ namespace EIC.Tests
                     Assert.That((s.Right, s.Wrong, s.Shared, s.NotJudged), Is.EqualTo((scored, 0, 0, 0)), which + ": the silicon's hits, not scored, not counted");
                     Assert.That(s.OfHit(HitOf(e, "SiBarrelVertexRecHits", 0)), Is.EqualTo(Segmented.Unknown), which);
                 }
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void TheCandidatesCollisionsAreReadFromTheEventBuildersList()
+        {
+            // EventBuilderInfo's weights from 25: how many collisions, then each one's time (ns) and stream, collision 1 first
+            // (entry 5581: dempq10to20 at 1509.94 ns, cohrho at 1525.57 ns)
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                var info = new double[25 + 1 + 4];
+                info[25] = 2;
+                info[26] = 1509.94; info[27] = 21;
+                info[28] = 1525.57; info[29] = 27;
+                var b = new EventBuilder
+                {
+                    Header = new EventHeader
+                    {
+                        Source = "chk_prod11rp_disp_o.root", Entry = 5581,
+                        Values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "EventBuilderInfo", Field = "weights", Values = info } }),
+                    },
+                };
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "SiBarrelTrackerRecHits", Id = 0, Energy = 1e-3, Particle = -1 });
+                IReadOnlyList<ListedCollision> listed = Verdict.ListedCollisions(b.Build(), display.Classifier);
+                Assert.That(listed, Is.Not.Null);
+                Assert.That(listed.Count, Is.EqualTo(2));
+                GeneratorStatusCode code = EICEventDisplay.Campaign;
+                Assert.That((listed[0].Time, code.Name(code.Decode(listed[0].Status))), Is.EqualTo((1509.94, "dempq10to20")), "the candidate's collision 1: a status's stream, its thousands");
+                Assert.That((listed[1].Time, code.Name(code.Decode(listed[1].Status))), Is.EqualTo((1525.57, "cohrho")));
+                Assert.That(code.Decode(listed[0].Status).Slot, Is.Zero, "the list's own order numbers the collisions, not the status");
             }
             finally
             {
@@ -300,26 +344,30 @@ namespace EIC.Tests
                 List<CommandVariable> rows = display.Variables(Output);
                 Assert.That(rows.ConvertAll(one => one.Name), Is.EqualTo(new[]
                 {
-                    "input", "output", "events", "project", "noise", "merged", "noise_events", "frame", "seed", "detector_config", "parameters",
+                    "input", "output", "events", "project", "noise", "generation", "segmented", "merged",
+                    "noise_events", "frame", "seed", "detector_config", "simulation_options", "parameters",
                 }));
                 CommandVariable merged = rows.Find(one => one.Name == "merged");
-                Assert.That((merged.Kind, merged.Value), Is.EqualTo((CommandVariableKind.Computed, Merged)));
+                Assert.That((merged.Kind, merged.MadeBy), Is.EqualTo((CommandVariableKind.Computed, "merge")));
+                Assert.That(merged.Value, Is.EqualTo(rows[0].Value), "no noise: Merge is off and passes the simulation on");
                 Assert.That(merged.From, Does.Contain("timeframe_builder"));
                 var settings = rows.FindAll(one => one.Kind == CommandVariableKind.Setting);
                 Assert.That(settings.ConvertAll(one => (one.Name, one.Field, one.Value, one.AsWritten)), Is.EqualTo(new[]
                 {
                     ("noise_events", "NoiseEvents", "4", false), ("frame", "Frame", "200", false), ("seed", "Seed", "1", false),
-                    ("detector_config", "DetectorConfig", "", false), ("parameters", "Parameters", "", true),
+                    ("detector_config", "DetectorConfig", "", false), ("simulation_options", "SimulationOptions", "", true), ("parameters", "Parameters", "", true),
                 }), "the values of before, kept under the fields' names");
-                Assert.That(settings.ConvertAll(one => one.Label), Is.EqualTo(new[] { "Noise events", "Frame (ns)", "Seed", "Detector config", "Parameters" }));
-                Assert.That(settings.ConvertAll(one => one.Used), Is.EqualTo(new[] { false, false, false, true, true }), "the noise's greyed without its file");
+                Assert.That(settings.ConvertAll(one => one.Label), Is.EqualTo(new[] { "Noise events", "Frame (ns)", "Seed", "Detector config", "Simulation options", "Parameters" }));
+                Assert.That(settings.ConvertAll(one => one.Used), Is.EqualTo(new[] { false, false, false, true, true, true }), "the noise's greyed without its file");
                 Assert.That(settings[1].From, Does.Contain("The time frame the noise is spread over at random."), "its tooltip");
                 display.NoiseFile = "/Users/someone/My Project/var/data/sim/noise.edm4hep.root";
-                Assert.That(display.Variables(Output).FindAll(one => one.Kind == CommandVariableKind.Setting).ConvertAll(one => one.Used), Is.All.True);
+                rows = display.Variables(Output);
+                Assert.That(rows.FindAll(one => one.Kind == CommandVariableKind.Setting).ConvertAll(one => one.Used), Is.All.True);
+                Assert.That(rows.Find(one => one.Name == "merged").Value, Is.EqualTo(Merged), "with noise: beside the output, as before");
 
-                // the scene's own fields, which hold the values set before
+                // the scene's own fields, which hold the values set before, and the files and settings of the steps
                 var serialized = new SerializedObject(display);
-                foreach (string field in new[] { "NoiseEvents", "Frame", "Seed", "DetectorConfig", "Parameters" })
+                foreach (string field in new[] { "GenerationFile", "SegmentedFile", "NoiseEvents", "Frame", "Seed", "DetectorConfig", "SimulationOptions", "Parameters" })
                     Assert.That(serialized.FindProperty(field), Is.Not.Null, field);
                 Assert.That(display.YourVariables, Is.Empty, "none of the user's until they add one");
             }
@@ -439,6 +487,162 @@ namespace EIC.Tests
             finally
             {
                 Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void TheCommandThatKeptFourCalorimetersIsTheEICsOfBefore()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                Assert.That(EICEventDisplay.KeptCollections, Is.EqualTo(Kept));
+                string withoutNoise = WithoutNoiseBefore.Replace(Kept, KeptBefore);
+                Assert.That(CommandTemplate.SameWords(withoutNoise, display.DefaultCommand), Is.False, "not the EIC's of now");
+                Assert.That(display.IsDefaultCommand(withoutNoise), Is.True, "the EIC's of before");
+
+                display.NoiseFile = "/Users/someone/My Project/var/data/sim/noise.edm4hep.root";
+                string withNoise = WithNoiseBefore.Replace(Kept, KeptBefore);
+                Assert.That(CommandTemplate.SameWords(withNoise, display.DefaultCommand), Is.False, "not the EIC's of now");
+                Assert.That(display.IsDefaultCommand(withNoise), Is.True, "the EIC's of before, the background set apart");
+                Assert.That(display.IsDefaultCommand(FormerWithNoise), Is.True, "and the first of all, as before");
+                Assert.That(display.IsDefaultCommand(withNoise.Replace("-n {events}", "-n 3")), Is.False, "a line of the user's, near it, stays theirs");
+
+                // a setup that kept it is not changed for it, and has the EIC's of now
+                var said = JObject.Parse(JsonUtility.ToJson(display));
+                said[EventDisplay.CommandField] = withNoise;
+                var now = new JObject { ["reconstruction"] = JObject.Parse(JsonUtility.ToJson(display)) };
+                Assert.That(EventDisplaySetup.Differs(new JObject { ["reconstruction"] = said }, now, null, display.GetType(), display.DefaultCommand, display.FormerDefaultCommands), Is.False);
+                EventDisplaySetup.ApplyTo(display, said);
+                Assert.That(display.CommandIsDefault, Is.True, "the EIC's own, not the user's: no Reset");
+                Assert.That(display.Command, Does.Contain(EICEventDisplay.KeptCollections), "every calorimeter's simulated hits kept");
+
+                // a scene that kept it follows the settings again
+                var serialized = new SerializedObject(display);
+                serialized.FindProperty(EventDisplay.CommandField).stringValue = withNoise;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(display.CommandIsDefault, Is.True);
+                Assert.That(display.Command, Is.EqualTo(display.DefaultCommand));
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void EICreconKeepsEveryCalorimetersSimulatedHitsAndTheirLinks()
+        {
+            Assert.That(EICEventDisplay.KeptCollections, Does.StartWith("-Ppodio:output_include_collections="));
+            List<string> kept = new List<string>(EICEventDisplay.KeptCollections.Substring("-Ppodio:output_include_collections=".Length).Split(','));
+            Assert.That(kept, Does.Contain("EcalBarrelScFiHits").And.Contain("EcalBarrelScFiRawHitLinks"), "the barrel ECal's fibres");
+            foreach (string calorimeter in new[] { "HcalBarrel", "EcalEndcapP", "EcalEndcapN", "HcalEndcapN", "EcalBarrelScFi", "EcalBarrelImaging", "LFHCAL", "HcalEndcapPInsert", "B0ECal", "EcalFarForwardZDC", "HcalFarForwardZDC" })
+                Assert.That(kept, Does.Contain(calorimeter + "Hits").And.Contain(calorimeter + "HitsContributions").And.Contain(calorimeter + "RawHitAssociations").And.Contain(calorimeter + "RawHitLinks"), calorimeter);
+            Assert.That(kept, Is.Unique);
+            Assert.That(kept.Count, Is.EqualTo(44));
+        }
+
+        [Test]
+        public void EICreconsStepsAndRepeatsAreSaidByName()
+        {
+            // its steps on the way, kept in its output: the fibres' attenuated light and photo-electrons, the imaging
+            // layers' hits processed, particle flow's clusters (each such name of its output)
+            string[] steps =
+            {
+                "EcalBarrelScFiNAttenuatedHits", "EcalBarrelScFiPAttenuatedHits", "EcalBarrelScFiNNpeHits", "EcalBarrelScFiPNpeHits",
+                "EcalBarrelImagingProcessedHits",
+                "EcalEndcapNSplitMergeClusters", "EcalEndcapNRemnantClusters", "EcalEndcapNExpectedClusters",
+                "HcalEndcapNSplitMergeClusters", "HcalEndcapNRemnantClusters", "HcalEndcapNExpectedClusters",
+                "EcalBarrelRemnantClusters", "EcalBarrelExpectedClusters",
+                "HcalBarrelSplitMergeClusters", "HcalBarrelRemnantClusters", "HcalBarrelExpectedClusters",
+                "EcalEndcapPSplitMergeClusters", "EcalEndcapPRemnantClusters", "EcalEndcapPExpectedClusters",
+                "LFHCALSplitMergeClusters", "LFHCALRemnantClusters", "LFHCALExpectedClusters",
+                "HcalEndcapPInsertRemnantClusters", "HcalEndcapPInsertExpectedClusters",
+            };
+            // what it made, again: hits merged or split, the barrel ECal's clusters together, another clustering,
+            // clusters seeded from the truth, the tracks before their filter, with their time or seeded from the truth
+            string[] repeats =
+            {
+                "HcalBarrelMergedHits", "HcalEndcapNMergedHits", "HcalEndcapPInsertMergedHits", "HcalFarForwardZDCSubcellHits",
+                "EcalBarrelClusters", "EcalBarrelScFiTopoClusters", "HcalFarForwardZDCClustersBaseline",
+                "EcalEndcapNTruthClusters", "EcalEndcapPTruthClusters", "EcalBarrelTruthClusters", "EcalLumiSpecTruthClusters",
+                "HcalEndcapNTruthClusters", "HcalBarrelTruthClusters", "EcalFarForwardZDCTruthClusters", "HcalFarForwardZDCTruthClusters",
+                "CentralCKFTracksUnfiltered", "CentralCKFTimeTracks", "CentralCKFTimeTracksUnfiltered",
+                "CentralCKFTruthSeededTracks", "CentralCKFTruthSeededTracksUnfiltered",
+                "CentralCKFTruthSeededTimeTracks", "CentralCKFTruthSeededTimeTracksUnfiltered",
+                "B0TrackerCKFTracksUnfiltered", "B0TrackerCKFTruthSeededTracks", "B0TrackerCKFTruthSeededTracksUnfiltered",
+            };
+            foreach (string name in steps) Assert.That(EICCollections.RoleOf(name), Is.EqualTo(CollectionRole.Step), name);
+            foreach (string name in repeats) Assert.That(EICCollections.RoleOf(name), Is.EqualTo(CollectionRole.Repeat), name);
+        }
+
+        [Test]
+        public void TheSimulationAndWhatEICreconMadeOfItAreTheirOwn()
+        {
+            string[] own =
+            {
+                // the simulated hits: of every calorimeter, the fibres' and the imaging layers' among them, and of a tracker
+                "EcalBarrelScFiHits", "EcalBarrelImagingHits", "HcalBarrelHits", "EcalEndcapPHits", "EcalEndcapNHits", "HcalEndcapNHits",
+                "LFHCALHits", "HcalEndcapPInsertHits", "B0ECalHits", "EcalFarForwardZDCHits", "HcalFarForwardZDCHits", "SiBarrelHits",
+                // what EICrecon made of them: the hits, the clusters, the tracks and the particles
+                "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits", "HcalBarrelRecHits", "HcalEndcapNRecHits", "HcalEndcapPInsertRecHits",
+                "HcalFarForwardZDCRecHits", "LFHCALRecHits", "SiBarrelTrackerRecHits",
+                "EcalBarrelScFiClusters", "EcalBarrelImagingClusters", "HcalBarrelClusters", "HcalFarForwardZDCClusters", "LFHCALClusters",
+                "CentralCKFTracks", "B0TrackerCKFTracks", "ReconstructedParticles", "MCParticles",
+            };
+            foreach (string name in own) Assert.That(EICCollections.RoleOf(name), Is.EqualTo(CollectionRole.Own), name);
+            Assert.That((EICCollections.RoleOf(null), EICCollections.RoleOf(string.Empty)), Is.EqualTo((CollectionRole.Own, CollectionRole.Own)));
+        }
+
+        [Test]
+        public void TheSamplingFractionsAreEICreconsAndTheFibresMeasured()
+        {
+            Assert.That(EICCollections.SamplingFraction("HcalBarrelHits"), Is.EqualTo(0.033));
+            Assert.That(EICCollections.SamplingFraction("EcalBarrelScFiHits"), Is.EqualTo(0.075).Within(0.001), "1 over the mean of 13.31, 13.36 and 13.33: the exact repeats left out");
+            Assert.That(EICCollections.SamplingFraction("EcalEndcapNHits"), Is.EqualTo(0.96));
+            Assert.That(EICCollections.SamplingFraction("HcalEndcapNHits"), Is.EqualTo(0.0095));
+            Assert.That(EICCollections.SamplingFraction("EcalBarrelImagingHits"), Is.EqualTo(0.00429453));
+            Assert.That(EICCollections.SamplingFraction("B0ECalHits"), Is.EqualTo(0.998));
+            Assert.That(EICCollections.SamplingFraction("LFHCALHits"), Is.EqualTo(0.037), "one value: every layer's but the first");
+            // 1: EICrecon's own 1, those that take theirs to their clusters, the reconstructed hits, a tracker, no name
+            foreach (string whole in new[] { "EcalEndcapPHits", "EcalFarForwardZDCHits", "EcalLumiSpecHits", "HcalEndcapPInsertHits", "HcalFarForwardZDCHits", "HcalBarrelRecHits", "SiBarrelHits", null })
+                Assert.That(EICCollections.SamplingFraction(whole), Is.EqualTo(1), whole ?? "no name");
+        }
+
+        [Test]
+        public void TheFibresAreReadOutInTheCellTheirLowerBitsName()
+        {
+            Assert.That(EICCollections.ReadoutMask("EcalBarrelScFiHits"), Is.EqualTo(0x00000003FFFFFFFFUL), "system to grid, bits 0 to 33: the fibre and the place along it left out");
+            // the imaging layers' hits are read out in their own cells; the steps and the reconstructed hits hold the readout cell
+            foreach (string whole in new[] { "EcalBarrelImagingHits", "EcalBarrelScFiPNpeHits", "EcalBarrelScFiRecHits", "HcalBarrelHits", null })
+                Assert.That(EICCollections.ReadoutMask(whole), Is.EqualTo(ulong.MaxValue), whole ?? "no name");
+        }
+
+        [Test]
+        public void TheDisplayDeclaresThemWhileItIsOn()
+        {
+            System.Func<string, CollectionRole> roles = CollectionRoles.RoleOf;
+            System.Func<string, double> fractions = CollectionRoles.SamplingFractionOf;
+            System.Func<string, ulong> masks = CollectionRoles.ReadoutMaskOf;
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                Assert.That((display.RoleOf("HcalBarrelMergedHits"), display.SamplingFraction("HcalBarrelHits")), Is.EqualTo((CollectionRole.Repeat, 0.033)));
+                Assert.That(CollectionRoles.Of("EcalBarrelScFiNNpeHits"), Is.EqualTo(CollectionRole.Step), "declared while the display is on");
+                Assert.That(CollectionRoles.SamplingFraction("HcalBarrelHits"), Is.EqualTo(0.033));
+                Assert.That(CollectionRoles.ReadoutMask("EcalBarrelScFiHits"), Is.EqualTo(0x00000003FFFFFFFFUL));
+                var filter = new EventFilter();
+                Assert.That((filter.ShowsCollection("CentralCKFTracksUnfiltered"), filter.ShowsCollection("CentralCKFTracks")), Is.EqualTo((false, true)), "a repeat off at first");
+                display.enabled = false;
+                Assert.That(CollectionRoles.Declared, Is.False, "let go when off");
+                Assert.That(CollectionRoles.ReadoutMask("EcalBarrelScFiHits"), Is.EqualTo(ulong.MaxValue));
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+                CollectionRoles.RoleOf = roles;
+                CollectionRoles.SamplingFractionOf = fractions;
+                CollectionRoles.ReadoutMaskOf = masks;
             }
         }
 

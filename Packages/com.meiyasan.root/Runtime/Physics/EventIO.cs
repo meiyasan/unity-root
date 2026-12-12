@@ -17,23 +17,44 @@ namespace RootView.Physics
     /// Layout 2 added the process name and the timestamp to each event's header; layout 3 the
     /// numbers a file holds beside what is drawn (<see cref="EventValues"/>), after the links;
     /// layout 4 each particle's source (<see cref="Particle.Source"/>: 0 the event's own, k the
-    /// k-th source merged into it), after its parent. Layouts 1 (what the Geant4 bridge writes) to 3
-    /// are still read, what they lack left unknown and every particle the event's own.
+    /// k-th source merged into it), after its parent; layout 5 which times were placed at the impact rather
+    /// than read, and that impact (<see cref="Event.PlacedAt"/>), after the collections' names: the impact, then
+    /// the places of the particles and of the track points so placed. Layouts 1 (what the Geant4 bridge writes)
+    /// to 4 are still read, what they lack left unknown, every particle the event's own and every time read. Events
+    /// with no time placed are written in layout 4, which every reader of layout 4 reads.
+    ///
+    /// Every event is read without the hits that repeat another exactly (<see cref="ExactRepeats"/>), whatever its
+    /// layout: a file written before they were left out is read as one written since. Which were left out when the
+    /// events were first read is kept after the events, in a part of its own ("RVRP": for each event, how many, then
+    /// each one's collection, number and the number of the copy kept), written only when some were; a reader that
+    /// stops after the events passes it over, and a file without it has none left out.
     /// </summary>
     public static class EventIO
     {
         private const uint Magic = 0x56455652; // "RVEV"
-        public const int Version = 4;
+        public const int Version = 5;
         private const int Oldest = 1;
+        // the layout that holds everything but placed times
+        private const int WithoutPlacedTimes = 4;
+        // the part after the events that says which hits were left out of them as exact repeats
+        private const uint RepeatsMagic = 0x50525652; // "RVRP"
 
         public static void Write(Stream stream, IReadOnlyList<Event> events)
         {
+            int version = WithoutPlacedTimes;
+            bool repeats = false;
+            foreach (Event one in events)
+            {
+                if (one != null && one.HasPlacedTimes) version = Version;
+                if (one != null && ExactRepeats.Of(one) > 0) repeats = true;
+            }
             using (var w = new BinaryWriter(stream, Encoding.UTF8, true))
             {
                 w.Write(Magic);
-                w.Write(Version);
+                w.Write(version);
                 w.Write(events.Count);
-                foreach (Event one in events) Write(w, one);
+                foreach (Event one in events) Write(w, one, version);
+                if (repeats) WriteRepeats(w, events);
             }
         }
 
@@ -47,8 +68,57 @@ namespace RootView.Physics
                 int count = r.ReadInt32();
                 if (count < 0) throw new InvalidDataException("The file of events is damaged.");
                 var events = new List<Event>(count);
-                for (int i = 0; i < count; i++) events.Add(Read(r, version));
+                for (int i = 0; i < count; i++) events.Add(ExactRepeats.LeaveOut(Read(r, version)));
+                ReadRepeats(r, events);
                 return events;
+            }
+        }
+
+        // Which hits were left out of each event as exact repeats, when any of them had some.
+        private static void WriteRepeats(BinaryWriter w, IReadOnlyList<Event> events)
+        {
+            w.Write(RepeatsMagic);
+            w.Write(events.Count);
+            foreach (Event one in events)
+            {
+                RepeatsLeftOut repeats = one?.Header.Repeats;
+                int n = repeats?.Count ?? 0;
+                w.Write(n);
+                for (int k = 0; k < n; k++)
+                {
+                    w.Write(repeats.Collection(k) ?? string.Empty);
+                    w.Write(repeats.Id(k));
+                    w.Write(repeats.KeptId(k));
+                }
+            }
+        }
+
+        // What the part after the events says was left out of them, kept with each (beside what was left out now); nothing
+        // when the file ends with the events, or goes on with something else.
+        private static void ReadRepeats(BinaryReader r, List<Event> events)
+        {
+            Stream stream = r.BaseStream;
+            if (!stream.CanSeek || stream.Length - stream.Position < 8) return;
+            long start = stream.Position;
+            if (r.ReadUInt32() != RepeatsMagic || r.ReadInt32() != events.Count)
+            {
+                stream.Position = start;
+                return;
+            }
+            foreach (Event one in events)
+            {
+                int n = Count(r);
+                if (n == 0) continue;
+                var collections = new string[n];
+                var ids = new long[n];
+                var kept = new long[n];
+                for (int k = 0; k < n; k++)
+                {
+                    collections[k] = r.ReadString();
+                    ids[k] = r.ReadInt64();
+                    kept[k] = r.ReadInt64();
+                }
+                one.SetRepeats(new RepeatsLeftOut(collections, ids, kept));
             }
         }
 
@@ -92,7 +162,7 @@ namespace RootView.Physics
             w.Write(table.Id[i]);
         }
 
-        private static void Write(BinaryWriter w, Event e)
+        private static void Write(BinaryWriter w, Event e, int version)
         {
             EventHeader header = e.Header;
             w.Write(header.Run);
@@ -107,6 +177,15 @@ namespace RootView.Physics
             foreach (string name in e.Collections) w.Write(name ?? string.Empty);
 
             ParticleTable p = e.Particles;
+            TrackPointTable tp = e.TrackPoints;
+            if (version >= 5)
+            {
+                // which times were placed at the impact, and that impact
+                w.Write(e.PlacedAt);
+                WritePlaces(w, p.TimePlaced);
+                WritePlaces(w, tp.TimePlaced);
+            }
+
             w.Write(p.Count);
             for (int i = 0; i < p.Count; i++)
             {
@@ -124,7 +203,6 @@ namespace RootView.Physics
                 w.Write(p.Source[i]);
             }
 
-            TrackPointTable tp = e.TrackPoints;
             w.Write(tp.Count);
             for (int i = 0; i < tp.Count; i++)
             {
@@ -206,6 +284,23 @@ namespace RootView.Physics
             }
         }
 
+        // The places that are set, how many first.
+        private static void WritePlaces(BinaryWriter w, ReadOnlySpan<bool> set)
+        {
+            int n = 0;
+            foreach (bool one in set) if (one) n++;
+            w.Write(n);
+            for (int i = 0; i < set.Length; i++)
+                if (set[i]) w.Write(i);
+        }
+
+        private static HashSet<int> ReadPlaces(BinaryReader r)
+        {
+            var places = new HashSet<int>();
+            for (int i = 0, n = Count(r); i < n; i++) places.Add(r.ReadInt32());
+            return places;
+        }
+
         private static int Count(BinaryReader r)
         {
             int n = r.ReadInt32();
@@ -229,6 +324,13 @@ namespace RootView.Physics
             var names = new string[Count(r)];
             for (int i = 0; i < names.Length; i++) names[i] = r.ReadString();
             string Name(int index) => index >= 0 && index < names.Length ? names[index] : string.Empty;
+            HashSet<int> placedParticles = null, placedPoints = null;
+            if (version >= 5)
+            {
+                builder.PlacedAt = r.ReadDouble();
+                placedParticles = ReadPlaces(r);
+                placedPoints = ReadPlaces(r);
+            }
 
             for (int i = 0, n = Count(r); i < n; i++)
             {
@@ -244,6 +346,7 @@ namespace RootView.Physics
                 row.HasEndpoint = r.ReadBoolean();
                 row.Parent = r.ReadInt32();
                 if (version >= 4) row.Source = r.ReadByte();
+                row.TimePlaced = placedParticles != null && placedParticles.Contains(i);
                 builder.Add(row);
             }
             for (int i = 0, n = Count(r); i < n; i++)
@@ -255,6 +358,7 @@ namespace RootView.Physics
                 row.Time = r.ReadDouble();
                 row.PathLength = r.ReadDouble();
                 row.Owner = ReadRef(r);
+                row.TimePlaced = placedPoints != null && placedPoints.Contains(i);
                 builder.Add(row);
             }
             for (int i = 0, n = Count(r); i < n; i++)

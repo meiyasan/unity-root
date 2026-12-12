@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using NUnit.Framework;
 using RootView.EditorTools;
 using RootView.Physics;
@@ -14,7 +15,8 @@ namespace RootView.Tests
     /// generator's particles are the final state, and the background's final state is never taken for the
     /// collision's own; the impact is the collisions', never the reconstruction's; the time window holds every
     /// hit of the collisions; what the reconstruction holds no time for is placed with the collision; and the
-    /// clock runs over the collisions, not from 0.
+    /// clock runs over the collisions, not from 0. An event with no own primary to say when its collision happens has its
+    /// impact where its hits are densest, in a span the display sets; what was placed at it follows it when it moves.
     /// </summary>
     public sealed class TimeFrameTests
     {
@@ -22,7 +24,7 @@ namespace RootView.Tests
         private static GeneratorStatusCode Scheme() => new GeneratorStatusCode
         {
             ClassStep = 1000, FirstClassAt = 10000, BandStep = 1000, SlotStep = 1000000,
-            ClassNames = new[] { "background", "alpha", "beta" }, BandNames = new[] { "noise", "beam gas" },
+            ClassNames = new[] { "background", "alpha", "beta", "gamma" }, BandNames = new[] { "noise", "beam gas" },
         };
 
         private static VerdictLayout Layout() => new VerdictLayout
@@ -50,8 +52,10 @@ namespace RootView.Tests
         //   hits: collision 1's from 1499.0 ns (the last of them a slow calorimeter's, 70 ns after it, and one seen
         //   far down the beam that the reconstruction left out), collision 2's from 1511.5 ns, the silicon's
         //   (not scored) about them, and a neighbouring frame's stragglers microseconds later
-        // earlier: one more of the frame's own collisions, 45 ns before collision 1 at z = 8 cm, that no hit of the
-        // candidate follows (particle 10, after the reconstruction's)
+        //   links: each scored hit's raw hit to what made it (a hit the file does not hold): collision 1's name the
+        //   candidate's collision 1, collision 2's its collision 2, the background's the beam gas's; the silicon's none (noise)
+        // earlier: a collision of another process, 45 ns before collision 1 at z = 8 cm, that no hit of the candidate
+        // comes from and no slot names (particle 10, after the reconstruction's)
         // oneCollision: the reconstruction put collision 2's hits in its collision 1 too: one collision, none to choose among
         private static Event Frame(double reconstructedAt = double.NaN, bool earlier = false, bool oneCollision = false)
         {
@@ -100,7 +104,7 @@ namespace RootView.Tests
                     Vertex = new Vec3(0, 0, 8), Momentum = new Vec3(0.3, 0, 1), Time = First - 45, Parent = -1,
                 });
                 particleKeys.Add(new ItemKey(ItemKind.Particle, "MCParticles", statuses.Count));
-                statuses.Add(11001);
+                statuses.Add(12001);
             }
 
             b.Add(new TrackPoint
@@ -125,8 +129,11 @@ namespace RootView.Tests
             {
                 ids.TryGetValue(collection, out int id);
                 ids[collection] = id + 1;
-                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = collection, Id = id, Position = at, Energy = 0.01, Time = time, Particle = -1 });
-                if (slot < 0) return; // not scored
+                int hit = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = collection, Id = id, Position = at, Energy = 0.01, Time = time, Particle = -1 });
+                if (slot < 0) return; // not scored, and no link: the silicon's noise
+                // the candidate's collision k × 1 000 000 + the status of what made the hit; the background's status alone (slot 0)
+                int link = truth == 1 ? 1000000 + 10001 : truth == 2 ? 2000000 + 11001 : 2001;
+                b.Add(new Link { Stage = Stage.Reconstruction, Collection = collection + "RawHitLinks", Id = id, From = new ItemRef(ItemKind.Hit, hit), To = ItemRef.None, Weight = link });
                 hitKeys.Add(new ItemKey(ItemKind.Hit, collection, id));
                 slots.Add(slot);
                 truths.Add(truth);
@@ -275,40 +282,78 @@ namespace RootView.Tests
         [Test]
         public void TheImpactIsWorkedOutAgainOnceTheStatusesAreDecoded()
         {
-            // as the reader gives it, nothing is the final state: the impact is where the hits are densest
-            Event e = Frame();
-            double before = EventFilter.ImpactTime(e);
-            Assert.That(before, Is.Not.EqualTo(First).Within(1));
-            // the statuses decoded say which particles are the collisions' final state and which the background: worked out again
-            Decoded(e);
-            Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9));
-            Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex) && vertex.Equals(new Vec3(0, 0, -2.5)), Is.True);
+            // as the reader gives it, with no scheme in the scene to decode its statuses, nothing is the final state: the
+            // impact is where the hits are densest
+            GeneratorStatusCode code = Truth.Code;
+            try
+            {
+                Truth.Code = null;
+                Event e = Frame();
+                double before = EventFilter.ImpactTime(e);
+                Assert.That(before, Is.Not.EqualTo(First).Within(1));
+                // the statuses decoded say which particles are the collisions' final state and which the background: worked out again
+                Decoded(e);
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9));
+                Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex) && vertex.Equals(new Vec3(0, 0, -2.5)), Is.True);
+            }
+            finally
+            {
+                Truth.Code = code;
+            }
         }
 
         [Test]
-        public void TheImpactIsTheFirstOwnCollisionTheCollisionsHitsFollow()
+        public void TheImpactIsTheCollisionTheReconstructionPutTheMostHitsInNotAnEarlierOne()
         {
             VerdictLayout before = Verdict.Layout;
+            GeneratorStatusCode code = Truth.Code;
             try
             {
                 Verdict.Layout = Layout();
+                Truth.Code = Scheme();
                 Event e = Decoded(Frame(earlier: true));
                 FrameCollisions f = FrameCollisions.Of(e);
-                Assert.That(f.Starts.Count, Is.EqualTo(3));
+                Assert.That(f.Starts.Count, Is.EqualTo(3), "a start for each collision: the earlier one, 1 and 2");
                 Assert.That(f.Starts[0].Time, Is.EqualTo(First - 45), "the frame's first own collision");
-                Assert.That(f.Starts[0].CollisionHits, Is.LessThan(FrameCollisions.LeastHits), "no hit of the candidate's collisions follows it");
-                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9), "the first that at least three of them follow");
+                Assert.That((f.Starts[0].TrueCollision, f.Starts[0].CollisionHits), Is.EqualTo((0, 0)), "of a process no slot names: of no collision of the candidate, no hit is its");
+                Assert.That((f.Starts[1].TrueCollision, f.Starts[1].CollisionHits), Is.EqualTo((1, 6)), "collision 1: the candidate's collision 1, six hits its links name");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9), "the start of the collision matched to the reconstruction's busiest");
                 Assert.That(InteractionPoint.TryFind(e, out Vec3 vertex), Is.True);
                 Assert.That(vertex, Is.EqualTo(new Vec3(0, 0, -2.5)), "its vertex, not the earlier collision's");
                 Event placed = Paths.Placed(e);
                 Assert.That(placed.Particles.Time[8], Is.EqualTo(First).Within(1e-9), "the reconstruction placed with it");
 
                 Verdict.Layout = null;
-                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First - 45).Within(1e-9), "nothing says which hits are the collisions': the first own collision");
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(First).Within(1e-9), "without a segmentation: the collision the links name the most hits of");
             }
             finally
             {
                 Verdict.Layout = before;
+                Truth.Code = code;
+            }
+        }
+
+        [Test]
+        public void WithNoOwnPrimaryTheImpactIsWhereTheHitsAreDensestInTheSpanTheDisplaySets()
+        {
+            // hits alone, nothing of the truth: a stray one at 0 ns, four from 500 ns
+            var b = new EventBuilder();
+            foreach (double t in new[] { 0.0, 500, 510, 520, 530 })
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerHits", Position = new Vec3(10, 0, 0), Energy = 1e-4, Time = t, Particle = -1 });
+            Event e = b.Build();
+            EventFilter own = EventFilter.Own;
+            try
+            {
+                EventFilter.Own = new EventFilter();
+                Assert.That(EventFilter.Current.ImpactSpanNs, Is.EqualTo(FrameCollisions.BusiestSpanNs), "the display's default");
+                Assert.That(FrameCollisions.Of(e).Starts, Is.Empty);
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(500), "the start of the 100 ns that hold the most hits");
+                EventFilter.Current.ImpactSpanNs = 1000;
+                Assert.That(EventFilter.ImpactTime(e), Is.EqualTo(0), "a span that holds them all: its start is the first hit; worked out again");
+            }
+            finally
+            {
+                EventFilter.Own = own;
             }
         }
 
@@ -390,6 +435,112 @@ namespace RootView.Tests
             Assert.That(started, Is.EqualTo(First).Within(1e-9));
             for (int i = 0; i < filled.Particles.Count; i++)
                 if (filled.Particles.Stage[i] == Stage.Reconstruction) Assert.That(filled.Particles.Time[i], Is.GreaterThanOrEqualTo(First - 1e-9));
+        }
+
+        [Test]
+        public void WhatWasPlacedAtTheImpactFollowsItWhenItMoves()
+        {
+            // the reconstruction alone, nothing of the truth: ten hits from 100 ns, half a ns apart, twenty from 300 ns, 5 ns
+            // apart; a particle and a track's point with no time
+            var b = new EventBuilder();
+            for (int i = 0; i < 10; i++) b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "A", Id = i, Energy = 1e-4, Time = 100 + 0.5 * i, Particle = -1 });
+            for (int i = 0; i < 20; i++) b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "B", Id = i, Energy = 1e-4, Time = 300 + 5 * i, Particle = -1 });
+            b.Add(new Particle { Stage = Stage.Reconstruction, Collection = "Reco", Pdg = 211, Charge = 1, Mass = PionMass, Status = ParticleStatus.Primary, Momentum = new Vec3(2, 0, 0), Time = double.NaN, Parent = -1 });
+            b.Add(new TrackPoint
+            {
+                Stage = Stage.Reconstruction, Collection = "Segments", Id = 0, Position = new Vec3(0, 30, 0), Momentum = new Vec3(0, 2, 0), HasMomentum = true,
+                Time = double.NaN, PathLength = 30, Owner = new ItemRef(ItemKind.Track, 0),
+            });
+            b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Segments", Id = 0, QOverP = 0.5, Theta = Math.PI / 2, Phi = Math.PI / 2, FirstPoint = 0, PointCount = 1 });
+            Event read = b.Build();
+            double flown = 30 / PionSpeed(2);
+            EventFilter own = EventFilter.Own;
+            try
+            {
+                EventFilter.Own = new EventFilter();
+                Event placed = Paths.Placed(read);
+                Assert.That(EventFilter.ImpactTime(placed), Is.EqualTo(300), "the start of the 100 ns that hold the most hits");
+                Assert.That((placed.PlacedAt, placed.Particles.Time[0], placed.Particles.TimePlaced[0]), Is.EqualTo((300.0, 300.0, true)));
+                Assert.That(placed.TrackPoints.Time[0], Is.EqualTo(300 + flown).Within(1e-9), "as long after it as a pion flies to the point");
+                Assert.That(placed.TrackPoints.TimePlaced[0], Is.True);
+                Assert.That(Paths.PlaceAgain(placed), Is.SameAs(placed), "the impact has not moved");
+
+                // the display's span narrowed: the impact moves to the first ten hits, and what was placed moves with it
+                EventFilter.Current.ImpactSpanNs = 5;
+                Assert.That(EventFilter.ImpactTime(placed), Is.EqualTo(100));
+                Event again = Paths.PlaceAgain(placed);
+                Assert.That(again, Is.Not.SameAs(placed));
+                Assert.That((again.PlacedAt, again.Particles.Time[0], again.Particles.TimePlaced[0]), Is.EqualTo((100.0, 100.0, true)));
+                Assert.That(again.TrackPoints.Time[0], Is.EqualTo(100 + flown).Within(1e-9), "as long after the impact as before");
+                Assert.That(again.Hits.Time[10], Is.EqualTo(300), "what was read stays as read");
+                Assert.That(Paths.Placed(again), Is.SameAs(again), "nothing left without a time, and the impact where it was placed");
+
+                // placed again the other way, by Placed too
+                EventFilter.Current.ImpactSpanNs = 100;
+                Assert.That(Paths.Placed(again).Particles.Time[0], Is.EqualTo(300));
+            }
+            finally
+            {
+                EventFilter.Own = own;
+            }
+        }
+
+        [Test]
+        public void WhatWasPlacedIsNoPartOfWhereTheImpactIsLookedFor()
+        {
+            // no hits: ten points of a timed path from 500 ns, and thirty of an untimed track 30 m along it, which placed at
+            // the impact would come 100 ns after it: counted, they would move the densest span's start to 501 ns
+            var b = new EventBuilder();
+            b.Add(new Particle { Stage = Stage.Simulation, Collection = "MCParticles", Pdg = 211, Charge = 1, Mass = PionMass, Status = ParticleStatus.Secondary, Time = 500, Parent = -1 });
+            for (int k = 0; k < 10; k++)
+                b.Add(new TrackPoint { Stage = Stage.Simulation, Collection = "MCParticles", Id = k, Position = new Vec3(k, 0, 0), Time = 500 + k, PathLength = k, Owner = new ItemRef(ItemKind.Particle, 0) });
+            for (int k = 0; k < 30; k++)
+                b.Add(new TrackPoint
+                {
+                    Stage = Stage.Reconstruction, Collection = "Segments", Id = k, Position = new Vec3(0, 3000 + k, 0), Momentum = new Vec3(0, 2, 0), HasMomentum = true,
+                    Time = double.NaN, PathLength = 3000 + k, Owner = new ItemRef(ItemKind.Track, 0),
+                });
+            b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Segments", Id = 0, QOverP = 0.5, Theta = Math.PI / 2, Phi = Math.PI / 2, FirstPoint = 10, PointCount = 30 });
+            EventFilter own = EventFilter.Own;
+            try
+            {
+                EventFilter.Own = new EventFilter();
+                Event placed = Paths.Placed(b.Build());
+                Assert.That(placed.TrackPoints.Time[10], Is.EqualTo(500 + 3000 / PionSpeed(2)).Within(1e-9));
+                Assert.That(EventFilter.ImpactTime(placed), Is.EqualTo(500), "the times read alone");
+                Assert.That(placed.FirstUnplacedTime, Is.EqualTo(500));
+                Assert.That(Paths.Placed(placed), Is.SameAs(placed));
+            }
+            finally
+            {
+                EventFilter.Own = own;
+            }
+        }
+
+        [Test]
+        public void WhatWasPlacedIsWrittenWithTheEventAndAnEventWithNothingPlacedInTheLayoutBefore()
+        {
+            Event placed = Paths.Placed(Decoded(Frame()));
+            Assert.That(placed.HasPlacedTimes, Is.True);
+            var stream = new MemoryStream();
+            EventIO.Write(stream, new[] { placed });
+            byte[] file = stream.ToArray();
+            Assert.That(BitConverter.ToInt32(file, 4), Is.EqualTo(EventIO.Version), "the layout that holds what was placed");
+            Event read = EventIO.Read(new MemoryStream(file))[0];
+            Assert.That(read.PlacedAt, Is.EqualTo(placed.PlacedAt));
+            Assert.That(read.Particles.TimePlaced.ToArray(), Is.EqualTo(placed.Particles.TimePlaced.ToArray()));
+            Assert.That(read.TrackPoints.TimePlaced.ToArray(), Is.EqualTo(placed.TrackPoints.TimePlaced.ToArray()));
+            Assert.That(read.Particles.TimePlaced[8], Is.True, "the reconstruction's particle with no time");
+            Assert.That(read.Particles.TimePlaced[9], Is.False, "the one with its track's");
+
+            Event plain = Decoded(Frame());
+            Assert.That(plain.HasPlacedTimes, Is.False);
+            stream = new MemoryStream();
+            EventIO.Write(stream, new[] { plain });
+            file = stream.ToArray();
+            Assert.That(BitConverter.ToInt32(file, 4), Is.EqualTo(4), "nothing placed: the layout every reader of it reads");
+            Event back = EventIO.Read(new MemoryStream(file))[0];
+            Assert.That((back.HasPlacedTimes, back.Particles.Count), Is.EqualTo((false, plain.Particles.Count)));
         }
 
         [Test]

@@ -85,7 +85,8 @@ namespace RootView.Rendering
     /// green and blue would say two things beside the reconstruction's red and green.
     ///
     /// One stage is highlighted (<see cref="Highlight"/>, the latest an event holds by default): drawn in its
-    /// colours, with the other stages grey and faint under it, in both looks. The segmented hits of a
+    /// colours, with the other stages grey and faint under it, in both looks; or, in an event that holds it, the
+    /// background (<see cref="HighlightBackground"/>): in its colour, everything else grey and faint. The segmented hits of a
     /// reconstruction are drawn in the colours of its segmentation, as chosen (<see cref="Segmentation"/>).
     /// </summary>
     public static class StageColours
@@ -115,18 +116,64 @@ namespace RootView.Rendering
         /// jets, in both looks. A stage the event shown does not hold, or the filter does not show, gives way to the
         /// latest one shown that it holds (<see cref="HighlightOf"/>); and the reconstruction, the default, is the latest
         /// there is: each event is shown by its latest stage until another is picked. Null: nothing highlighted, every
-        /// stage in its own colours.
+        /// stage in its own colours. Set (a stage, or none), the background's highlight is let go (<see cref="HighlightBackground"/>).
         /// </summary>
         public static Stage? Highlight
         {
             get => highlight;
             set
             {
-                if (highlight == value) return;
+                if (highlight == value && !highlightBackground) return;
                 highlight = value;
+                highlightBackground = false; // a stage chosen, or none: the background is no longer what is highlighted
+                EventFilter.StageHighlighted = value; // the generator highlighted: its paths drawn though simulated
                 EventQueue.NotifyStyleChanged();
             }
         }
+
+        private static bool highlightBackground;
+
+        /// <summary>
+        /// What was merged into the event from other sources (the background, <see cref="Particle.Source"/>) highlighted:
+        /// drawn in its colour (<see cref="Background"/>) whatever its stage — its particles, their simulated hits, what
+        /// was reconstructed of it alone, the towers of those hits — and everything else grey and faint under it
+        /// (<see cref="Faint"/>), the jets too, in both looks, as a stage's highlight draws the rest. Its own state beside
+        /// the stage highlighted: set, no stage is (<see cref="Highlight"/> null), and the background is drawn if it was
+        /// left out (<see cref="ShowBackground"/>); a stage chosen, or none, lets it go. An event that holds no known
+        /// background (<see cref="HasBackground"/>), or the background left out afterwards, is shown meanwhile as by
+        /// default, by its latest stage (<see cref="HighlightOf(Physics.Event, EventFilter)"/>).
+        /// </summary>
+        public static bool HighlightBackground
+        {
+            get => highlightBackground;
+            set
+            {
+                if (highlightBackground == value && (!value || Shows(Reconstructed.Background))) return;
+                highlightBackground = value;
+                if (value)
+                {
+                    highlight = null;
+                    EventFilter.StageHighlighted = null;
+                    hidden &= ~(1 << (int)Reconstructed.Background); // what is highlighted is drawn
+                }
+                EventQueue.NotifyStyleChanged(); // the layers build again, once
+            }
+        }
+
+        /// <summary>
+        /// Whether an event holds known background: particles its file marks as merged into it from other sources
+        /// (<see cref="ParticleTable.IsBackground"/>, never guessed). Only then are the background's switch and highlight offered.
+        /// </summary>
+        public static bool HasBackground(Physics.Event e) => e != null && !e.IsEmpty && e.HasBackground;
+
+        /// <summary>Why the background's switch and highlight are not offered for an event that holds none, for a tooltip.</summary>
+        public const string NoBackgroundTip = "Nothing in the event shown is known to be background: its file marks nothing as merged into it from other sources (beam gas, synchrotron radiation, other collisions). A fired Geant4 event, for one, holds none.";
+
+        /// <summary>Whether the background is highlighted in an event (<see cref="HighlightBackground"/>): the event holds known background, and it is drawn.</summary>
+        public static bool BackgroundHighlightedIn(Physics.Event e) => highlightBackground && Shows(Reconstructed.Background) && HasBackground(e);
+
+        /// <summary>A colour as the background's highlight draws what is of the background: <see cref="Background"/>, with the colour's opacity.</summary>
+        public static Color AsBackground(Color colour) => new Color(Background.r, Background.g, Background.b, colour.a);
 
         // the stages from the latest: what the highlight falls back to
         private static readonly Stage[] Latest = { Stage.Reconstruction, Stage.Simulation, Stage.Generator };
@@ -134,9 +181,22 @@ namespace RootView.Rendering
         /// <summary>
         /// The stage highlighted in an event: <see cref="Highlight"/> where the event holds it and the filter shows it;
         /// else the latest stage it holds that the filter shows (the reconstruction, the simulation, the generator).
-        /// Null when nothing is highlighted, or nothing of the event is shown.
+        /// Null when nothing is highlighted, or nothing of the event is shown; null too while the background is
+        /// highlighted in it (<see cref="BackgroundHighlightedIn"/>), and, the background highlighted in an event that
+        /// holds none, the latest stage, as by default.
         /// </summary>
-        public static Stage? HighlightOf(Physics.Event e, EventFilter filter = null) => HighlightOf(e, filter ?? EventFilter.Current, highlight);
+        public static Stage? HighlightOf(Physics.Event e, EventFilter filter = null) =>
+            HighlightOf(e, filter ?? EventFilter.Current, HighlightPickedFor(e));
+
+        /// <summary>
+        /// The stage picked to highlight an event by, before it gives way to the latest stage the event holds and the
+        /// filter shows (<see cref="HighlightOf(Physics.Event, EventFilter)"/>): <see cref="Highlight"/>; null with nothing
+        /// highlighted, or the background highlighted in the event; the background highlighted in an event that holds none
+        /// (<see cref="HighlightBackground"/>), the reconstruction, as by default. What is asked of a stage picked (shown
+        /// where the event holds it) is asked of this: <see cref="Highlight"/> null says nothing of an event while the
+        /// background is highlighted.
+        /// </summary>
+        public static Stage? HighlightPickedFor(Physics.Event e) => highlightBackground && !BackgroundHighlightedIn(e) ? Stage.Reconstruction : highlight;
 
         /// <summary>The stage highlighted in an event with a stage <paramref name="picked"/> (null: none), under a filter: as <see cref="HighlightOf(Physics.Event, EventFilter)"/>.</summary>
         public static Stage? HighlightOf(Physics.Event e, EventFilter filter, Stage? picked)
@@ -174,6 +234,16 @@ namespace RootView.Rendering
 
         /// <summary>A colour as drawn under the highlight: <see cref="Faint"/>, with a share of its opacity.</summary>
         public static Color Faded(Color colour) => new Color(Faint.r, Faint.g, Faint.b, colour.a * FaintOpacity);
+
+        /// <summary>
+        /// The share of its brightness a colour of the legend keeps on a calorimeter tower, its opacity kept: a tower is
+        /// drawn darker than the hits and tracks of its colour, so that what is drawn over it stands out. (The faint grey
+        /// and the outreach look's own tower colour stay as they are.)
+        /// </summary>
+        public static float TowerShade = 0.6f;
+
+        /// <summary>A colour of the legend as a tower is drawn in it: <see cref="TowerShade"/> of its brightness, its opacity kept.</summary>
+        public static Color Shaded(Color colour) => new Color(colour.r * TowerShade, colour.g * TowerShade, colour.b * TowerShade, colour.a);
 
         // ---- the segmentation's colours -----------------------------------------------------------
 
@@ -239,11 +309,11 @@ namespace RootView.Rendering
         /// <summary>
         /// What an event's segmented hits are drawn by, with the stage <paramref name="highlighted"/> in it
         /// (<see cref="HighlightOf"/>): <see cref="Segmentation"/>, the collisions' colours in place of the judgement
-        /// where nothing can judge it. Null where they are not drawn so: the colours off, no segmentation, or another
-        /// stage highlighted (the reconstruction is drawn faint then).
+        /// where nothing can judge it. Null where they are not drawn so: the colours off, no segmentation, another
+        /// stage highlighted or the background (the reconstruction is drawn faint then).
         /// </summary>
         public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted) =>
-            SegmentationOf(e, highlighted, segmentationOn ? segmentation : (SegmentationColouring?)null);
+            BackgroundHighlightedIn(e) ? null : SegmentationOf(e, highlighted, segmentationOn ? segmentation : (SegmentationColouring?)null);
 
         /// <summary>What an event's segmented hits are drawn by with <paramref name="chosen"/> (null: the colours off): as <see cref="SegmentationOf(Physics.Event, Stage?)"/>.</summary>
         public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted, SegmentationColouring? chosen)
@@ -391,7 +461,9 @@ namespace RootView.Rendering
 
         /// <summary>
         /// Draw what was merged into the event from other sources: its particles and their simulated hits, and
-        /// what was reconstructed of it alone (<see cref="Reconstructed.Background"/>). One switch for all of it.
+        /// what was reconstructed of it alone (<see cref="Reconstructed.Background"/>), the towers of those hits too;
+        /// with the stages told apart by colour or not. One switch for all of it: Show's Background and the legend's
+        /// background chip are this one.
         /// </summary>
         public static bool ShowBackground
         {

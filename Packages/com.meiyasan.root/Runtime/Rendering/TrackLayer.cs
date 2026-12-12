@@ -274,7 +274,7 @@ namespace RootView.Rendering
             ParticleStyleTable look = StyleOverride ?? ParticleStyleTable.Current;
             plainColours = StyleOverride == null;
             EventFilter filter = EventFilter.Current;
-            bool filtering = !filter.IsOpen;
+            bool filtering = !filter.IsOpenFor(current);
             ParticleTable particles = current.Particles;
             int picked = EventSelection.Particle < particles.Count ? EventSelection.Particle : -1;
             // The reconstructed tracks that stand for the particle picked out, as the file's links say.
@@ -287,6 +287,13 @@ namespace RootView.Rendering
             bool keySimulation = StageColours.KeySimulation(quality) && colourBy == null;
             // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
             Stage? lit = StageColours.HighlightOf(current, filter);
+            // Or the background (StageColours.BackgroundHighlightedIn): in its colour, everything else grey and faint.
+            bool litBackground = StageColours.BackgroundHighlightedIn(current);
+            // What stands for the background alone, known wherever it is left out or highlighted, the stages told apart
+            // by colour or not: a particle merged from another source, a track reconstructed of it alone (the file's links).
+            RecoQuality known = quality ?? (StageColours.HasBackground(current) && (litBackground || !StageColours.ShowBackground) ? RecoQuality.Of(current) : null);
+            bool OfBackground(ItemRef item) => item.Kind == ItemKind.Particle ? particles.IsBackground(item.Index)
+                : item.Kind == ItemKind.Track && known != null && known.TracksLinked && known.OfTrack(item.Index) == Reconstructed.Background;
             var run = new List<int>();
             var placed = new List<Physics.Vec3>();
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
@@ -328,14 +335,16 @@ namespace RootView.Rendering
                     else if (!rule.Visible) Hidden++;
                     // a colour of the legend switched off: a track reconstructed that well (or not judged), or a particle that was missed
                     else if (quality != null && ((owner.Kind == ItemKind.Track && quality.TracksLinked && !StageColours.Shows(quality.OfTrack(owner.Index)))
-                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index))
-                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowBackground && particles.IsBackground(owner.Index)))) Hidden++;
+                                                 || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index)))) Hidden++;
+                    // what was merged into the event from other sources, left out (Show's Background, the legend's chip)
+                    else if (!StageColours.ShowBackground && OfBackground(owner)) Hidden++;
                     else
                     {
                         float width = rule.Width * look.WidthScale;
                         // a generated particle's path: solid where it is the particle's only line, dashed beside its simulated track
                         float lineStyle = owner.Kind == ItemKind.Particle ? StageColours.LineStyleOf(current, owner.Index, rule.LineStyle, filter) : rule.LineStyle;
                         Color colour = owner.Kind == ItemKind.Particle ? look.ColourOf(current, owner.Index, rule, colourBy, colourLow, colourHigh) : rule.Colour;
+                        Color styleColour = colour; // the look's own, before the stages' colours
                         if (quality != null)
                         {
                             // generated white, simulated as the style has it (in the simulation's one colour where the
@@ -366,6 +375,30 @@ namespace RootView.Rendering
                                     || (owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index))
                                     || made == Reconstructed.Unknown || made == Reconstructed.Background || made == Reconstructed.Noise;
                             if (faint) colour = StageColours.Faded(colour);
+                            // the generator highlighted: its paths are what is looked at, in the colours and lines the
+                            // look gives a particle of its kind (charged, neutral), not the white and the dashes that
+                            // tell the generator apart from the simulation drawn beside it
+                            else if (lit.Value == Stage.Generator && owner.Kind == ItemKind.Particle && !Paths.IsBeam(current, owner.Index))
+                            {
+                                StyleRule ofItsKind = look.Resolve(pdg, charge, Stage.Simulation);
+                                if (ofItsKind.Visible)
+                                {
+                                    colour = colourBy != null ? styleColour : ofItsKind.Colour;
+                                    lineStyle = ofItsKind.LineStyle;
+                                    width = ofItsKind.Width * look.WidthScale;
+                                }
+                                else
+                                {
+                                    colour = styleColour;
+                                    lineStyle = rule.LineStyle;
+                                }
+                            }
+                        }
+                        // The background highlighted: what is of it in its colour, the rest grey and faint under it.
+                        else if (litBackground)
+                        {
+                            faint = !OfBackground(owner);
+                            colour = faint ? StageColours.Faded(colour) : StageColours.AsBackground(colour);
                         }
                         // A particle picked out is drawn heavier, and the rest fainter; so is the track
                         // reconstructed from it.

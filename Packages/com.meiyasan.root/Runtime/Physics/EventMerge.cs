@@ -11,9 +11,15 @@ namespace RootView.Physics
     /// </summary>
     public static class EventMerge
     {
+        /// <summary>
+        /// The two as one, under <paramref name="header"/>. What was left out of each as exact repeats when it was read
+        /// (<see cref="EventHeader.Repeats"/>) goes with its hits: the record is theirs, not the header's.
+        /// </summary>
         public static Event Combine(Event first, Event second, EventHeader header)
         {
-            var builder = new EventBuilder { Header = header };
+            header.Repeats = RepeatsLeftOut.Joined(first.Header.Repeats, second.Header.Repeats);
+            // what was placed at an impact keeps the record of it (the first's, where both have one)
+            var builder = new EventBuilder { Header = header, PlacedAt = first.HasPlacedTimes ? first.PlacedAt : second.PlacedAt };
             Append(builder, first, 0, 0, 0, 0, 0);
             Append(builder, second, first.Particles.Count, first.TrackPoints.Count, first.Hits.Count, first.Clusters.Count, first.Tracks.Count);
             return builder.Build();
@@ -31,17 +37,32 @@ namespace RootView.Physics
         /// <see cref="StageOnly"/> keeps them (a file's generation and reconstruction without its
         /// simulation, which is made again).
         /// </summary>
-        public static Event Stages(Event e, Func<Stage, bool> kept) => Copy(e, kept, null, null);
+        public static Event Stages(Event e, Func<Stage, bool> kept) => Copy(e, kept, null, null, null);
 
         /// <summary>
         /// The event again, each particle's time and each track point's what <paramref name="particleTime"/>
         /// and <paramref name="pointTime"/> say of it by its index, all else as it was: what a reader gave no
         /// time is placed so once it can be (<see cref="Paths"/>).
         /// </summary>
-        public static Event Retimed(Event e, Func<int, double> particleTime, Func<int, double> pointTime) => Copy(e, s => true, particleTime, pointTime);
+        public static Event Retimed(Event e, Func<int, double> particleTime, Func<int, double> pointTime) => Copy(e, s => true, particleTime, pointTime, null);
 
-        // The items of the stages kept, their times as given (null: as they were).
-        private static Event Copy(Event e, Func<Stage, bool> kept, Func<int, double> particleTime, Func<int, double> pointTime)
+        /// <summary>
+        /// As <see cref="Retimed(Event, Func{int, double}, Func{int, double})"/>, with which times are placed at an impact rather
+        /// than read (<see cref="Particle.TimePlaced"/>, <see cref="TrackPoint.TimePlaced"/>) and the impact they were placed at
+        /// (<see cref="Event.PlacedAt"/>): what <see cref="Paths.Placed"/> makes, and places again when the impact moves.
+        /// </summary>
+        public static Event Retimed(Event e, Func<int, double> particleTime, Func<int, double> pointTime, Func<int, bool> particlePlaced, Func<int, bool> pointPlaced, double placedAt) =>
+            Copy(e, s => true, particleTime, pointTime, new Placing { Particle = particlePlaced, Point = pointPlaced, At = placedAt });
+
+        // Which times are placed, and at what impact.
+        private sealed class Placing
+        {
+            public Func<int, bool> Particle, Point;
+            public double At;
+        }
+
+        // The items of the stages kept, their times as given (null: as they were), and which are placed (null: as they were).
+        private static Event Copy(Event e, Func<Stage, bool> kept, Func<int, double> particleTime, Func<int, double> pointTime, Placing placing)
         {
             int[] Map(int count, Func<int, bool> kept)
             {
@@ -72,7 +93,7 @@ namespace RootView.Physics
                 return at >= 0 ? new ItemRef(r.Kind, at) : ItemRef.None;
             }
 
-            var builder = new EventBuilder { Header = e.Header };
+            var builder = new EventBuilder { Header = e.Header, PlacedAt = placing != null ? placing.At : e.PlacedAt };
             ParticleTable p = e.Particles;
             for (int i = 0; i < p.Count; i++)
                 if (particleMap[i] >= 0)
@@ -81,6 +102,7 @@ namespace RootView.Physics
                         Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                         Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = particleTime != null ? particleTime(i) : p.Time[i],
                         Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i], Parent = Index(particleMap, p.Parent[i]), Source = p.Source[i],
+                        TimePlaced = placing?.Particle != null ? placing.Particle(i) : p.TimePlaced[i],
                     });
             TrackPointTable tp = e.TrackPoints;
             for (int i = 0; i < tp.Count; i++)
@@ -89,6 +111,7 @@ namespace RootView.Physics
                     {
                         Stage = tp.Stage[i], Collection = e.CollectionName(ItemKind.TrackPoint, i), Id = tp.Id[i], Position = tp.Position[i], Momentum = tp.Momentum[i],
                         HasMomentum = tp.HasMomentum[i], Time = pointTime != null ? pointTime(i) : tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]),
+                        TimePlaced = placing?.Point != null ? placing.Point(i) : tp.TimePlaced[i],
                     });
             HitTable h = e.Hits;
             for (int i = 0; i < h.Count; i++)
@@ -122,7 +145,8 @@ namespace RootView.Physics
             {
                 if (!kept(l.Stage[i])) continue;
                 ItemRef from = Ref(l.From[i]), to = Ref(l.To[i]);
-                if (!from.IsValid || !to.IsValid) continue;
+                // an item left out takes its links with it; a link of one item alone (the file holds not the other) stays with it
+                if ((l.From[i].IsValid && !from.IsValid) || (l.To[i].IsValid && !to.IsValid) || (!from.IsValid && !to.IsValid)) continue;
                 builder.Add(new Link { Stage = l.Stage[i], Collection = e.CollectionName(ItemKind.Link, i), Id = l.Id[i], From = from, To = to, Weight = l.Weight[i] });
             }
             return builder.Build();
@@ -193,7 +217,7 @@ namespace RootView.Physics
             int Particle(int i) => i >= 0 && i < map.Length ? map[i] : -1;
             ItemRef Ref(ItemRef r) => r.IsValid && r.Kind == ItemKind.Particle ? (Particle(r.Index) is int at && at >= 0 ? new ItemRef(ItemKind.Particle, at) : ItemRef.None) : r;
 
-            var builder = new EventBuilder { Header = e.Header };
+            var builder = new EventBuilder { Header = e.Header, PlacedAt = e.PlacedAt };
             for (int i = 0; i < p.Count; i++)
             {
                 if (copyOf[i] >= 0) continue;
@@ -203,7 +227,7 @@ namespace RootView.Physics
                     Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                     Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i],
                     Endpoint = end >= 0 ? p.Endpoint[end] : p.Endpoint[i], HasEndpoint = end >= 0 ? p.HasEndpoint[end] : p.HasEndpoint[i],
-                    Parent = Particle(p.Parent[i]), Source = p.Source[i],
+                    Parent = Particle(p.Parent[i]), Source = p.Source[i], TimePlaced = p.TimePlaced[i],
                 });
             }
             TrackPointTable tp = e.TrackPoints;
@@ -211,7 +235,7 @@ namespace RootView.Physics
                 builder.Add(new TrackPoint
                 {
                     Stage = tp.Stage[i], Collection = e.CollectionName(ItemKind.TrackPoint, i), Id = tp.Id[i], Position = tp.Position[i], Momentum = tp.Momentum[i],
-                    HasMomentum = tp.HasMomentum[i], Time = tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]),
+                    HasMomentum = tp.HasMomentum[i], Time = tp.Time[i], PathLength = tp.PathLength[i], Owner = Ref(tp.Owner[i]), TimePlaced = tp.TimePlaced[i],
                 });
             HitTable h = e.Hits;
             for (int i = 0; i < h.Count; i++)
@@ -237,7 +261,8 @@ namespace RootView.Physics
             for (int i = 0; i < l.Count; i++)
             {
                 ItemRef from = Ref(l.From[i]), to = Ref(l.To[i]);
-                if (!from.IsValid || !to.IsValid) continue;
+                // an item left out takes its links with it; a link of one item alone (the file holds not the other) stays with it
+                if ((l.From[i].IsValid && !from.IsValid) || (l.To[i].IsValid && !to.IsValid) || (!from.IsValid && !to.IsValid)) continue;
                 builder.Add(new Link { Stage = l.Stage[i], Collection = e.CollectionName(ItemKind.Link, i), Id = l.Id[i], From = from, To = to, Weight = l.Weight[i] });
             }
             return builder.Build();
@@ -265,7 +290,7 @@ namespace RootView.Physics
                 {
                     Stage = p.Stage[i], Collection = e.CollectionName(ItemKind.Particle, i), Id = p.Id[i], Pdg = p.Pdg[i], Charge = p.Charge[i], Mass = p.Mass[i],
                     Status = p.Status[i], Vertex = p.Vertex[i], Momentum = p.Momentum[i], Time = p.Time[i], Endpoint = p.Endpoint[i], HasEndpoint = p.HasEndpoint[i],
-                    Parent = p.Parent[i] >= 0 ? p.Parent[i] + particles : -1, Source = p.Source[i],
+                    Parent = p.Parent[i] >= 0 ? p.Parent[i] + particles : -1, Source = p.Source[i], TimePlaced = p.TimePlaced[i],
                 });
             TrackPointTable tp = e.TrackPoints;
             for (int i = 0; i < tp.Count; i++)
@@ -273,6 +298,7 @@ namespace RootView.Physics
                 {
                     Stage = tp.Stage[i], Collection = e.CollectionName(ItemKind.TrackPoint, i), Id = tp.Id[i], Position = tp.Position[i], Momentum = tp.Momentum[i],
                     HasMomentum = tp.HasMomentum[i], Time = tp.Time[i], PathLength = tp.PathLength[i], Owner = Moved(tp.Owner[i], particles, points, hits, clusters, tracks),
+                    TimePlaced = tp.TimePlaced[i],
                 });
             HitTable h = e.Hits;
             for (int i = 0; i < h.Count; i++)

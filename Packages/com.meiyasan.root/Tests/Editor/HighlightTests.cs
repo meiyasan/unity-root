@@ -19,7 +19,9 @@ namespace RootView.Tests
     /// by Geant4. The highlight is each event's latest stage unless one it holds is picked; the other stages, the
     /// background and what was not scored are grey and faint under it, in both looks; the segmentation's colours are
     /// the collisions', right or wrong, or kept and dropped, or off; the towers follow them; the legend and the
-    /// caption's key name only what is drawn. The look draws what the user's own filter shows.
+    /// caption's key name only what is drawn. The look draws what the user's own filter shows. Under the generator, its
+    /// primaries are drawn though they were simulated, in the colours and lines the look gives a particle of their kind;
+    /// under any other stage the simulation takes over from them (one path each).
     /// </summary>
     public sealed class HighlightTests
     {
@@ -116,15 +118,25 @@ namespace RootView.Tests
         }
 
         // An event simulated by Geant4: the generator's collision, the simulation's particles and their hits in a tracker
-        // and a calorimeter, and a particle of the background merged in with its hit; nothing reconstructed.
-        private static Event Geant4()
+        // and a calorimeter, and a particle of the background merged in with its hit; nothing reconstructed. paths: each
+        // particle's path too, the generator's from 0 and 2 ns, the simulation's from 10 and 12 ns, the background's from
+        // 300 ns.
+        private static Event Geant4(bool paths = false)
         {
             var b = new EventBuilder();
-            b.Add(Made(Stage.Generator, 211, 1, new Vec3(1, 0, 0.5)));
-            b.Add(Made(Stage.Generator, -211, -1, new Vec3(0, 2, -1)));
+            int generated = b.Add(Made(Stage.Generator, 211, 1, new Vec3(1, 0, 0.5)));
+            int generatedOther = b.Add(Made(Stage.Generator, -211, -1, new Vec3(0, 2, -1)));
             int pion = b.Add(Made(Stage.Simulation, 211, 1, new Vec3(1, 0, 0.5)));
             int other = b.Add(Made(Stage.Simulation, -211, -1, new Vec3(0, 2, -1)));
             int merged = b.Add(Made(Stage.Simulation, 11, -1, new Vec3(0, 0.5, -3), 300, 1));
+            if (paths)
+            {
+                Path(b, Stage.Generator, "MCParticles", new ItemRef(ItemKind.Particle, generated), 0);
+                Path(b, Stage.Generator, "MCParticles", new ItemRef(ItemKind.Particle, generatedOther), 2);
+                Path(b, Stage.Simulation, "SimParticles", new ItemRef(ItemKind.Particle, pion), 10);
+                Path(b, Stage.Simulation, "SimParticles", new ItemRef(ItemKind.Particle, other), 12);
+                Path(b, Stage.Simulation, "SimParticles", new ItemRef(ItemKind.Particle, merged), 300);
+            }
             b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerSimHits", Id = 0, Position = new Vec3(100, 0, 50), Energy = 1e-4, Time = 1, Particle = pion });
             b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerSimHits", Id = 1, Position = new Vec3(0, 150, -80), Energy = 1e-4, Time = 1.5, Particle = other });
             b.Add(new Hit { Stage = Stage.Simulation, Collection = "TrackerSimHits", Id = 2, Position = new Vec3(0, 40, -300), Energy = 1e-4, Time = 301, Particle = merged });
@@ -245,6 +257,20 @@ namespace RootView.Tests
             return drawn;
         }
 
+        // Every corner of the tracks drawn: its time, colour, width and line style.
+        private static List<(float Time, Color Colour, float Width, float LineStyle)> TrackStyles(GameObject host)
+        {
+            Mesh mesh = MeshNamed(host, "Tracks");
+            var when = new List<Vector2>();
+            var style = new List<Vector2>();
+            mesh.GetUVs(1, when);
+            mesh.GetUVs(2, style);
+            Color[] colours = mesh.colors;
+            var drawn = new List<(float, Color, float, float)>();
+            for (int i = 0; i < colours.Length; i++) drawn.Add((when[i].x, colours[i], when[i].y, style[i].x));
+            return drawn;
+        }
+
         private static bool Faint(Color c) => Same(c, StageColours.Faint) && c.a <= StageColours.FaintOpacity + 1e-4f;
 
         // The towers of the event shown by the collision of their hits (one tower each in the frame).
@@ -362,6 +388,42 @@ namespace RootView.Tests
             drawn.Clear(null);
             Assert.IsNull(drawn.Of);
             Assert.AreEqual(0, drawn.Collisions[1] + drawn.Judged[(int)Segmented.Wrong] + drawn.Kept + drawn.Faint + drawn.NotScored);
+        }
+
+        [Test]
+        public void UnderTheGeneratorItsSimulatedPrimariesAreShownUnderAnyOtherStageTheSimulationTakesOver()
+        {
+            Stage? highlight = StageColours.Highlight;
+            try
+            {
+                var shows = new EventFilter();
+                Assert.IsTrue(shows.GeneratorOnlyWhereNotSimulated, "one path each: the default");
+                Event simulated = Geant4();
+                const int generated = 0, copy = 2; // the generator's pi+, and what the simulation made of it
+                Assert.IsTrue(shows.WasSimulated(simulated, generated));
+
+                StageColours.Highlight = Stage.Generator;
+                Assert.AreEqual(Stage.Generator, EventFilter.StageHighlighted, "the highlight, kept for the filter");
+                Assert.IsTrue(shows.PassesParticle(simulated, generated), "the generator highlighted: its primary shown, though simulated");
+                Assert.IsTrue(shows.PassesParticle(simulated, copy), "and the simulation's copy of it");
+
+                foreach (Stage? other in new Stage?[] { Stage.Simulation, Stage.Reconstruction, null })
+                {
+                    StageColours.Highlight = other;
+                    string said = (other?.ToString() ?? "nothing") + " highlighted";
+                    Assert.AreEqual(other, EventFilter.StageHighlighted, said);
+                    Assert.IsFalse(shows.PassesParticle(simulated, generated), said + ": the simulation takes over from the generator");
+                    Assert.IsTrue(shows.PassesParticle(simulated, copy), said);
+                }
+
+                // both paths asked for: the generator's shown whatever is highlighted
+                shows.GeneratorOnlyWhereNotSimulated = false;
+                Assert.IsTrue(shows.PassesParticle(simulated, generated));
+            }
+            finally
+            {
+                StageColours.Highlight = highlight;
+            }
         }
 
         // ---- drawn ----
@@ -537,8 +599,10 @@ namespace RootView.Tests
                 Color towerColour = display.Look.TowerColour;
 
                 // a tower for each collision of a cell: the calorimeter's hits of collisions 1, 2 and 3, rejected and not scored
+                // (each hit in a cell of its own: one piece each, a record each)
                 Dictionary<int, OutreachLayer.TowerRecord> bySlot = TowersBySlot(towers);
                 CollectionAssert.AreEquivalent(new[] { -1, 0, 1, 2, 3 }, bySlot.Keys);
+                foreach (OutreachLayer.TowerRecord tower in bySlot.Values) Assert.AreEqual(1, tower.Pieces, "collision " + tower.Slot);
                 void Painted(string said, Func<OutreachLayer.TowerRecord, Color> expected)
                 {
                     foreach (OutreachLayer.TowerRecord tower in TowersBySlot(towers).Values)
@@ -551,8 +615,9 @@ namespace RootView.Tests
                             continue;
                         }
                         Assert.IsFalse(tower.Faint, said + ", collision " + tower.Slot);
+                        // the legend's colour, darker on a tower (its opacity kept)
                         Color of = expected(tower);
-                        Assert.That(Same(tower.Colour, of), said + ", collision " + tower.Slot + ": " + tower.Colour + " for " + of);
+                        Assert.That(Same(tower.Colour, StageColours.Shaded(of)), said + ", collision " + tower.Slot + ": " + tower.Colour + " for " + of + " darker");
                         bool quiet = tower.Slot == 0 && said != "collisions"; // by collision, what was rejected is plain grey
                         Assert.AreEqual(quiet, tower.Quiet, said + ": what was rejected, quiet where it is judged or filtered");
                         Assert.AreEqual(quiet ? of.a * HitLayer.NoiseOpacity : towerColour.a, tower.Colour.a, 1e-4f, said + ", collision " + tower.Slot);
@@ -564,13 +629,20 @@ namespace RootView.Tests
                 StageColours.Segmentation = SegmentationColouring.KeptOrDropped;
                 Painted("kept or dropped", tower => tower.Slot >= 1 ? StageColours.Kept : StageColours.Dropped);
 
-                // off: the towers' own colour, still split by collision
+                // off: as the hits, the reconstruction's own colour (nothing simulated judges these hits), darker; with the
+                // stages not told apart by colour, the towers' own colour; still split by collision
                 StageColours.SegmentationOn = false;
+                CollectionAssert.AreEquivalent(new[] { -1, 0, 1, 2, 3 }, TowersBySlot(towers).Keys);
                 foreach (OutreachLayer.TowerRecord tower in towers.TowerRecords)
                 {
                     Assert.IsFalse(tower.Faint);
-                    Assert.That(Same(tower.Colour, towerColour), "off, collision " + tower.Slot + ": " + tower.Colour);
+                    Assert.That(Same(tower.Colour, StageColours.Shaded(StageColours.Of(Reconstructed.Unknown))), "off, collision " + tower.Slot + ": " + tower.Colour);
+                    Assert.AreEqual(towerColour.a, tower.Colour.a, 1e-4f);
                 }
+                StageColours.On = false;
+                foreach (OutreachLayer.TowerRecord tower in towers.TowerRecords)
+                    Assert.That(Same(tower.Colour, towerColour) && Mathf.Abs(tower.Colour.a - towerColour.a) < 1e-4f, "the stages not told apart, collision " + tower.Slot + ": " + tower.Colour);
+                StageColours.On = true;
                 StageColours.SegmentationOn = true;
 
                 // the generator highlighted: every tower of the reconstruction grey and faint, drawn first
@@ -696,6 +768,45 @@ namespace RootView.Tests
                 // nothing highlighted: no grey, and the stages said as before
                 StageColours.Highlight = null;
                 foreach (Color colour in Colours(shown.Host)) Assert.IsFalse(Faint(colour));
+            }
+        }
+
+        [Test]
+        public void UnderTheGeneratorItsSimulatedPrimariesAreDrawnInTheirKindsColoursAndTheSimulationFaint()
+        {
+            using (var shown = new Shown())
+            {
+                shown.Host.AddComponent<TrackLayer>();
+                Assert.IsTrue(EventFilter.Current.GeneratorOnlyWhereNotSimulated, "one path each: the default");
+                Event simulated = Geant4(paths: true);
+                StageColours.Highlight = Stage.Generator;
+                EventQueue.Push(simulated);
+                Assert.AreEqual(Stage.Generator, StageColours.HighlightOf(simulated));
+                ParticleStyleTable look = TrackLayer.StyleOverride ?? ParticleStyleTable.Current;
+                StyleRule positive = look.Resolve(211, 1, Stage.Simulation), negative = look.Resolve(-211, -1, Stage.Simulation);
+                List<(float Time, Color Colour, float Width, float LineStyle)> drawn = TrackStyles(shown.Host);
+                Assert.IsTrue(drawn.Exists(c => c.Time < 1.5f) && drawn.Exists(c => c.Time > 1.5f && c.Time < 5f), "the generator's two primaries drawn, though simulated");
+                foreach ((float time, Color colour, float width, float lineStyle) in drawn)
+                {
+                    if (time < 5f)
+                    {
+                        // the generator's pi+ (from 0 ns) and pi- (from 2 ns): solid, in the colour and width of their kind
+                        StyleRule kind = time < 1.5f ? positive : negative;
+                        Assert.That(Same(colour, kind.Colour) && !Faint(colour), "the generator's primary in its kind's colour: " + colour + " for " + kind.Colour);
+                        Assert.AreEqual(kind.LineStyle, lineStyle, 1e-4f, "drawn as its kind is, not dashed beside the simulation");
+                        Assert.AreEqual(kind.Width * look.WidthScale, width, 1e-4f);
+                    }
+                    else Assert.That(Faint(colour), "what the simulation made of them, and the background, under the generator: grey: " + colour);
+                }
+
+                // another stage highlighted: the simulation takes over from the generator, in its own colours
+                foreach (Stage other in new[] { Stage.Simulation, Stage.Reconstruction })
+                {
+                    StageColours.Highlight = other;
+                    drawn = TrackStyles(shown.Host);
+                    Assert.IsFalse(drawn.Exists(c => c.Time < 5f), other + " highlighted: the generator's primaries not drawn beside their simulation");
+                    Assert.IsTrue(drawn.Exists(c => c.Time >= 10f && c.Time < 20f && !Faint(c.Colour)), other + " highlighted: the simulation in its colours");
+                }
             }
         }
 

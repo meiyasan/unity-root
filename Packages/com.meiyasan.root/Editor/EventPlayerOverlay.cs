@@ -94,6 +94,18 @@ namespace RootView.EditorTools
             });
             playRow.Add(new Label("At the end") { style = { marginLeft = 6, unityTextAlign = TextAnchor.MiddleLeft } });
             playRow.Add(atEnd);
+            // beside it, the grace time: how long the event stays whole at its end before it begins again or the next one does
+            var holdNames = new List<string>();
+            foreach (double seconds in EventPlayer.HoldChoices) holdNames.Add(EventPlayer.HoldText(seconds));
+            var holdLabel = new Label("hold") { tooltip = EventPlayer.HoldTip, style = { marginLeft = 4, unityTextAlign = TextAnchor.MiddleLeft } };
+            var hold = new DropdownField(holdNames, EventPlayer.HoldChoiceIndex) { tooltip = EventPlayer.HoldTip, style = { marginLeft = 2, width = 64 } };
+            hold.RegisterValueChangedCallback(e =>
+            {
+                int at = holdNames.IndexOf(e.newValue);
+                if (at >= 0) EventPlayer.HoldSeconds = EventPlayer.HoldChoices[at];
+            });
+            playRow.Add(holdLabel);
+            playRow.Add(hold);
             var keepTime = new Toggle { text = "Keep time", tooltip = "Going to the event before or after keeps the time the clock is at, so that events are compared at the same moment. Off: each starts at its beginning. (Playing one after another always starts each at its beginning.)", style = { marginLeft = 6 } };
             keepTime.RegisterValueChangedCallback(e => EventPlayer.KeepTime = e.newValue);
             playRow.Add(keepTime);
@@ -151,6 +163,11 @@ namespace RootView.EditorTools
                 which.text = EventPlayer.Counter + ":  " + EventPlayer.Describe(current);
                 slow.SetValueWithoutNotify(slowDowns[EventPlayer.SlowDownIndex]);
                 atEnd.SetValueWithoutNotify(EventPlayer.EndActionNames[(int)EventPlayer.AtTheEnd]);
+                hold.SetValueWithoutNotify(holdNames[EventPlayer.HoldChoiceIndex]);
+                // a grace time is for Loop and Next: Stop holds the event at its end for good
+                bool holds = EventPlayer.AtTheEnd != EventPlayer.EndAction.Stop;
+                hold.SetEnabled(holds);
+                holdLabel.SetEnabled(holds);
                 keepTime.SetValueWithoutNotify(EventPlayer.KeepTime);
             }).Every(50);
             return root;

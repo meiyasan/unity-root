@@ -218,6 +218,7 @@ namespace RootView.Player.Hud
         private Label eventLabel, timeLabel;
         private Slider timeSlider;
         private HudSwitches ends, cameras, drawn;
+        private Button holdSwitch;
         private VisualElement viewing;
         private Button fieldSwitch;
 
@@ -255,6 +256,12 @@ namespace RootView.Player.Hud
                 var choice = (EventPlayer.EndAction)i;
                 ends.Add(PlayControls.EndNames[i], () => PlayControls.EndChoice == choice, () => PlayControls.EndChoice = choice, PlayControls.EndTips[i]);
             }
+            // beside them, the grace time at the end: one button that goes round the choices ("Hold 3 s", ..., "No hold")
+            holdSwitch = ends.Add(PlayControls.HoldButtonText, () => EventPlayer.HoldSeconds > 0, () =>
+            {
+                PlayControls.NextHold();
+                holdSwitch.text = PlayControls.HoldButtonText;
+            }, EventPlayer.HoldTip + " A click: the next of none, 1, 3, 5 and 10 s. Kept for next time.", gapBefore: 6f);
             transport.Add(ends);
             transport.Add(Gap());
 
@@ -388,6 +395,11 @@ namespace RootView.Player.Hud
             string time = PlayControls.TimeText;
             if (timeLabel.text != time) timeLabel.text = time;
             ends.Refresh();
+            // the grace time as it is (set elsewhere too: the panel, a session kept); for Loop and Next, Stop holding for good
+            string hold = PlayControls.HoldButtonText;
+            if (holdSwitch.text != hold) holdSwitch.text = hold;
+            bool holds = PlayControls.EndChoice != EventPlayer.EndAction.Stop;
+            if (holdSwitch.enabledSelf != holds) holdSwitch.SetEnabled(holds);
         }
     }
 }
