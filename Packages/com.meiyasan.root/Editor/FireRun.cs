@@ -14,9 +14,12 @@ namespace RootView.EditorTools
     ///   simulation      those particles taken through the detector's material and field, and what it
     ///                   scored — none, the event file's own, or a run here (Geant4 in the geometry and
     ///                   field shown);
-    ///   reconstruction  what an experiment's algorithms conclude from the simulation's hits — never run
-    ///                   here: the event file's own, and only beside the file's own simulation, which it
-    ///                   was made from. Beside a simulation run here it would describe another event.
+    ///   reconstruction  what an experiment's algorithms conclude from the simulation's hits — never made
+    ///                   by Fire: the event file's own, and only beside the file's own simulation, which it
+    ///                   was made from. Beside a simulation run here it would describe another event. The
+    ///                   Player's Reconstruct makes it afterwards, on the event shown, by the experiment's
+    ///                   own programs: for an experiment that declares its pipeline, its simulation of the
+    ///                   event's generation, then its reconstruction, into the event's row.
     ///
     /// Each step has its state, a line saying what came of it, and its log, kept until the next Fire and
     /// shown on its page of ROOT Viewer > Physics. A step that does not run says why instead.
@@ -85,9 +88,17 @@ namespace RootView.EditorTools
         /// <summary>Whether Fire's events come with the event file's reconstruction: only with the file's own simulation.</summary>
         public static bool ReconstructionFromFile => FromFile && SimulatedFrom == SimulationFrom.File;
 
-        /// <summary>Why the events Fire makes have no reconstruction, in a line.</summary>
-        public static string NoReconstruction =>
-            "Not made: reconstruction is an experiment's own algorithms, read with its event files and not run here.";
+        /// <summary>Why the events Fire makes have no reconstruction, in a line: for an experiment that declares its pipeline, where it is made.</summary>
+        public static string NoReconstruction
+        {
+            get
+            {
+                RootView.Rendering.EventDisplay display = RootView.Rendering.EventDisplay.OfActiveScene();
+                return display != null && display.Steps != null
+                    ? "Not made yet: the Player's Reconstruct runs the experiment's pipeline on the event shown or picked."
+                    : "Not made: reconstruction is an experiment's own algorithms, read with its event files and not run here.";
+            }
+        }
 
         /// <summary>The chain in a line: "Particle gun → Geant4 → no reconstruction".</summary>
         public static string Chain
@@ -96,7 +107,7 @@ namespace RootView.EditorTools
             {
                 string file = string.IsNullOrEmpty(PodioTools.File) ? "event file" : System.IO.Path.GetFileName(PodioTools.File);
                 string generation = FromFile ? file : "Particle gun";
-                string simulation = SimulatedFrom == SimulationFrom.None ? "no simulation" : SimulatedFrom == SimulationFrom.File ? "its simulation" : Geant4Tools.UsesNpsim ? Geant4Tools.ExternalKey : "Geant4";
+                string simulation = SimulatedFrom == SimulationFrom.None ? "no simulation" : SimulatedFrom == SimulationFrom.File ? "its simulation" : "Geant4";
                 return generation + " → " + simulation + " → " + (ReconstructionFromFile ? "its reconstruction" : "no reconstruction");
             }
         }
@@ -110,10 +121,8 @@ namespace RootView.EditorTools
             EditorApplication.update += Update;
         }
 
-        /// <summary>Why the simulation step cannot run now, or null if it can.</summary>
-        public static string SimulationUnavailable =>
-            Geant4Tools.UsesNpsim ? "npsim and ddsim are not run from RootView yet: choose Geant4 in " + RootView.Rendering.Where.ViewerGun + "."
-            : Geant4Tools.Unavailable;
+        /// <summary>Why the simulation step cannot run now, or null if it can: what runs here is RootView's own Geant4.</summary>
+        public static string SimulationUnavailable => Geant4Tools.Unavailable;
 
         /// <summary>
         /// Fires: <paramref name="generate"/> makes the events (null and a reason if it cannot), then

@@ -40,7 +40,47 @@ namespace RootView.EditorTools
     }
 
     /// <summary>
-    /// Finds ROOT, Geant4 and the build tools on this machine, each time it is asked.
+    /// A tool RootView looks for, and how it is asked about itself: the package's own (ROOT, cmake, ninja, Geant4) and
+    /// those a project's code registers (<see cref="Toolchain.Register"/>), such as an experiment's programs, which the
+    /// package never names.
+    /// </summary>
+    public sealed class ToolSpec
+    {
+        /// <summary>How RootView refers to it ("root", "geant4"), and its name under "overrides" in the user's settings.</summary>
+        public string Key;
+
+        /// <summary>The executable looked for: "root-config".</summary>
+        public string Executable;
+
+        /// <summary>The environment variable that conventionally points at its installation ("ROOTSYS"), and the folder under it that holds the executable ("bin"); null: none.</summary>
+        public string EnvironmentHint, EnvironmentSubdir;
+
+        /// <summary>What it is needed for, shown when it is missing. A tool registered without one says who registered it ("registered by the EIC").</summary>
+        public string Purpose;
+
+        /// <summary>Who registered it, as the report names it ("EIC": "Registered by the EIC"); null: RootView's own, or, for a tool registered, the project's.</summary>
+        public string Owner;
+
+        /// <summary>What it is asked to print its version, its install prefix and its features; null: not asked.</summary>
+        public string[] VersionArgs, PrefixArgs, FeatureArgs;
+
+        /// <summary>RootView cannot do without it: while it is missing, it is looked for again now and then.</summary>
+        public bool Required;
+
+        // A copy that later changes to this one do not reach.
+        internal ToolSpec Copy()
+        {
+            var copy = (ToolSpec)MemberwiseClone();
+            copy.VersionArgs = (string[])VersionArgs?.Clone();
+            copy.PrefixArgs = (string[])PrefixArgs?.Clone();
+            copy.FeatureArgs = (string[])FeatureArgs?.Clone();
+            return copy;
+        }
+    }
+
+    /// <summary>
+    /// Finds ROOT, Geant4 and the build tools on this machine, each time it is asked; and the programs a project's code
+    /// registers (<see cref="Register"/>), an experiment's own, which the package never names.
     ///
     /// Nothing about an installation is written into the package: not a path, not a version. ROOT
     /// and Geant4 are upgraded, installed side by side, and live somewhere different on every
@@ -58,50 +98,58 @@ namespace RootView.EditorTools
     /// </summary>
     public static class Toolchain
     {
-        private sealed class Spec
+        // The package's own rows: what to look for and how to ask each tool about itself. Adding a tool of RootView's
+        // is adding a row; an experiment's programs are registered by the project's own code (Register), never here.
+        private static readonly ToolSpec[] BuiltIn =
         {
-            public string Key, Executable, EnvironmentHint, EnvironmentSubdir, Purpose;
-            public string[] VersionArgs, PrefixArgs, FeatureArgs;
-            public bool Required;
-        }
-
-        // What to look for and how to ask each tool about itself. Adding a tool is adding a row.
-        private static readonly Spec[] Specs =
-        {
-            new Spec { Key = "root", Executable = "root-config", EnvironmentHint = "ROOTSYS", EnvironmentSubdir = "bin",
-                       VersionArgs = new[] { "--version" }, PrefixArgs = new[] { "--prefix" }, FeatureArgs = new[] { "--features" },
-                       Required = true, Purpose = "reads geometry, events and histograms; the bridge is built against it" },
-            new Spec { Key = "cmake", Executable = "cmake", VersionArgs = new[] { "--version" },
-                       Required = true, Purpose = "builds the bridge" },
-            new Spec { Key = "ninja", Executable = "ninja", VersionArgs = new[] { "--version" },
-                       Purpose = "faster bridge builds (optional; make is used otherwise)" },
-            new Spec { Key = "geant4", Executable = "geant4-config", EnvironmentHint = "G4INSTALL", EnvironmentSubdir = "bin",
-                       VersionArgs = new[] { "--version" }, PrefixArgs = new[] { "--prefix" },
-                       Purpose = "simulates events in the detector through its own bridge (needs a Geant4 built with GDML; optional)" },
-            new Spec { Key = "eicrecon", Executable = "eicrecon", VersionArgs = new[] { "--version" },
-                       Purpose = "produces reconstruction output to display (optional)" },
-            new Spec { Key = "ddsim", Executable = "ddsim", Purpose = "produces simulation output to display (optional)" },
-            new Spec { Key = "npsim", Executable = "npsim", Purpose = "produces simulation output to display (optional)" },
+            new ToolSpec { Key = "root", Executable = "root-config", EnvironmentHint = "ROOTSYS", EnvironmentSubdir = "bin",
+                           VersionArgs = new[] { "--version" }, PrefixArgs = new[] { "--prefix" }, FeatureArgs = new[] { "--features" },
+                           Required = true, Purpose = "reads geometry, events and histograms; the bridge is built against it" },
+            new ToolSpec { Key = "cmake", Executable = "cmake", VersionArgs = new[] { "--version" },
+                           Required = true, Purpose = "builds the bridge" },
+            new ToolSpec { Key = "ninja", Executable = "ninja", VersionArgs = new[] { "--version" },
+                           Purpose = "faster bridge builds (optional; make is used otherwise)" },
+            new ToolSpec { Key = "geant4", Executable = "geant4-config", EnvironmentHint = "G4INSTALL", EnvironmentSubdir = "bin",
+                           VersionArgs = new[] { "--version" }, PrefixArgs = new[] { "--prefix" },
+                           Purpose = "simulates events in the detector through its own bridge (needs a Geant4 built with GDML; optional)" },
         };
+
+        // The rows registered, in the order they were first registered (registered again, a tool keeps its place).
+        private static readonly List<ToolSpec> registered = new List<ToolSpec>();
+
+        // Every row: the package's own, then those registered.
+        private static IEnumerable<ToolSpec> Specs => BuiltIn.Concat(registered);
 
         private static Dictionary<string, Tool> tools;
         private static string loginShellPath;
         private static bool loginShellPathAsked;
 
-        /// <summary>The tools as last discovered. Discovers on first use.</summary>
+        /// <summary>
+        /// The tools as last discovered: the package's own, then those registered. Discovers on first use; a tool
+        /// registered since is looked for now.
+        /// </summary>
         public static IReadOnlyCollection<Tool> Tools
         {
             get
             {
                 if (tools == null) Recall();
-                return tools.Values;
+                var listed = new List<Tool>();
+                foreach (ToolSpec spec in Specs)
+                    listed.Add(tools.TryGetValue(spec.Key, out Tool tool) && tool != null ? tool : LookFor(spec));
+                return listed;
             }
         }
 
+        /// <summary>
+        /// A tool, by its key: looked for at its first use (one registered since the others were, alone). Null when
+        /// RootView knows nothing of that key: neither one of its own nor registered.
+        /// </summary>
         public static Tool Get(string key)
         {
+            ToolSpec spec = SpecOf(key);
+            if (spec == null) return null;
             if (tools == null) Recall();
-            tools.TryGetValue(key, out Tool tool);
+            if (!tools.TryGetValue(key, out Tool tool) || tool == null) tool = LookFor(spec);
             // A tool that was not found is looked for again, now and then: a discovery made while the
             // machine was asleep or the login shell slow to answer found nothing, and "ROOT is not
             // installed" then stood until the editor was restarted (ten tests inconclusive after a
@@ -109,7 +157,7 @@ namespace RootView.EditorTools
             // Only for what RootView cannot do without (ROOT, cmake): an optional tool that is not installed
             // stays so until Refresh is asked for — looked for again every half minute from a window's
             // drawing, it froze the editor each time for as long as a login shell takes to answer.
-            if ((tool == null || !tool.Found) && IsRequired(key) && UnityEditor.EditorApplication.timeSinceStartup - lastRetry > RetrySeconds)
+            if (!tool.Found && spec.Required && UnityEditor.EditorApplication.timeSinceStartup - lastRetry > RetrySeconds)
             {
                 lastRetry = UnityEditor.EditorApplication.timeSinceStartup;
                 Refresh(false);
@@ -118,15 +166,87 @@ namespace RootView.EditorTools
             return tool;
         }
 
+        /// <summary>
+        /// What was found of a tool, without looking for anything: for drawing, where a login shell must never be waited
+        /// for. Null when it was never looked for in this session of the editor, or RootView knows nothing of that key.
+        /// </summary>
+        public static Tool Peek(string key)
+        {
+            if (SpecOf(key) == null) return null;
+            if (tools == null && !peeked)
+            {
+                peeked = true; // the session's discovery taken up, once, if it stands: nothing is looked for here
+                RecallKept();
+            }
+            return tools != null && tools.TryGetValue(key, out Tool tool) ? tool : null;
+        }
+        private static bool peeked;
+
         /// <summary>How long a tool that was not found stays so before it is looked for again, seconds.</summary>
         public const double RetrySeconds = 30;
         private static double lastRetry = double.NegativeInfinity;
 
-        private static bool IsRequired(string key)
+        // ---- the tools a project registers -------------------------------------------------------
+
+        /// <summary>
+        /// Adds a tool for RootView to look for, or replaces the one registered under its key: a project's own programs
+        /// (an experiment's simulation, its reconstruction), registered by its code as the editor loads it
+        /// ([InitializeOnLoad]). Registering looks for nothing: the tool is looked for as the package's own are (an
+        /// override in the user's settings, its environment variable, the editor's PATH, the login shell's), alone at
+        /// its first <see cref="Get"/>, or with the others by <see cref="Tools"/>, <see cref="Report"/> and
+        /// <see cref="Refresh()"/>. The package's own rows (root, cmake, ninja, geant4) are not replaced.
+        /// </summary>
+        public static void Register(ToolSpec spec)
         {
-            foreach (Spec spec in Specs)
-                if (spec.Key == key) return spec.Required;
-            return false;
+            if (spec == null) throw new ArgumentNullException(nameof(spec));
+            if (string.IsNullOrWhiteSpace(spec.Key)) throw new ArgumentException("A tool registered needs a key.", nameof(spec));
+            if (string.IsNullOrWhiteSpace(spec.Executable)) throw new ArgumentException("The tool " + spec.Key + " needs the name of its executable.", nameof(spec));
+            if (IsOwn(spec.Key)) throw new ArgumentException(spec.Key + " is one of RootView's own tools: register yours under another key.", nameof(spec));
+            ToolSpec kept = spec.Copy();
+            // nothing said of what it is for: who registered it is said instead, so that no row of the report stands empty
+            if (string.IsNullOrWhiteSpace(kept.Purpose)) kept.Purpose = "registered by " + Registrant(OwnerOf(kept));
+            int at = registered.FindIndex(one => one.Key == kept.Key);
+            if (at >= 0) registered[at] = kept;
+            else registered.Add(kept);
+            Reconcile(kept);
+        }
+
+        /// <summary>The tools registered (<see cref="Register"/>), in the order they were first registered; the package's own are not among them.</summary>
+        public static IReadOnlyList<ToolSpec> Registered => registered.AsReadOnly();
+
+        /// <summary>Takes back a tool a project registered, and what was found of it; false when none is registered under that key.</summary>
+        public static bool Unregister(string key)
+        {
+            int at = registered.FindIndex(one => one.Key == key);
+            if (at < 0) return false;
+            registered.RemoveAt(at);
+            if (tools != null && tools.Remove(key)) KeepDiscovered();
+            return true;
+        }
+
+        private static bool IsOwn(string key) => Array.Exists(BuiltIn, own => own.Key == key);
+
+        private static ToolSpec SpecOf(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            foreach (ToolSpec spec in Specs)
+                if (spec.Key == key) return spec;
+            return null;
+        }
+
+        // A tool kept from an earlier look (the session's, or one made before its row was registered again) stands
+        // when it was looked for under the same name, and takes the row's purpose of now; looked for under another
+        // name, it is looked for again at its first use.
+        private static void Reconcile(ToolSpec spec)
+        {
+            if (tools == null || !tools.TryGetValue(spec.Key, out Tool tool) || tool == null) return;
+            if (tool.Executable != spec.Executable)
+            {
+                tools.Remove(spec.Key);
+                return;
+            }
+            tool.Purpose = spec.Purpose;
+            tool.Required = spec.Required;
         }
 
         // The ROOT found, where and which (null if none is): the bridge is the one for it.
@@ -140,25 +260,35 @@ namespace RootView.EditorTools
 
         private static void Recall()
         {
-            string kept = UnityEditor.SessionState.GetString(DiscoveredKey, string.Empty);
-            if (!string.IsNullOrEmpty(kept))
-            {
-                try
-                {
-                    var recalled = JsonConvert.DeserializeObject<Dictionary<string, Tool>>(kept);
-                    // what was found is still there (an uninstalled ROOT is looked for again)
-                    bool stands = recalled != null && recalled.Count == Specs.Length;
-                    if (stands)
-                        foreach (Tool tool in recalled.Values)
-                            if (tool == null || (tool.Found && !File.Exists(tool.Path))) { stands = false; break; }
-                    if (stands) { tools = recalled; return; }
-                }
-                catch (JsonException) { }
-            }
-            Refresh();
+            if (!RecallKept()) Refresh();
         }
 
-        /// <summary>Looks for everything again. Call after installing or switching a tool.</summary>
+        // The session's discovery taken up again, when it stands: it holds the package's own tools (a tool registered
+        // since is looked for alone, at its first use), and what was found is still there (an uninstalled ROOT is
+        // looked for again). Looks for nothing.
+        private static bool RecallKept()
+        {
+            string kept = UnityEditor.SessionState.GetString(DiscoveredKey, string.Empty);
+            if (string.IsNullOrEmpty(kept)) return false;
+            try
+            {
+                var recalled = JsonConvert.DeserializeObject<Dictionary<string, Tool>>(kept);
+                if (recalled == null) return false;
+                foreach (ToolSpec own in BuiltIn)
+                    if (!recalled.ContainsKey(own.Key)) return false;
+                foreach (Tool tool in recalled.Values)
+                    if (tool == null || (tool.Found && !File.Exists(tool.Path))) return false;
+                tools = recalled;
+                foreach (ToolSpec spec in Specs) Reconcile(spec);
+                return true;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Looks for everything again: the package's own tools and those registered. Call after installing or switching a tool.</summary>
         public static void Refresh() => Refresh(true);
 
         // Asked for (a menu, a tool chosen), the bridge is asked again too. Not asked for (a tool RootView cannot do
@@ -172,10 +302,26 @@ namespace RootView.EditorTools
             loginShellPath = null;
             ToolchainSettings settings = ToolchainSettings.Load();
             var found = new Dictionary<string, Tool>();
-            foreach (Spec spec in Specs) found[spec.Key] = Discover(spec, settings);
+            foreach (ToolSpec spec in Specs) found[spec.Key] = Discover(spec, settings);
             tools = found;
             if (asked || RootFound() != rootWas) ForgetBridge();
-            try { UnityEditor.SessionState.SetString(DiscoveredKey, JsonConvert.SerializeObject(found)); }
+            KeepDiscovered();
+        }
+
+        // One tool looked for alone (registered since the others were looked for), and kept with them.
+        private static Tool LookFor(ToolSpec spec)
+        {
+            string rootWas = RootFound();
+            Tool tool = Discover(spec, ToolchainSettings.Load());
+            tools[spec.Key] = tool;
+            if (RootFound() != rootWas) ForgetBridge();
+            KeepDiscovered();
+            return tool;
+        }
+
+        private static void KeepDiscovered()
+        {
+            try { UnityEditor.SessionState.SetString(DiscoveredKey, JsonConvert.SerializeObject(tools)); }
             catch (JsonException) { }
         }
 
@@ -456,7 +602,8 @@ namespace RootView.EditorTools
 
         // ---- discovery -------------------------------------------------------------------------
 
-        private static Tool Discover(Spec spec, ToolchainSettings settings)
+        // A row looked for, the same way for the package's own and those registered.
+        private static Tool Discover(ToolSpec spec, ToolchainSettings settings)
         {
             var tool = new Tool { Key = spec.Key, Executable = spec.Executable, Purpose = spec.Purpose, Required = spec.Required };
 
@@ -632,26 +779,36 @@ namespace RootView.EditorTools
         private static string MissingHint(string key) =>
             $"Install it, or point RootView at it by adding \"{key}\": \"/full/path\" under \"overrides\" in {ToolchainSettings.FilePath}.";
 
+        // ---- where an experiment's steps run ---------------------------------------------------
+
+        /// <summary>
+        /// What runs an experiment's steps on this computer, as the user set it (Run in, Set up), from the user's
+        /// settings: never null, both fields empty while nothing is set (the login shell runs each step's line itself).
+        /// Kept per user and per experiment, never in a setup or a scene: a setup taken to another computer does not
+        /// carry this one's lines.
+        /// </summary>
+        public static ToolchainSettings.SavedRunner Runner(string experiment) => ToolchainSettings.Load().RunnerOf(experiment);
+
+        /// <summary>Keeps what runs an experiment's steps on this computer, in the user's settings (written only when it changes); both empty: forgotten.</summary>
+        public static void SetRunner(string experiment, string runIn, string setUp)
+        {
+            ToolchainSettings settings = ToolchainSettings.Load();
+            if (settings.KeepRunner(experiment, runIn, setUp)) settings.Save();
+        }
+
         // ---- reporting -------------------------------------------------------------------------
 
-        /// <summary>A plain-text account of what was found, for the console and the MCP tool.</summary>
+        /// <summary>
+        /// A plain-text account of what was found, for the console and the MCP tool: the package's own tools and the
+        /// bridge, then the tools registered, under who registered them ("Registered by the EIC").
+        /// </summary>
         public static string Report()
         {
             var text = new StringBuilder();
             text.AppendLine("RootView toolchain");
-            foreach (Tool tool in Tools)
-            {
-                if (tool.Found)
-                {
-                    text.Append($"  {tool.Key,-9} {tool.Version ?? "?",-10} {tool.Path}  (via {tool.FoundVia})");
-                    if (tool.Features.Length > 0) text.Append($"  [{tool.Features.Length} features]");
-                    text.AppendLine();
-                }
-                else
-                {
-                    text.AppendLine($"  {tool.Key,-9} {(tool.Required ? "MISSING" : "not found"),-10} {tool.Executable}: {tool.Purpose}");
-                }
-            }
+            IReadOnlyCollection<Tool> all = Tools; // a tool registered since is looked for now
+            foreach (Tool tool in all)
+                if (IsOwn(tool.Key)) Row(text, tool, "  ", 9);
             string bridge = BridgePath;
             if (bridge == null) text.AppendLine("  bridge    none       (needs ROOT)");
             else if (!File.Exists(bridge)) text.AppendLine($"  bridge    not built  {bridge}");
@@ -666,7 +823,33 @@ namespace RootView.EditorTools
                     if (c.Problem != null) text.AppendLine("            PROBLEM: " + c.Problem);
                 }
             }
+            foreach (string owner in registered.Select(OwnerOf).Distinct().ToList())
+            {
+                List<Tool> theirs = all.Where(tool => registered.Exists(spec => spec.Key == tool.Key && OwnerOf(spec) == owner)).ToList();
+                if (theirs.Count == 0) continue;
+                text.AppendLine("  Registered by " + Registrant(owner));
+                int width = Math.Max(9, theirs.Max(tool => tool.Key.Length));
+                foreach (Tool tool in theirs) Row(text, tool, "    ", width);
+            }
             return text.ToString();
+        }
+
+        private static string OwnerOf(ToolSpec spec) => spec.Owner?.Trim() ?? string.Empty;
+
+        // Who registered a tool, as said: "the EIC"; "the project" when it said nothing of itself.
+        private static string Registrant(string owner) => owner.Length == 0 ? "the project" : "the " + owner;
+
+        // A tool's line in the report: which and where it was found, or what it is for while it is not.
+        private static void Row(StringBuilder text, Tool tool, string indent, int width)
+        {
+            text.Append(indent).Append(tool.Key.PadRight(width)).Append(' ');
+            if (tool.Found)
+            {
+                text.Append($"{tool.Version ?? "?",-10} {tool.Path}  (via {tool.FoundVia})");
+                if (tool.Features != null && tool.Features.Length > 0) text.Append($"  [{tool.Features.Length} features]");
+            }
+            else text.Append($"{(tool.Required ? "MISSING" : "not found"),-10} {tool.Executable}: {tool.Purpose}");
+            text.AppendLine();
         }
 
         /// <summary>What was looked for, and where, written to the Console.</summary>
@@ -711,8 +894,8 @@ namespace RootView.EditorTools
     }
 
     /// <summary>
-    /// Per-user choices and state — where tools are, what was last open — kept in UserSettings (which is not committed): where a
-    /// tool is on this machine is nobody else's business and must never reach the repository.
+    /// Per-user choices and state — where tools are, what runs an experiment's steps, what was last open — kept in UserSettings
+    /// (which is not committed): where a tool is on this machine is nobody else's business and must never reach the repository.
     /// </summary>
     [Serializable]
     public sealed class ToolchainSettings
@@ -852,7 +1035,10 @@ namespace RootView.EditorTools
             [JsonProperty("scale")] public double Scale = 1;
         }
 
-        /// <summary>How Geant4 is run from here.</summary>
+        /// <summary>
+        /// How Geant4 is run from here. (A simulator chosen here before, with its setup script and compact file, is no
+        /// longer read: an experiment's simulator is a step of its pipeline. Those settings go at the next save.)
+        /// </summary>
         [JsonProperty("geant4")]
         public SavedGeant4 Geant4;
 
@@ -866,18 +1052,48 @@ namespace RootView.EditorTools
             [JsonProperty("maxTimeNs")] public double MaxTimeNs = 200;
             /// <summary>Simulate without the parts that are hidden in the scene.</summary>
             [JsonProperty("withoutHidden")] public bool WithoutHidden = true;
-            /// <summary>
-            /// Which simulation: "geant4", RootView's own run of the discovered Geant4 on the geometry as
-            /// shown; or "npsim" / "ddsim", the user's own (their experiment's DD4hep description) — never
-            /// installed by RootView, found on PATH or where the user says (the toolchain's override of that name).
-            /// </summary>
-            [JsonProperty("simulator")] public string Simulator = "geant4";
             /// <summary>Threads Geant4 runs events on (0: one for each core). Several events go in parallel; one event stays on one thread.</summary>
             [JsonProperty("threads")] public int Threads;
-            /// <summary>A script sourced before npsim runs (the geometry's own setup script, or a container shell's); empty: npsim as found.</summary>
-            [JsonProperty("npsimSetup")] public string NpsimSetup = string.Empty;
-            /// <summary>The detector's compact XML for npsim; empty: $DETECTOR_PATH/$DETECTOR_CONFIG.xml from the setup.</summary>
-            [JsonProperty("npsimCompact")] public string NpsimCompact = string.Empty;
+        }
+
+        /// <summary>
+        /// What runs each experiment's steps on this computer, by experiment ("EIC"): kept for the user here, never in
+        /// a setup or a scene (<see cref="Toolchain.Runner"/>).
+        /// </summary>
+        [JsonProperty("runners")]
+        public Dictionary<string, SavedRunner> Runners = new Dictionary<string, SavedRunner>();
+
+        /// <summary>What runs an experiment's steps: a line that each step's line goes into, and lines run before each step.</summary>
+        public sealed class SavedRunner
+        {
+            /// <summary>Run in: a line holding {line}, where each step's line goes as one word (a container's shell, say); empty: the login shell runs the step's line itself.</summary>
+            [JsonProperty("runIn")] public string RunIn = string.Empty;
+            /// <summary>Set up: lines run before each step's line, in the same shell; empty: none.</summary>
+            [JsonProperty("setUp")] public string SetUp = string.Empty;
+        }
+
+        /// <summary>What runs an experiment's steps (a copy: changed through <see cref="KeepRunner"/>); never null, its fields empty when nothing is kept.</summary>
+        public SavedRunner RunnerOf(string experiment)
+        {
+            SavedRunner kept = null;
+            Runners?.TryGetValue(experiment ?? string.Empty, out kept);
+            return new SavedRunner { RunIn = kept?.RunIn ?? string.Empty, SetUp = kept?.SetUp ?? string.Empty };
+        }
+
+        /// <summary>
+        /// Keeps what runs an experiment's steps (a field of white space alone is empty); both empty, it is forgotten.
+        /// True when that changed anything: then <see cref="Save"/>.
+        /// </summary>
+        public bool KeepRunner(string experiment, string runIn, string setUp)
+        {
+            string key = experiment ?? string.Empty;
+            runIn = string.IsNullOrWhiteSpace(runIn) ? string.Empty : runIn;
+            setUp = string.IsNullOrWhiteSpace(setUp) ? string.Empty : setUp;
+            Runners ??= new Dictionary<string, SavedRunner>();
+            if (runIn.Length == 0 && setUp.Length == 0) return Runners.Remove(key);
+            if (Runners.TryGetValue(key, out SavedRunner kept) && kept != null && kept.RunIn == runIn && kept.SetUp == setUp) return false;
+            Runners[key] = new SavedRunner { RunIn = runIn, SetUp = setUp };
+            return true;
         }
 
         /// <summary>Field map files used lately, newest first, as full paths.</summary>
@@ -972,6 +1188,7 @@ namespace RootView.EditorTools
                 read.HiddenForDetector ??= new List<string>();
                 read.RecentGeometry ??= new List<string>();
                 read.RecentFields ??= new List<string>();
+                read.Runners ??= new Dictionary<string, SavedRunner>();
                 return true;
             }
             catch (JsonException failure)

@@ -788,5 +788,341 @@ namespace RootView.Tests
                 }
             }
         }
+
+        // ---- the experiment's steps --------------------------------------------------------------------
+
+        // A display that declares its steps, with stand-in programs: Simulate (with a Generation file), Mix (with a Noise file
+        // and frames above 0; off, its file is the simulation) and Reconstruct (always on).
+        private sealed class StepsDisplay : EventDisplay
+        {
+            [EventInput("Simulation", Required = true)] public string Simulation;
+            [EventInput("Noise", Placeholder = "noise")] public string Noise;
+            [EventInput("Generation", Placeholder = "generation", Extension = "")] public string Generation;
+            [EventSetting("Frames (n)", Placeholder = "frames", UsedWith = nameof(Noise))] public int Frames = 3;
+
+            // Mix's line as the experiment wrote it before, its options in another order
+            public const string MixOfBefore = "mix --frames {frames} -n {events} --signal {input} --noise {noise} -o {mixed}";
+
+            public override string Experiment => "TEST";
+            public override string EventFile => Simulation;
+
+            public override IReadOnlyList<PipelineStep> Steps => new[]
+            {
+                new PipelineStep("simulate", "Simulate", "sim")
+                {
+                    Line = "sim --in {generation} -o {input} -n {events}",
+                    Takes = Stage.Generator,
+                    Makes = Stage.Simulation,
+                    Reads = { "generation" },
+                    Writes = { { "input", ".simulated.root" } },
+                    OnlyWith = { "generation" },
+                },
+                new PipelineStep("mix", "Mix", "mix")
+                {
+                    Line = CommandTemplate.Continued("mix", new[] { "-n {events}", "--frames {frames}", "--signal {input}", "--noise {noise}", "-o {mixed}" }),
+                    Takes = Stage.Simulation,
+                    Makes = Stage.Simulation,
+                    Reads = { "input", "noise" },
+                    Writes = { { "mixed", ".mixed.root" } },
+                    OnlyWith = { "noise", "frames" },
+                    OffGives = { { "mixed", "input" } },
+                    InCommand = true,
+                    FormerLines = { MixOfBefore },
+                },
+                new PipelineStep("reconstruct", "Reconstruct", "reco")
+                {
+                    Line = "reco -n {events} -o {output} {mixed}",
+                    Reads = { "mixed" },
+                    Writes = { { "output", ".reconstructed.root" } },
+                    InCommand = true,
+                    CanSwitch = false,
+                },
+            };
+        }
+
+        private static StepsDisplay MakeSteps(out GameObject holder)
+        {
+            holder = new GameObject("test display with steps") { hideFlags = HideFlags.HideAndDontSave };
+            return holder.AddComponent<StepsDisplay>();
+        }
+
+        // What is kept of the steps, as a scene or a setup keeps it: written into the field as it is, whatever it is.
+        private static void SetSteps(EventDisplay display, params StepKept[] kept)
+        {
+            var serialized = new UnityEditor.SerializedObject(display);
+            UnityEditor.SerializedProperty list = serialized.FindProperty(EventDisplay.StepsField);
+            list.arraySize = kept.Length;
+            for (int i = 0; i < kept.Length; i++)
+            {
+                list.GetArrayElementAtIndex(i).FindPropertyRelative(nameof(StepKept.Id)).stringValue = kept[i].Id;
+                list.GetArrayElementAtIndex(i).FindPropertyRelative(nameof(StepKept.Off)).boolValue = kept[i].Off;
+                list.GetArrayElementAtIndex(i).FindPropertyRelative(nameof(StepKept.Line)).stringValue = kept[i].Line;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static bool DiffersFrom(JObject said, EventDisplay display) =>
+            EventDisplaySetup.Differs(new JObject { ["reconstruction"] = said }, Saved(display), null, display.GetType(), display.DefaultCommand, display.FormerDefaultCommands, display.Steps);
+
+        // While a test plans: no Run in nor Set up (the user's, kept on this computer, are put back after).
+        private sealed class NoRunner : System.IDisposable
+        {
+            private readonly System.Func<string, (string RunIn, string SetUp)> was = Pipeline.RunnerOf;
+
+            public NoRunner() => Pipeline.RunnerOf = null;
+
+            public void Dispose() => Pipeline.RunnerOf = was;
+        }
+
+        [Test]
+        public void ADisplayOfBeforeIsOneStepAndRunsAsBefore()
+        {
+            TestDisplay display = Make(out GameObject holder);
+            var runner = new NoRunner();
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rootview-before-" + System.Guid.NewGuid().ToString("N").Substring(0, 8));
+            try
+            {
+                // a file that is there: a plan says when what a step reads is not
+                System.IO.Directory.CreateDirectory(folder);
+                display.Simulation = System.IO.Path.Combine(folder, "pions.edm4hep.root");
+                System.IO.File.WriteAllText(display.Simulation, "the events\n");
+                Assert.That(display.Steps, Is.Null, "it declares none");
+                Assert.That(display.StepsInUse, Has.Count.EqualTo(1));
+                PipelineStep one = display.StepsInUse[0];
+                Assert.That((one.Id, one.Title, one.Line, one.LineHint), Is.EqualTo((Pipeline.CommandId, "Reconstruct", (string)null, display.NoReconstruction)),
+                    "no command: its one step has no line, and says why");
+                Assert.That(display.PlanFor().Cannot, Is.EqualTo(display.NoReconstruction));
+                Assert.That(display.Reconstruction(Output), Is.Null, "nothing to run, as before");
+
+                display.Default = "run {input} -o {output} -n {events}";
+                display.ForgetPlan(); // the test's command is not serialized: the plan kept a second does not see it
+                one = display.StepsInUse[0];
+                Assert.That((one.Line, one.Program, one.CanSwitch, one.InCommand), Is.EqualTo((display.Default, "run", false, true)));
+                Assert.That((one.Reads.Count, one.Reads[0], one.Writes.First), Is.EqualTo((1, "input", "output")));
+                Pipeline plan = display.PlanFor();
+                Assert.That((plan.Steps.Count, plan.Running.Count, plan.Cannot), Is.EqualTo((1, 1, (string)null)));
+                Assert.That(plan.Value("output"), Is.EqualTo(display.ReconstructionOutput), "the file of before");
+                Assert.That(plan.Command().Template, Is.EqualTo(display.Command));
+
+                // what runs is the command of before, filled in as before, in the project's folder
+                EventDisplayCommand asked = display.Reconstruction(display.ReconstructionOutput);
+                Assert.That(asked.Template, Is.EqualTo(display.Default));
+                Assert.That(asked.Line, Is.EqualTo(plan.Steps[0].Command.Line), "the plan's line is the command's");
+                Assert.That(asked.WorkingDirectory, Is.EqualTo(System.IO.Path.GetDirectoryName(Application.dataPath)));
+                Assert.That(display.Variables(Output).ConvertAll(row => row.Name), Is.EqualTo(new[] { "input", "output", "events", "project", "noise", "made", "frames", "scale", "options" }),
+                    "its table as before: no row of a step's own");
+                Assert.That(display.Simulator, Is.Null);
+                Assert.That(display.FileToShow, Is.EqualTo(display.Simulation));
+
+                // the user's own command takes the step's place, as it took the command's
+                SetCommand(display, "mine {input} -o {output}");
+                plan = display.PlanFor();
+                PlannedStep yours = plan.Steps[0];
+                Assert.That((plan.Steps.Count, yours.Step.Id, yours.Step.Title, yours.Yours, yours.Template),
+                    Is.EqualTo((1, Pipeline.CommandId, "Reconstruct", true, "mine {input} -o {output}")));
+                Assert.That(display.Reconstruction(Output).Template, Is.EqualTo("mine {input} -o {output}"));
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+                if (System.IO.Directory.Exists(folder)) System.IO.Directory.Delete(folder, true);
+            }
+        }
+
+        [Test]
+        public void AStepsOwnLineIsForgottenButForItsLayout()
+        {
+            StepsDisplay display = MakeSteps(out GameObject holder);
+            var runner = new NoRunner();
+            try
+            {
+                display.Simulation = "var/data/sim/a.edm4hep.root";
+                PipelineStep mix = display.StepOf("mix");
+                const string OnOneLine = "mix -n {events} --frames {frames} --signal {input} --noise {noise} -o {mixed}";
+                Assert.That(display.IsOwnLine("mix", OnOneLine), Is.True, "its own, laid out otherwise");
+                Assert.That(display.IsOwnLine("mix", StepsDisplay.MixOfBefore), Is.True, "its own of before");
+                Assert.That(display.IsOwnLine("reconstruct", OnOneLine), Is.False, "another step's");
+                Assert.That(display.StepLineKept("mix", OnOneLine), Is.Empty);
+                Assert.That(display.StepLineKept("mix", OnOneLine + " -v"), Is.EqualTo(OnOneLine + " -v"), "a word of the user's: theirs");
+
+                // kept so (a scene, a setup of before): the experiment's, shown as it lays it out now, then forgotten
+                SetSteps(display, new StepKept { Id = "mix", Line = OnOneLine }, new StepKept { Id = "reconstruct", Off = true });
+                Assert.That(display.StepIsDefault("mix"), Is.True);
+                Assert.That(display.StepIsDefault("reconstruct"), Is.True, "a step that cannot be switched is never off");
+                Assert.That(display.IsOff("reconstruct"), Is.False);
+                Pipeline plan = display.PlanFor();
+                Assert.That((plan["mix"].Yours, plan["mix"].Line), Is.EqualTo((false, mix.Line)));
+                Assert.That(plan["reconstruct"].On, Is.True);
+                display.ForgetStepsIfDefault();
+                Assert.That(display.StepsKept, Is.Empty, "it follows the settings again");
+
+                // through the Pipeline block: the step's own line keeps nothing; a line of the user's is kept, and Reset forgets it
+                display.KeepStep("mix", false, StepsDisplay.MixOfBefore);
+                Assert.That(display.StepsKept, Is.Empty);
+                display.KeepStep("mix", false, OnOneLine + " -v");
+                Assert.That(display.StepsKept.Count, Is.EqualTo(1));
+                Assert.That((display.StepsKept[0].Id, display.StepsKept[0].Off, display.StepsKept[0].Line), Is.EqualTo(("mix", false, OnOneLine + " -v")));
+                Assert.That(display.StepIsDefault("mix"), Is.False);
+                Assert.That((display.PlanFor()["mix"].Yours, display.PlanFor()["mix"].Line), Is.EqualTo((true, OnOneLine + " -v")));
+                display.ResetStep("mix");
+                Assert.That((display.StepsKept.Count, display.StepIsDefault("mix"), display.PlanFor()["mix"].Yours), Is.EqualTo((0, true, false)));
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void TheStepsChangedAreKeptWithTheSetup()
+        {
+            StepsDisplay display = MakeSteps(out GameObject holder);
+            StepsDisplay other = MakeSteps(out GameObject otherHolder);
+            var runner = new NoRunner();
+            try
+            {
+                display.Simulation = "var/data/sim/a.edm4hep.root";
+                const string Mine = "reco -v -n {events} -o {output} {mixed}";
+                display.KeepStep("simulate", true, null);
+                display.KeepStep("reconstruct", true, Mine);
+                Assert.That((display.IsOff("simulate"), display.IsOff("reconstruct")), Is.EqualTo((true, false)), "a step that cannot be switched keeps only its line");
+                JObject said = JObject.Parse(JsonUtility.ToJson(display));
+                Assert.That(said[EventDisplay.StepsField], Has.Count.EqualTo(2), "kept with the setup");
+
+                // taken in elsewhere: the same steps
+                EventDisplaySetup.ApplyTo(other, said);
+                Assert.That(other.IsOff("simulate"), Is.True);
+                Assert.That(other.StepIsDefault("reconstruct"), Is.False);
+                Pipeline plan = other.PlanFor();
+                Assert.That((plan["simulate"].SwitchedOff, plan["simulate"].Off), Is.EqualTo((true, "Switched off.")));
+                Assert.That((plan["reconstruct"].Yours, plan["reconstruct"].On), Is.EqualTo((true, true)));
+                Assert.That(plan["reconstruct"].Template, Is.EqualTo("reco -v -n {events} -o {output} {input}"), "its line, the simulation passed on while Mix is off");
+                Assert.That(DiffersFrom(said, other), Is.False);
+
+                // a step's own line laid out otherwise, or the switch of a step that cannot be switched, keeps nothing: no change
+                var laidOut = (JObject)said.DeepClone();
+                ((JArray)laidOut[EventDisplay.StepsField]).Add(new JObject { [nameof(StepKept.Id)] = "mix", [nameof(StepKept.Off)] = false, [nameof(StepKept.Line)] = StepsDisplay.MixOfBefore });
+                Assert.That(DiffersFrom(laidOut, other), Is.False);
+
+                // what the user changed since is a change, to save
+                other.ResetStep("simulate");
+                Assert.That(DiffersFrom(said, other), Is.True, "switched on again");
+                other.KeepStep("simulate", true, null);
+                other.KeepStep("reconstruct", false, Mine + " -q");
+                Assert.That(DiffersFrom(said, other), Is.True, "another line");
+                other.KeepStep("reconstruct", false, Mine);
+                Assert.That(DiffersFrom(said, other), Is.False, "the same, kept in another order");
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+                Object.DestroyImmediate(otherHolder);
+            }
+        }
+
+        [Test]
+        public void ASetupSavedBeforeStepsHasTheExperimentsSteps()
+        {
+            StepsDisplay display = MakeSteps(out GameObject holder);
+            var runner = new NoRunner();
+            try
+            {
+                display.KeepStep("simulate", true, null);
+                // saved before steps were kept, and before the Generation file was declared
+                var before = JObject.Parse("{\"Simulation\": \"var/data/sim/a.edm4hep.root\", \"Noise\": \"var/data/sim/noise.edm4hep.root\", \"Frames\": 3, \"command\": \"\", \"variables\": []}");
+                Assert.That(EventDisplaySetup.ForDisplay(before, display.GetType())[EventDisplay.StepsField], Is.EqualTo(new JArray()), "none of the user's");
+                EventDisplaySetup.ApplyTo(display, before);
+                Assert.That(display.StepsKept, Is.Empty, "the experiment's steps");
+                Assert.That(display.IsOff("simulate"), Is.False);
+                Pipeline plan = display.PlanFor();
+                Assert.That((plan["simulate"].On, plan["mix"].On, plan["reconstruct"].On), Is.EqualTo((false, true, true)), "as the files and settings make them");
+                Assert.That(display.Command, Is.EqualTo(display.DefaultCommand));
+                Assert.That(display.DefaultCommand, Is.EqualTo(display.StepOf("mix").Line + " && \\\n" + display.StepOf("reconstruct").Line), "the steps of the command, joined");
+
+                // not changed for that, nor for the file declared since while it holds nothing
+                Assert.That(DiffersFrom(before, display), Is.False);
+                display.Generation = "var/data/gen/collisions.hepmc3";
+                Assert.That(DiffersFrom(before, display), Is.True, "a file chosen since: to save");
+                display.Generation = string.Empty;
+                display.KeepStep("mix", true, null);
+                Assert.That(DiffersFrom(before, display), Is.True, "a step switched off");
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void ARequiredFileAStepMakesIsNotMissing()
+        {
+            StepsDisplay display = MakeSteps(out GameObject holder);
+            string generation = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rootview-generation-" + System.Guid.NewGuid().ToString("N").Substring(0, 8) + ".hepmc3");
+            var runner = new NoRunner();
+            try
+            {
+                Assert.That(display.Missing(), Is.EqualTo("Simulation: to be chosen."), "nothing makes it");
+                System.IO.File.WriteAllText(generation, "generated\n");
+                display.Generation = generation;
+                Pipeline plan = display.PlanFor();
+                Assert.That(plan["simulate"].Here, Is.True, "a Generation file: Simulate makes the simulation");
+                Assert.That(display.Missing(), Is.Null, "the simulation is made first");
+                Assert.That(plan.Cannot, Is.Null);
+                Assert.That(display.FileToShow, Is.EqualTo(plan.Value("input")).And.EndWith(".simulated.root"), "Read file reads what Simulate makes");
+
+                // switched off, nothing makes it again
+                display.KeepStep("simulate", true, null);
+                Assert.That(display.Missing(), Is.EqualTo("Simulation: to be chosen."));
+                // an optional file set and not there is missed, as before
+                display.ResetStep("simulate");
+                display.Generation = generation + ".gone";
+                Assert.That(display.Missing(), Does.StartWith("Generation: not on this computer"));
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+                if (System.IO.File.Exists(generation)) System.IO.File.Delete(generation);
+            }
+        }
+
+        [Test]
+        public void LineIsTheRunnersName()
+        {
+            TestDisplay display = Make(out GameObject holder);
+            StepsDisplay withSteps = MakeSteps(out GameObject stepsHolder);
+            var runner = new NoRunner();
+            try
+            {
+                display.Simulation = "/data/sim/pions.edm4hep.root";
+                SetVariables(display, ("line", "x"), ("Line", "y"), ("lines", "z"));
+                List<CommandVariable> rows = Yours(display);
+                Assert.That(rows[0].Problem, Is.EqualTo("{line} is the runner's: choose another name."));
+                Assert.That(rows[1].Problem, Is.EqualTo("{Line} is the runner's: choose another name."), "case aside");
+                Assert.That((rows[2].Problem, rows[2].Named), Is.EqualTo(((string)null, true)), "another name");
+                Assert.That((rows[0].Named, rows[1].Named), Is.EqualTo((false, false)), "not used");
+
+                // a display with steps says the same on its row
+                SetVariables(withSteps, ("line", "x"));
+                Assert.That(Yours(withSteps)[0].Problem, Is.EqualTo("{line} is the runner's: choose another name."));
+
+                // where it stands: in Run in, for each step's line, as one word
+                Assert.That(Pipeline.LineName, Is.EqualTo("line"));
+                Assert.That(Pipeline.Wrap("run -a 'b c'", null, "sh -c {line}", null, out string problem), Is.EqualTo("sh -c 'run -a '\\''b c'\\'''"));
+                Assert.That(problem, Is.Null);
+                Assert.That(Pipeline.Wrap("run", null, "sh -c", null, out problem), Is.Null);
+                Assert.That(problem, Is.EqualTo("Run in needs {line}: where each step's line goes."));
+            }
+            finally
+            {
+                runner.Dispose();
+                Object.DestroyImmediate(holder);
+                Object.DestroyImmediate(stepsHolder);
+            }
+        }
     }
 }

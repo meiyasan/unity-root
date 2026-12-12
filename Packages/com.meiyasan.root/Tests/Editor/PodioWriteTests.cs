@@ -17,7 +17,8 @@ namespace RootView.Tests
     /// <summary>
     /// Events written as an EDM4hep file (root-bridge write-podio) and read back by the bridge's own reader;
     /// each primary of a gun's event simulated here written once; one event of the gun reconstructed by an
-    /// experiment's command and its result taken into its row.
+    /// experiment's command and its result taken into its row; a fired event simulated and reconstructed by an
+    /// experiment's steps (stand-ins), what they made taken into its row whole, with its statuses and header.
     /// </summary>
     public sealed class PodioWriteTests
     {
@@ -210,12 +211,33 @@ namespace RootView.Tests
             }
         }
 
-        private static IEnumerator Reconstructed(string command, Event one, Ended ended)
+        private static IEnumerator Reconstructed(string command, Event one, Ended ended) =>
+            Ran(holder =>
+            {
+                StandInDisplay display = holder.AddComponent<StandInDisplay>();
+                display.Default = command;
+                return display;
+            }, one, ended, null, null);
+
+        // A reconstruction of the test's own of one event, run to its end with a display made on an object of the test's.
+        // With a folder of the test's (fired events through an experiment's steps), it stands in for var/cache/reconstruction,
+        // where the files and records of its run go, Run in is as nobody set it, and the fired event's Reconstruction step is
+        // given back after; look reads what the test needs of the run before all of it goes.
+        private static IEnumerator Ran(System.Func<GameObject, EventDisplay> make, Event one, Ended ended, string folder, System.Action<EventDisplay> look)
         {
             // the scene's own display's settings, which a display enabled takes over: given back after
             System.Func<string, bool> noise = RecoQuality.NoiseIn;
             VerdictLayout layout = Verdict.Layout;
             EventDisplayRun.Said said = EventDisplayRun.Now;
+            System.Func<string, (string RunIn, string SetUp)> runner = PipelineRunner.RunnerOf;
+            FireRun.State reconstruction = FireRun.Reconstruction.State;
+            double reconstructionSeconds = FireRun.Reconstruction.Seconds;
+            string reconstructionSummary = FireRun.Reconstruction.Summary, reconstructionLog = FireRun.Reconstruction.Log;
+            if (folder != null)
+            {
+                EventDisplayRun.FiredFolder = folder;
+                PipelineRunner.RunnerOf = experiment => (string.Empty, string.Empty);
+            }
             // the files the run writes, gone again unless they were there before
             var made = new List<string>();
             foreach (string file in new[] { EventDisplayRun.EventInput, EventDisplayRun.EventOutput })
@@ -233,10 +255,17 @@ namespace RootView.Tests
                        Object.DestroyImmediate(holder);
                        RecoQuality.NoiseIn = noise;
                        Verdict.Layout = layout;
+                       if (folder == null) return;
+                       EventDisplayRun.FiredFolder = null;
+                       PipelineRunner.RunnerOf = runner;
+                       FireRun.Reconstruction.State = reconstruction;
+                       FireRun.Reconstruction.Seconds = reconstructionSeconds;
+                       FireRun.Reconstruction.Summary = reconstructionSummary;
+                       FireRun.Reconstruction.Log = reconstructionLog;
+                       Gone(folder);
                    }))
             {
-                StandInDisplay display = holder.AddComponent<StandInDisplay>();
-                display.Default = command;
+                EventDisplay display = make(holder);
                 ended.Cannot = EventDisplayRun.CannotReconstruct(one, display);
                 if (ended.Cannot != null) yield break;
                 // the test's own run: the Viewer's top line says nothing of it
@@ -265,6 +294,19 @@ namespace RootView.Tests
                 ended.Failed = EventDisplayRun.LastFailed;
                 ended.Status = EventDisplayRun.Status;
                 ended.Log = EventDisplayRun.LastLog;
+                look?.Invoke(display);
+            }
+        }
+
+        // A folder of the test's, gone with all it holds.
+        private static void Gone(string folder)
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+            catch (System.Exception e) when (e is IOException || e is System.UnauthorizedAccessException)
+            {
             }
         }
 
@@ -341,6 +383,376 @@ namespace RootView.Tests
                 // said by the run, not by the Viewer's top line: a test's run is not the user's
                 Assert.That(KeptSession.TopLineSays() ?? string.Empty, Does.Not.Contain("rootview_no_such_program"));
             }
+        }
+
+        // ---- a fired event through an experiment's steps: stand-ins for its programs ----
+
+        // The programs the stand-in steps are said to run (their lines run the shell's own test and cp).
+        private const string SimulatorProgram = "stand_in_simulate", ReconstructorProgram = "stand_in_reconstruct";
+
+        // An experiment's display that declares steps, their lines the test's: Simulate makes {input} from the generation a
+        // fired event's run gives it; Reconstruct makes {output} of {input}.
+        private sealed class PipelineDisplay : EventDisplay
+        {
+            [EventInput("Generation", Placeholder = "generation", Extension = "")]
+            public string GenerationFile = string.Empty;
+
+            [System.NonSerialized] public string SimulateLine, ReconstructLine;
+            public override string Experiment => "TEST";
+            public override string EventFile => string.Empty;
+
+            public override IReadOnlyList<PipelineStep> Steps
+            {
+                get
+                {
+                    var simulate = new PipelineStep("simulate", "Simulate", SimulatorProgram)
+                    {
+                        Line = SimulateLine,
+                        Does = "Simulates the generation: the test's stand-in.",
+                        Takes = Stage.Generator,
+                        Makes = Stage.Simulation,
+                        OffWhy = "No Generation file.",
+                    };
+                    simulate.Reads.Add("generation");
+                    simulate.Writes.Add("input", ".simulated.edm4hep.root");
+                    simulate.OnlyWith.Add("generation");
+                    var reconstruct = new PipelineStep("reconstruct", "Reconstruct", ReconstructorProgram)
+                    {
+                        Line = ReconstructLine,
+                        Does = "Reconstructs the simulation: the test's stand-in.",
+                        CanSwitch = false,
+                        InCommand = true,
+                    };
+                    reconstruct.Reads.Add("input");
+                    reconstruct.Writes.Add("output", ".reconstructed.root");
+                    return new[] { simulate, reconstruct };
+                }
+            }
+        }
+
+        // A folder of the test's for the files and records of its fired events (in place of var/cache/reconstruction).
+        private static string FiredFolderOfTheTest() => Path.Combine(Path.GetTempPath(), "rootview-fired-test-" + System.Guid.NewGuid().ToString("N").Substring(0, 8));
+
+        // A fired event through the stand-in display's steps, run to its end (see Ran).
+        private static IEnumerator Fired(string simulate, string reconstruct, Event one, Ended ended, string folder, System.Action<EventDisplay> look) =>
+            Ran(holder =>
+            {
+                PipelineDisplay display = holder.AddComponent<PipelineDisplay>();
+                display.SimulateLine = simulate;
+                display.ReconstructLine = reconstruct;
+                return display;
+            }, one, ended, folder, look);
+
+        // The sample's first event (PodioTests.TreeSample), its generation alone, as an event the gun fired: what the stand-in
+        // steps give back (the sample itself) holds its particles. Null, and why, when the sample cannot be read.
+        private static Event FiredOfTheSample(long entry, out string problem)
+        {
+            List<Event> read = PodioTools.ReadEntries(PodioTests.TreeSample, 0, 1, out problem);
+            if (read == null || read.Count == 0) return null;
+            Event generation = EventMerge.StageOnly(read[0], Stage.Generator);
+            EventHeader header = generation.Header;
+            header.Run = 7;
+            header.Number = entry;
+            header.Entry = entry;
+            header.Timestamp = 1700000000 + entry;
+            header.Source = "Particle gun + Geant4 11.4.3 FTFP_BERT";
+            return EventMerge.Combine(generation, Event.Empty, header);
+        }
+
+        [UnityTest]
+        public IEnumerator AFiredEventIsSimulatedAndReconstructedByThePipelineInItsOwnRow()
+        {
+            Writable();
+            string sample = PodioTests.MakeSamples();
+            Assume.That(sample, Is.Null, sample);
+            KeptSession.NoRunOfTheUsers();
+            using (new KeptSession())
+            {
+                Event one = FiredOfTheSample(13, out string problem);
+                Assert.That(one, Is.Not.Null, problem);
+                Assert.That(one.Count(ItemKind.Particle, Stage.Generator), Is.GreaterThan(0));
+                Assert.That(one.Count(ItemKind.Particle, Stage.Simulation) + one.Count(ItemKind.Hit, Stage.Simulation), Is.EqualTo(0), "fired, not simulated here: none is asked for");
+                EventPlayer.Add(one);
+                // stand-ins: Simulate checks it was given the generation written, then writes the sample as its simulation;
+                // Reconstruct checks it was given that, then writes the sample as its reconstruction
+                string copy = "cp " + CommandTemplate.Quote(PodioTests.TreeSample);
+                string folder = FiredFolderOfTheTest();
+                var states = new Dictionary<string, string>();
+                bool generationWritten = false, logsKept = false;
+                FireRun.State reconstruction = FireRun.State.Idle;
+                var ended = new Ended();
+                yield return Fired("test -s {generation} && " + copy + " {input}", "test -s {input} && " + copy + " {output}", one, ended, folder, display =>
+                {
+                    Pipeline plan = display.PlanFor(EventDisplayRun.FiredRun(display, one));
+                    logsKept = true;
+                    foreach (PlannedStep step in plan.Steps)
+                    {
+                        states[step.Step.Id] = StepRecord.Read(step.RecordFile)?.State ?? "none";
+                        logsKept &= File.Exists(step.LogFile);
+                    }
+                    generationWritten = File.Exists(EventDisplayRun.GenerationOf(EventDisplayRun.FiredName(one)));
+                    reconstruction = FireRun.Reconstruction.State;
+                });
+                ended.AssertRan();
+                Assert.That(ended.Failed, Is.False, ended.Status + "\n" + ended.Log);
+                Event shown = ended.Shown;
+                Assert.That(EventPlayer.Events.Count, Is.EqualTo(1), "in its own row, not beside it");
+                Assert.That(shown, Is.Not.SameAs(one));
+                Assert.That(shown.Count(ItemKind.Particle, Stage.Generator), Is.GreaterThan(0), "its generation");
+                Assert.That(shown.Count(ItemKind.Hit, Stage.Simulation), Is.GreaterThan(0), "the simulation its steps made");
+                Assert.That(shown.Count(ItemKind.Track, Stage.Reconstruction), Is.GreaterThan(0), "and their reconstruction");
+                Assert.That(shown.Header.Source, Is.EqualTo("Particle gun + " + SimulatorProgram + EventDisplayRun.ReconstructedHere));
+                Assert.That(shown.Header.Entry, Is.EqualTo(13), "the fired event's header");
+                Assert.That(shown.Header.Run, Is.EqualTo(7));
+                Assert.That(EventDisplayRun.IsReconstructedHere(shown), Is.True);
+                Assert.That(FireRun.OfTheGun(shown), Is.True, "still the gun's");
+                Assert.That(ended.Status, Does.StartWith("Reconstructed in ").And.Contain("simulated by " + SimulatorProgram).And.EndWith("in its row."));
+                Assert.That(generationWritten, Is.True, "its generation, written for Simulate");
+                Assert.That(states, Is.EqualTo(new Dictionary<string, string> { ["simulate"] = StepRecord.Done, ["reconstruct"] = StepRecord.Done }), "each step's record, beside the files");
+                Assert.That(logsKept, Is.True, "and its log");
+                Assert.That(reconstruction, Is.EqualTo(FireRun.State.Done), "the event's Reconstruction step is done");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AFiredEventWhoseStepFailsKeepsItsRow()
+        {
+            Writable();
+            KeptSession.NoRunOfTheUsers();
+            using (new KeptSession())
+            {
+                Event one = GunEvent(6);
+                EventPlayer.Add(one);
+                string folder = FiredFolderOfTheTest();
+                string simulated = null, notRun = null;
+                bool output = true;
+                var ended = new Ended();
+                // its simulation fails: Reconstruct is not run
+                yield return Fired("test -s {generation} && false", "cp {input} {output}", one, ended, folder, display =>
+                {
+                    Pipeline plan = display.PlanFor(EventDisplayRun.FiredRun(display, one));
+                    simulated = StepRecord.Read(plan["simulate"].RecordFile)?.State;
+                    notRun = PipelineRunner.NotRunSaid(plan["reconstruct"]);
+                    output = File.Exists(plan.Value("output"));
+                });
+                ended.AssertRan();
+                Assert.That(ended.Failed, Is.True);
+                Assert.That(ended.Status, Does.StartWith("Simulate failed (exit 1) after "));
+                Assert.That(ended.Shown, Is.SameAs(one), "the row is left as it was");
+                Assert.That(EventPlayer.Events.Count, Is.EqualTo(1));
+                Assert.That(simulated, Is.EqualTo(StepRecord.Failed));
+                Assert.That(notRun, Is.EqualTo("Not run: Simulate failed."));
+                Assert.That(output, Is.False);
+                Assert.That(KeptSession.TopLineSays() ?? string.Empty, Does.Not.Contain("Simulate failed"), "a test's run is not the user's");
+            }
+        }
+
+        [Test]
+        public void AReadBackEventWithoutTheFiredParticlesIsSaid()
+        {
+            Writable();
+            string sample = PodioTests.MakeSamples();
+            Assume.That(sample, Is.Null, sample);
+            KeptSession.NoRunOfTheUsers();
+            string folder = FiredFolderOfTheTest();
+            EventDisplayRun.Said said = EventDisplayRun.Now;
+            System.Func<string, (string RunIn, string SetUp)> runner = PipelineRunner.RunnerOf;
+            // the scene's own display's settings, which a display enabled takes over: given back after
+            System.Func<string, bool> noise = RecoQuality.NoiseIn;
+            VerdictLayout layout = Verdict.Layout;
+            GeneratorStatusCode code = Truth.Code;
+            var holder = new GameObject("stand-in display") { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                using (new KeptSession())
+                {
+                    EventDisplayRun.FiredFolder = folder;
+                    PipelineRunner.RunnerOf = experiment => (string.Empty, string.Empty);
+                    PipelineDisplay display = holder.AddComponent<PipelineDisplay>();
+                    display.SimulateLine = "test -s {generation} && cp {generation} {input}";
+                    display.ReconstructLine = "cp {input} {output}";
+                    // a gun's event: none of its particles is the sample's
+                    Event one = GunEvent(8);
+                    EventPlayer.Add(one);
+                    string output = display.PlanFor(EventDisplayRun.FiredRun(display, one)).Value("output");
+                    string generation = EventDisplayRun.GenerationOf(EventDisplayRun.FiredName(one));
+                    Assert.That(Path.GetFileName(output), Is.EqualTo("fired-8.reconstructed.root"));
+                    Assert.That(EventDisplayRun.CannotReadBack(display, one), Does.StartWith("Nothing to read back: fired-8.reconstructed.root is not there yet."));
+
+                    // the lines run elsewhere: its generation written, then what they wrote copied back, newer
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllText(generation, "its generation\n");
+                    File.SetLastWriteTimeUtc(generation, System.DateTime.UtcNow.AddMinutes(-5));
+                    File.Copy(PodioTests.TreeSample, output);
+                    File.SetLastWriteTimeUtc(output, System.DateTime.UtcNow);
+                    Assert.That(EventDisplayRun.CannotReadBack(display, one), Is.Null);
+                    bool read = KeptSession.TestsOwn(() => EventDisplayRun.ReadBack(display, one));
+                    Assert.That(read, Is.False);
+                    Assert.That(EventDisplayRun.LastFailed, Is.True);
+                    Assert.That(EventDisplayRun.Status, Is.EqualTo($"What {ReconstructorProgram} wrote holds no event with the particles fired in the gun's event #8."));
+                    Assert.That(EventPlayer.Events.Count, Is.EqualTo(1));
+                    Assert.That(EventPlayer.Events[0], Is.SameAs(one), "the row is left as it was");
+
+                    // older than its generation: run again first
+                    File.SetLastWriteTimeUtc(output, System.DateTime.UtcNow.AddMinutes(-10));
+                    Assert.That(EventDisplayRun.CannotReadBack(display, one), Does.Contain("is older than the generation written for the gun's event #8"));
+                }
+            }
+            finally
+            {
+                EventDisplayRun.FiredFolder = null;
+                PipelineRunner.RunnerOf = runner;
+                EventDisplayRun.PutBack(said);
+                Object.DestroyImmediate(holder);
+                RecoQuality.NoiseIn = noise;
+                Verdict.Layout = layout;
+                Truth.Code = code;
+                Gone(folder);
+            }
+        }
+
+        // ---- a fired event's row: what its steps made, with its statuses and header (events built here) ----
+
+        private const string Mc = "MCParticles";
+        private static readonly Vec3 ElectronMomentum = new Vec3(0.2, -0.1, -9.5), KaonMomentum = new Vec3(-0.5, 0.1, 2.0), BeamMomentum = new Vec3(0, 0, -10);
+
+        // A generatorStatus column of a particles collection, as the reader gives it beside the particles.
+        private static EventValues Statuses(long[] ids, double[] statuses, params ValueColumn[] more)
+        {
+            var of = new ItemKey[ids.Length];
+            for (int i = 0; i < ids.Length; i++) of[i] = new ItemKey(ItemKind.Particle, Mc, ids[i]);
+            var columns = new List<ValueColumn> { new ValueColumn { Collection = Mc, Field = Truth.StatusField, Values = statuses, Of = of } };
+            columns.AddRange(more);
+            return new EventValues(columns);
+        }
+
+        // An event's generator statuses, by particle, as its header keeps them.
+        private static double[] StatusesOf(Event e) => e.Header.Values.Find(Mc, Truth.StatusField).Values;
+
+        // A collision fired from a file: its generation (the beam's electron, the scattered electron, a pion and a kaon, its
+        // campaign's statuses beside them) and a simulation made here.
+        private static Event FiredCollision()
+        {
+            var b = new EventBuilder
+            {
+                Header = new EventHeader
+                {
+                    Run = 5, Number = 13, Entry = 13, Process = "ncdisq10", Timestamp = 1700000013, TimeOrigin = 2.5,
+                    Source = Collisions.SourcePrefix + "majestic.edm4hep.root + Geant4 11.4.3 FTFP_BERT",
+                    Values = Statuses(new long[] { 0, 1, 2, 3 }, new double[] { 10004, 10001, 20001, 30001 }),
+                },
+            };
+            b.Add(new Particle { Stage = Stage.Generator, Collection = Mc, Id = 0, Pdg = 11, Charge = -1, Status = ParticleStatus.Intermediate, Momentum = BeamMomentum, Parent = -1 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = Mc, Id = 1, Pdg = 11, Charge = -1, Status = ParticleStatus.Primary, Momentum = ElectronMomentum, Parent = 0 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = Mc, Id = 2, Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = PionMomentum, Parent = 0 });
+            b.Add(new Particle { Stage = Stage.Generator, Collection = Mc, Id = 3, Pdg = -321, Charge = -1, Status = ParticleStatus.Primary, Momentum = KaonMomentum, Parent = 0 });
+            // the simulation made here, which the experiment's takes the place of
+            int g4 = b.Add(new Particle { Stage = Stage.Simulation, Collection = "Geant4", Id = 0, Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Momentum = PionMomentum, Parent = -1 });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "Calorimeter", Id = 0, Position = new Vec3(10, 20, 30), Energy = 0.25, Particle = g4 });
+            return b.Build();
+        }
+
+        // What the steps made of it, as read back: its generation as the simulator took it (the writer's statuses 4 and 1,
+        // momenta as floats keep them; in another order when inOrder is false), a particle of the noise merged in that is the
+        // kaon's twin (source 1, status + 1000), the simulation (a secondary, hits) and the reconstruction (a track, a hit, a
+        // link from the pion to the track). kaonScale: the kaon's momentum scaled; withKaon false: no kaon came back.
+        private static Event MadeOf(bool withGeneration, bool inOrder, double kaonScale = 1, bool withKaon = true)
+        {
+            var b = new EventBuilder { Header = new EventHeader { Source = "fired-13.reconstructed.root" } };
+            var ids = new List<long>();
+            var statuses = new List<double>();
+            int Generated(int pdg, ParticleStatus status, Vec3 momentum, double written, byte source = 0)
+            {
+                ids.Add(ids.Count);
+                statuses.Add(written);
+                return b.Add(new Particle { Stage = Stage.Generator, Collection = Mc, Id = ids.Count - 1, Pdg = pdg, Status = status, Momentum = momentum, Parent = -1, Source = source });
+            }
+            int pion = -1;
+            if (withGeneration)
+            {
+                Generated(11, ParticleStatus.Intermediate, BeamMomentum, 4);
+                System.Action electron = () => Generated(11, ParticleStatus.Primary, ElectronMomentum * (1 + 3e-8), 1);
+                System.Action pionMade = () => pion = Generated(211, ParticleStatus.Primary, PionMomentum * (1 - 2e-8), 1);
+                System.Action kaon = () => { if (withKaon) Generated(-321, ParticleStatus.Primary, KaonMomentum * kaonScale, 1); };
+                if (inOrder)
+                {
+                    electron();
+                    pionMade();
+                    kaon();
+                }
+                else
+                {
+                    kaon();
+                    electron();
+                    pionMade();
+                }
+                Generated(-321, ParticleStatus.Primary, KaonMomentum, 1001, 1);
+            }
+            ids.Add(ids.Count);
+            statuses.Add(0);
+            int secondary = b.Add(new Particle { Stage = Stage.Simulation, Collection = Mc, Id = ids.Count - 1, Pdg = 11, Charge = -1, Status = ParticleStatus.Secondary, Momentum = new Vec3(0.01, 0, 0), Parent = pion });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "BarrelHits", Id = 0, Position = new Vec3(30, 40, 120), Energy = 1e-4, Particle = pion >= 0 ? pion : secondary });
+            b.Add(new Hit { Stage = Stage.Simulation, Collection = "BarrelHits", Id = 1, Position = new Vec3(31, 41, 121), Energy = 2e-4, Particle = secondary });
+            b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "BarrelRecHits", Id = 0, Position = new Vec3(30, 40, 120), Energy = 1e-4, Particle = -1 });
+            int track = b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Tracks", Id = 0, QOverP = 0.7, Theta = 0.4, FirstPoint = -1 });
+            if (pion >= 0) b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackLinks", Id = 0, From = new ItemRef(ItemKind.Particle, pion), To = new ItemRef(ItemKind.Track, track), Weight = 1 });
+            var scores = new ValueColumn { Collection = "Scores", Values = new[] { 0.5, 0.25 } };
+            EventHeader header = b.Header;
+            header.Values = Statuses(ids.ToArray(), statuses.ToArray(), scores);
+            b.Header = header;
+            return b.Build();
+        }
+
+        [Test]
+        public void TheRowKeepsItsStatusesAndHeader()
+        {
+            Event fired = FiredCollision(), read = MadeOf(true, true);
+            Assert.That(PipelineRunner.HoldsFired(fired, read), Is.True);
+            Event row = PipelineRunner.WithExperimentsChain(fired, read, "npsim");
+
+            // the fired event's header, its source naming the simulator and the reconstruction made here
+            Assert.That(row.Header.Run, Is.EqualTo(5));
+            Assert.That(row.Header.Number, Is.EqualTo(13));
+            Assert.That(row.Header.Entry, Is.EqualTo(13));
+            Assert.That(row.Header.Process, Is.EqualTo("ncdisq10"));
+            Assert.That(row.Header.Timestamp, Is.EqualTo(1700000013));
+            Assert.That(row.Header.TimeOrigin, Is.EqualTo(2.5));
+            Assert.That(row.Header.Source, Is.EqualTo(Collisions.SourcePrefix + "majestic.edm4hep.root + npsim" + PipelineRunner.ReconstructedHere));
+
+            // every stage of what was read, item for item, so that its links hold; the simulation made here is gone
+            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+                foreach (ItemKind kind in new[] { ItemKind.Particle, ItemKind.Hit, ItemKind.Track, ItemKind.Link })
+                    Assert.That(row.Count(kind, stage), Is.EqualTo(read.Count(kind, stage)), $"{kind} of the {stage}");
+            Assert.That(Enumerable.Range(0, row.Hits.Count).Select(i => row.Hits.Particle[i]), Is.EqualTo(Enumerable.Range(0, read.Hits.Count).Select(i => read.Hits.Particle[i])), "each hit's particle, as read");
+            Assert.That(row.Links.From[0], Is.EqualTo(read.Links.From[0]), "the link from the pion to its track");
+            Assert.That(Enumerable.Range(0, row.Particles.Count).Count(i => row.CollectionName(ItemKind.Particle, i) == "Geant4"), Is.EqualTo(0), "the simulation made here");
+            Assert.That(row.BackgroundParticles, Is.EqualTo(1), "the noise merged in, as background");
+
+            // the fired event's statuses back on the particles paired with its own; the noise's and the simulation's as read
+            Assert.That(StatusesOf(row), Is.EqualTo(new double[] { 10004, 10001, 20001, 30001, 1001, 0 }));
+            Assert.That(StatusesOf(read), Is.EqualTo(new double[] { 4, 1, 1, 1, 1001, 0 }), "what was read is left as it was");
+            Assert.That(row.Header.Values.Find("Scores").Values, Is.EqualTo(new[] { 0.5, 0.25 }), "the other numbers its file keeps");
+
+            // paired by code and momentum when the order is not the fired event's, never with a particle of the noise
+            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, false), "npsim")), Is.EqualTo(new double[] { 10004, 30001, 10001, 20001, 1001, 0 }));
+
+            // what holds the fired event: each particle of its final state has its pair
+            Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, false)), Is.True);
+            Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, true, withKaon: false)), Is.False, "the kaon did not come back (its twin of the noise is not it)");
+            Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, true, 1.01)), Is.False, "a kaon of another momentum is another");
+            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, true, 1.01), "npsim")), Is.EqualTo(new double[] { 10004, 10001, 20001, 1, 1001, 0 }), "a particle without its pair keeps what the writer wrote");
+
+            // reconstructed again: the source names the simulator once
+            Assert.That(PipelineRunner.WithExperimentsChain(row, read, "npsim").Header.Source, Is.EqualTo(row.Header.Source));
+
+            // what came back holds no generation: the row keeps the fired event's, and takes the simulation and reconstruction
+            Event without = MadeOf(false, true);
+            Event kept = PipelineRunner.WithExperimentsChain(fired, without, "npsim");
+            Assert.That(kept.Count(ItemKind.Particle, Stage.Generator), Is.EqualTo(fired.Count(ItemKind.Particle, Stage.Generator)));
+            Assert.That(kept.Count(ItemKind.Hit, Stage.Simulation), Is.EqualTo(without.Count(ItemKind.Hit, Stage.Simulation)), "the simulation that came back, not the one made here");
+            Assert.That(kept.Count(ItemKind.Track, Stage.Reconstruction), Is.EqualTo(1));
+            Assert.That(kept.Header.Source, Is.EqualTo(row.Header.Source));
+            Assert.That(kept.Header.Entry, Is.EqualTo(13));
         }
     }
 }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using RootView.Bridge;
@@ -93,6 +94,225 @@ namespace RootView.Tests
                 }
             }
             StringAssert.Contains("RootView toolchain", Toolchain.Report());
+        }
+
+        // ---- tools a project registers -----------------------------------------------------------
+
+        // A key no project uses: each test that registers it takes it back.
+        private static string TestKey() => "rootview-test-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+
+        /// <summary>
+        /// A program a project registers is looked for as the package's own are, alone, at its first use (registering
+        /// looks for nothing), and reported under who registered it. Registered twice, it is one row.
+        /// </summary>
+        [Test]
+        public void ARegisteredToolIsLookedForAsThePackagesOwn()
+        {
+            string key = TestKey();
+            try
+            {
+                Toolchain.Register(new ToolSpec { Key = key, Executable = "sh", Owner = "tests", Purpose = "a shell every computer has" });
+                Assert.That(Toolchain.Peek(key), Is.Null, "registering looks for nothing");
+                Tool sh = Toolchain.Get(key);
+                Assert.That(sh, Is.Not.Null);
+                Assert.That(sh.Found, "sh is on every computer");
+                Assert.That(File.Exists(sh.Path), sh.Path);
+                Assert.That(sh.FoundVia, Is.EqualTo("PATH").Or.EqualTo("login shell"));
+                Assert.That(Toolchain.Peek(key), Is.SameAs(sh), "what was found, kept: Peek looks for nothing");
+
+                Toolchain.Register(new ToolSpec { Key = key, Executable = "sh", Owner = "tests", Purpose = "registered again" });
+                Assert.That(Toolchain.Registered.Count(spec => spec.Key == key), Is.EqualTo(1), "registered twice: one row");
+                Assert.That(Toolchain.Tools.Count(tool => tool.Key == key), Is.EqualTo(1));
+                Assert.That(Toolchain.Get(key), Is.SameAs(sh), "looked for the same way: what was found stands");
+                Assert.That(sh.Purpose, Is.EqualTo("registered again"), "with the purpose registered last");
+
+                string report = Toolchain.Report();
+                int under = report.IndexOf("Registered by the tests", StringComparison.Ordinal);
+                Assert.That(under, Is.GreaterThan(0), report);
+                Assert.That(report.IndexOf(key, StringComparison.Ordinal), Is.GreaterThan(under), "listed under who registered it:\n" + report);
+            }
+            finally
+            {
+                Toolchain.Unregister(key);
+            }
+            Assert.That(Toolchain.Registered.Any(spec => spec.Key == key), Is.False);
+            Assert.That(Toolchain.Tools.Any(tool => tool.Key == key), Is.False);
+            Assert.That(Toolchain.Get(key), Is.Null, "taken back: RootView knows nothing of it");
+        }
+
+        /// <summary>
+        /// The package's own rows are ROOT, cmake, ninja and Geant4. An experiment's programs (its simulation, its
+        /// reconstruction) are registered by the experiment's own code.
+        /// </summary>
+        [Test]
+        public void ThePackageLooksForNoExperimentsPrograms()
+        {
+            var registered = new HashSet<string>(Toolchain.Registered.Select(spec => spec.Key));
+            string[] own = Toolchain.Tools.Select(tool => tool.Key).Where(key => !registered.Contains(key)).ToArray();
+            Assert.That(own, Is.EqualTo(new[] { "root", "cmake", "ninja", "geant4" }));
+            Assert.That(Toolchain.Report(), Does.Contain("  root "), "the package's own, in the report");
+        }
+
+        /// <summary>A registration that names no program, or one of the package's own rows, is refused; a key never registered is nobody's.</summary>
+        [Test]
+        public void ARegistrationThatCannotStandIsRefused()
+        {
+            foreach (string own in new[] { "root", "cmake", "ninja", "geant4" })
+                Assert.Throws<ArgumentException>(() => Toolchain.Register(new ToolSpec { Key = own, Executable = "sh" }), own + " is the package's own");
+            Assert.Throws<ArgumentException>(() => Toolchain.Register(new ToolSpec { Key = TestKey() }), "no executable");
+            Assert.Throws<ArgumentException>(() => Toolchain.Register(new ToolSpec { Executable = "sh" }), "no key");
+            Assert.Throws<ArgumentNullException>(() => Toolchain.Register(null));
+            Assert.That(Toolchain.Registered.Any(spec => spec.Executable == "sh" && string.IsNullOrEmpty(spec.Key)), Is.False);
+
+            string never = TestKey();
+            Assert.That(Toolchain.Get(never), Is.Null, "a key nobody registered: nothing is looked for");
+            Assert.That(Toolchain.Peek(never), Is.Null);
+            Assert.That(Toolchain.Unregister(never), Is.False);
+        }
+
+        /// <summary>A tool registered without saying what it is for says who registered it: no row of the report stands empty.</summary>
+        [Test]
+        public void ARegisteredToolAlwaysSaysWhatItIsFor()
+        {
+            string ours = TestKey(), theirs = TestKey();
+            try
+            {
+                Toolchain.Register(new ToolSpec { Key = ours, Executable = "sh", Owner = "tests" });
+                Toolchain.Register(new ToolSpec { Key = theirs, Executable = "sh", Purpose = " " });
+                Assert.That(Toolchain.Registered.Single(spec => spec.Key == ours).Purpose, Is.EqualTo("registered by the tests"));
+                Assert.That(Toolchain.Registered.Single(spec => spec.Key == theirs).Purpose, Is.EqualTo("registered by the project"));
+            }
+            finally
+            {
+                Toolchain.Unregister(ours);
+                Toolchain.Unregister(theirs);
+            }
+        }
+
+        /// <summary>
+        /// A registered tool is looked for as the package's own are, the user's override first: a program kept outside
+        /// every PATH is found where the user says. Looked for with settings of the test's own: the user's are never written.
+        /// </summary>
+        [Test]
+        public void AnOverrideOfARegisteredToolIsHonoured()
+        {
+            string key = TestKey();
+            try
+            {
+                Toolchain.Register(new ToolSpec { Key = key, Executable = "rootview-no-such-program", Owner = "tests", Purpose = "found only where the user says" });
+                ToolSpec spec = Toolchain.Registered.Single(one => one.Key == key);
+                var settings = new ToolchainSettings();
+                settings.Overrides[key] = "/bin/sh";
+                Tool found = Discover(spec, settings);
+                Assert.That(found.Key, Is.EqualTo(key));
+                Assert.That(found.Found, "found where the override says");
+                Assert.That(found.Path, Is.EqualTo("/bin/sh"));
+                Assert.That(found.FoundVia, Is.EqualTo("override"));
+
+                settings.Overrides[key] = Path.Combine(Path.GetTempPath(), "rootview-no-such-" + Guid.NewGuid().ToString("N"), "sh");
+                Tool notThere = Discover(spec, settings);
+                Assert.That(notThere.Found, Is.False, "an override that is not there is passed over, and the program is on no PATH");
+                Assert.That(notThere.Purpose, Is.EqualTo("found only where the user says"));
+            }
+            finally
+            {
+                Toolchain.Unregister(key);
+            }
+        }
+
+        // How a row is looked for (not public), with settings of the test's own.
+        private static Tool Discover(ToolSpec spec, ToolchainSettings settings)
+        {
+            MethodInfo discover = typeof(Toolchain).GetMethod("Discover", Hidden, null, new[] { typeof(ToolSpec), typeof(ToolchainSettings) }, null);
+            if (discover == null) throw new MissingMemberException(nameof(Toolchain), "Discover"); // moved or renamed: said, not passed over
+            return (Tool)discover.Invoke(null, new object[] { spec, settings });
+        }
+
+        // ---- where an experiment's steps run ----------------------------------------------------
+
+        /// <summary>
+        /// What runs an experiment's steps is empty until the user sets it, kept per experiment in the user's settings
+        /// (as "runners": { "TEST": { "runIn", "setUp" } }) and forgotten when both are emptied. On settings of the test's
+        /// own: the user's are never written.
+        /// </summary>
+        [Test]
+        public void TheRunnerIsEmptyUntilTheUserSetsIt()
+        {
+            // settings written before runners were kept
+            var settings = JsonConvert.DeserializeObject<ToolchainSettings>("{ \"overrides\": {}, \"lastVisLevel\": 3 }");
+            ToolchainSettings.SavedRunner none = settings.RunnerOf("TEST");
+            Assert.That(none, Is.Not.Null);
+            Assert.That(none.RunIn, Is.Empty);
+            Assert.That(none.SetUp, Is.Empty);
+            Assert.That(settings.KeepRunner("TEST", string.Empty, " \n "), Is.False, "nothing set: nothing kept");
+            Assert.That(settings.Runners, Is.Empty);
+
+            const string runIn = "some-runner --mount \"{project}:{project}\" bash -lc {line}";
+            const string setUp = "export A=1\nexport B='two words'";
+            Assert.That(settings.KeepRunner("TEST", runIn, setUp), Is.True);
+            Assert.That(settings.KeepRunner("TEST", runIn, setUp), Is.False, "the same again changes nothing: nothing to save");
+            ToolchainSettings.SavedRunner kept = settings.RunnerOf("TEST");
+            Assert.That(kept.RunIn, Is.EqualTo(runIn));
+            Assert.That(kept.SetUp, Is.EqualTo(setUp));
+            Assert.That(settings.RunnerOf("OTHER").RunIn, Is.Empty, "per experiment");
+            kept.RunIn = "changed";
+            Assert.That(settings.RunnerOf("TEST").RunIn, Is.EqualTo(runIn), "a copy: what is kept changes only through KeepRunner");
+
+            // as the file has it, and read back
+            JObject written = JObject.Parse(JsonConvert.SerializeObject(settings));
+            Assert.That(written["runners"]?["TEST"]?.Value<string>("runIn"), Is.EqualTo(runIn));
+            Assert.That(written["runners"]?["TEST"]?.Value<string>("setUp"), Is.EqualTo(setUp));
+            var read = JsonConvert.DeserializeObject<ToolchainSettings>(written.ToString());
+            Assert.That(read.RunnerOf("TEST").RunIn, Is.EqualTo(runIn));
+            Assert.That(read.RunnerOf("TEST").SetUp, Is.EqualTo(setUp));
+
+            // one of the two alone is kept; both emptied, forgotten
+            Assert.That(settings.KeepRunner("TEST", string.Empty, setUp), Is.True);
+            Assert.That(settings.RunnerOf("TEST").RunIn, Is.Empty);
+            Assert.That(settings.RunnerOf("TEST").SetUp, Is.EqualTo(setUp));
+            Assert.That(settings.KeepRunner("TEST", string.Empty, string.Empty), Is.True);
+            Assert.That(settings.Runners, Is.Empty);
+            Assert.That(settings.RunnerOf("TEST").RunIn, Is.Empty);
+
+            // a file written by hand: nothing missing is an error
+            foreach (string odd in new[] { "{ \"runners\": null }", "{ \"runners\": { \"TEST\": null } }", "{ \"runners\": { \"TEST\": { \"runIn\": null } } }" })
+            {
+                var oddly = JsonConvert.DeserializeObject<ToolchainSettings>(odd);
+                Assert.That(oddly.RunnerOf("TEST").RunIn, Is.Empty, odd);
+                Assert.That(oddly.RunnerOf(null).SetUp, Is.Empty, odd);
+                Assert.That(oddly.KeepRunner("TEST", runIn, string.Empty), Is.True, odd);
+                Assert.That(oddly.RunnerOf("TEST").RunIn, Is.EqualTo(runIn), odd);
+            }
+        }
+
+        /// <summary>
+        /// The simulator once chosen beside Geant4 (with its setup script and compact file) is no longer read: the
+        /// user's settings load with it and drop it at the next save, an override of that program stays (it is the
+        /// registered tool's), and a setup saved with it is not changed for it.
+        /// </summary>
+        [Test]
+        public void TheOldSimulatorChoiceIsIgnored()
+        {
+            const string simulationBefore = "{ \"physicsList\": \"QGSP_BERT\", \"seed\": 5, \"minKineticMeV\": 10.0, \"maxTimeNs\": 200.0, \"withoutHidden\": true, "
+                                            + "\"simulator\": \"ddsim\", \"threads\": 2, \"npsimSetup\": \"source setup.sh\", \"npsimCompact\": \"detector.xml\" }";
+            var settings = JsonConvert.DeserializeObject<ToolchainSettings>("{ \"overrides\": { \"ddsim\": \"/bin/sh\" }, \"geant4\": " + simulationBefore + " }");
+            Assert.That(settings.Geant4.PhysicsList, Is.EqualTo("QGSP_BERT"));
+            Assert.That(settings.Geant4.Seed, Is.EqualTo(5));
+            Assert.That(settings.Geant4.Threads, Is.EqualTo(2));
+            Assert.That(settings.Overrides["ddsim"], Is.EqualTo("/bin/sh"), "an override stays: it is the registered tool's");
+            var saved = (JObject)JObject.Parse(JsonConvert.SerializeObject(settings))["geant4"];
+            foreach (string gone in new[] { "simulator", "npsimSetup", "npsimCompact" })
+                Assert.That(saved[gone], Is.Null, gone + " is dropped at the next save");
+
+            // a setup's simulation of before, taken into the settings in use, and compared with them
+            var inUse = new ToolchainSettings.SavedGeant4();
+            JsonConvert.PopulateObject(simulationBefore, inUse);
+            Assert.That(inUse.PhysicsList, Is.EqualTo("QGSP_BERT"));
+            var setup = new JObject { ["simulation"] = JObject.Parse(simulationBefore) };
+            var now = new JObject { ["simulation"] = JObject.FromObject(inUse) };
+            Assert.That(EventDisplaySetup.Differs(setup, now, null, null), Is.False, "the setup is not changed for settings that no longer exist");
+            inUse.PhysicsList = "FTFP_BERT";
+            Assert.That(EventDisplaySetup.Differs(setup, new JObject { ["simulation"] = JObject.FromObject(inUse) }, null, null), Is.True, "a setting that does exist still counts");
         }
 
         [Test]

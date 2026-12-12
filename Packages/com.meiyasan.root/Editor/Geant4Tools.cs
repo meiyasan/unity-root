@@ -161,31 +161,12 @@ namespace RootView.EditorTools
             EndSession(); // a session of the Geant4 used before is not this one's
         }
 
-        /// <summary>The external simulator chosen (npsim or ddsim): where it was found or set; null if none is.</summary>
-        public static Tool Npsim => Toolchain.Get(ExternalKey);
-
-        /// <summary>"npsim" or "ddsim": the toolchain's key for the external simulator chosen (npsim unless ddsim is).</summary>
-        public static string ExternalKey => Settings.Simulator == "ddsim" ? "ddsim" : "npsim";
-
-        /// <summary>Uses an npsim or ddsim the user has (a path), or the one on PATH again (empty). Nothing is installed.</summary>
-        public static void UseNpsim(string path)
-        {
-            ToolchainSettings settings = ToolchainSettings.Load();
-            if (string.IsNullOrWhiteSpace(path)) settings.Overrides.Remove(ExternalKey);
-            else settings.Overrides[ExternalKey] = path.Trim();
-            settings.Save();
-            Toolchain.Refresh();
-        }
-
         /// <summary>
         /// The threads Geant4 runs events on: the setting, or one for each core. Measured on a large collider detector
         /// (32 events of 18 primaries, a 16-core Mac): 18.3 s on 1 thread, 6.2 on 4, 3.4 on 8,
         /// 2.1 on 16, the events the same whatever the number. One event is never split.
         /// </summary>
         public static int Threads => Settings.Threads > 0 ? Settings.Threads : Math.Max(1, UnityEngine.SystemInfo.processorCount);
-
-        /// <summary>True while an external simulator (npsim or ddsim) is the simulation chosen.</summary>
-        public static bool UsesNpsim => Settings.Simulator == "npsim" || Settings.Simulator == "ddsim";
 
         /// <summary>Builds the bridge against the discovered Geant4, waiting for it. Returns the build's output.</summary>
         public static string BuildBridge(out bool succeeded)
@@ -263,18 +244,11 @@ namespace RootView.EditorTools
 
         // ---- the settings of a run ---------------------------------------------------------------
 
-        public static ToolchainSettings.SavedGeant4 Settings
-        {
-            get
-            {
-                if (settings != null) return settings;
-                settings = ToolchainSettings.Load().Geant4 ?? new ToolchainSettings.SavedGeant4();
-                // an experiment's own simulation is its event display's business now (a file, read as it is):
-                // a choice of it kept from before would only stop the gun's events being simulated
-                if (settings.Simulator != "geant4") settings.Simulator = "geant4";
-                return settings;
-            }
-        }
+        /// <summary>
+        /// How Geant4 runs here, kept in the user's settings. An experiment's own simulator is a step of its pipeline,
+        /// not a choice made here: one chosen here before is no longer read.
+        /// </summary>
+        public static ToolchainSettings.SavedGeant4 Settings => settings ?? (settings = ToolchainSettings.Load().Geant4 ?? new ToolchainSettings.SavedGeant4());
         private static ToolchainSettings.SavedGeant4 settings;
 
         public static void KeepSettings()

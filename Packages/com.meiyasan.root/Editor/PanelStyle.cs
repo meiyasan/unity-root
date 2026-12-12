@@ -852,5 +852,78 @@ namespace RootView.EditorTools
             EditorGUILayout.Space(2);
             return now;
         }
+
+        // ---- an experiment's steps: a row each ------------------------------------------------------
+
+        /// <summary>The room of a step's mark (or its switch) at the start of its row.</summary>
+        public const float StepMarkWidth = 18f;
+
+        /// <summary>The room of a step's program, after its number and title.</summary>
+        public const float StepProgramWidth = 112f;
+
+        /// <summary>The room of a step's number and title: what the fields' column leaves after its mark, so that what follows lines up with the values above.</summary>
+        public static float StepTitleWidth => Mathf.Max(84f, NameWidth - StepMarkWidth - 4f);
+
+        /// <summary>How a step's state is marked: ✓ done, ✗ failed, … running, – off, stopped or not run, · idle, → elsewhere.</summary>
+        public static string StepMark(StepState state)
+        {
+            switch (state)
+            {
+                case StepState.Done: return "✓";
+                case StepState.Failed: return "✗";
+                case StepState.Running: return "…";
+                case StepState.Elsewhere: return "→";
+                case StepState.Idle: return "·";
+                default: return "–";
+            }
+        }
+
+        /// <summary>The colour a step's state is said in: green done, red failed, amber stopped, the text's own while it runs or waits to, grey off or elsewhere.</summary>
+        public static Color StepColour(StepState state)
+        {
+            switch (state)
+            {
+                case StepState.Done: return Green;
+                case StepState.Failed: return Red;
+                case StepState.Stopped: return Amber;
+                case StepState.Running:
+                case StepState.Idle: return EditorStyles.label.normal.textColor;
+                default: return Grey;
+            }
+        }
+
+        private static GUIStyle stepMarkStyle, stepTitleStyle;
+        private static GUIStyle StepMarkStyle => stepMarkStyle ?? (stepMarkStyle = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(), fixedHeight = 18f });
+        private static GUIStyle StepTitleStyle => stepTitleStyle ?? (stepTitleStyle = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip, fixedHeight = 18f, padding = new RectOffset(2, 2, 1, 1) });
+
+        /// <summary>A step's mark in the column that starts its row, in its state's colour (<see cref="StepMark"/>); <paramref name="notRun"/>: "–", grey, whatever its state was.</summary>
+        public static void StepMarkCell(StepState state, string tooltip, bool notRun = false)
+        {
+            Color was = GUI.contentColor;
+            GUI.contentColor = notRun ? Grey : StepColour(state);
+            GUILayout.Label(new GUIContent(notRun ? "–" : StepMark(state), tooltip ?? string.Empty), StepMarkStyle, GUILayout.Width(StepMarkWidth));
+            GUI.contentColor = was;
+        }
+
+        /// <summary>
+        /// A step's row after its mark or its switch, in the columns every step row keeps: its number and title ("▾" before it
+        /// while it is open), its program in grey, then how it stands in <paramref name="colour"/>, cut at the row's room and whole
+        /// in its tooltip. The caller opens the row (a horizontal scope) and ends it with its buttons. True when the title is
+        /// pressed: to open what is shown of the step, or close it.
+        /// </summary>
+        public static bool StepRow(int number, string title, bool open, string program, string said, Color colour, string tooltip)
+        {
+            string head = (open ? "▾ " : string.Empty) + number + " " + title;
+            bool pressed = GUILayout.Button(new GUIContent(Elided(head, StepTitleStyle, StepTitleWidth - 4f), tooltip ?? string.Empty), StepTitleStyle, GUILayout.Width(StepTitleWidth));
+            EditorGUIUtility.AddCursorRect(GUILayoutUtility.GetLastRect(), MouseCursor.Link);
+            Color was = GUI.contentColor;
+            GUI.contentColor = Grey;
+            program = program ?? string.Empty;
+            GUILayout.Label(new GUIContent(Elided(program, Value, StepProgramWidth - 4f), program), Value, GUILayout.Width(StepProgramWidth));
+            GUI.contentColor = colour;
+            ElidedValue(new GUIContent(said ?? string.Empty, tooltip ?? string.Empty));
+            GUI.contentColor = was;
+            return pressed;
+        }
     }
 }

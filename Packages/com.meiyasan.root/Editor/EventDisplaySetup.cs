@@ -115,7 +115,7 @@ namespace RootView.EditorTools
                     string file = FileOf(name);
                     EventDisplay display = EventDisplay.OfActiveScene();
                     changed = !File.Exists(file) || Differs(JObject.Parse(File.ReadAllText(file)), JObject.Parse(Current()),
-                        ExperimentScene.OfActiveScene()?.GetType(), display?.GetType(), display?.DefaultCommand, display?.FormerDefaultCommands);
+                        ExperimentScene.OfActiveScene()?.GetType(), display?.GetType(), display?.DefaultCommand, display?.FormerDefaultCommands, display?.Steps);
                 }
                 catch (Exception) { changed = true; }
                 return changed;
@@ -129,19 +129,54 @@ namespace RootView.EditorTools
         /// before commands were kept has the experiment's own, and one saved before variables were kept has
         /// none of the user's. A command that is the experiment's own (<paramref name="defaultCommand"/>, as
         /// the settings in use make it, or one of before, <paramref name="formerCommands"/>) but for its layout is the experiment's.
+        /// A setup saved before steps were kept has the experiment's steps; what is kept of a step that keeps nothing
+        /// (not switched off, and no line or the step's own of <paramref name="steps"/>, but for its layout) is not a change.
+        /// Nor is a setting added since the setup was saved, while it holds nothing (an empty file or text, 0, false, an
+        /// empty list): the setup says nothing of it, and nothing is set; given a value, it is a change, to save.
         /// </summary>
-        public static bool Differs(JObject saved, JObject now, Type sceneType, Type displayType, string defaultCommand = null, IEnumerable<string> formerCommands = null)
+        public static bool Differs(JObject saved, JObject now, Type sceneType, Type displayType, string defaultCommand = null, IEnumerable<string> formerCommands = null, IReadOnlyList<PipelineStep> steps = null)
         {
-            saved = Compared((JObject)saved.DeepClone(), sceneType, displayType, defaultCommand, formerCommands);
-            now = Compared((JObject)now.DeepClone(), sceneType, displayType, defaultCommand, formerCommands);
+            saved = Compared((JObject)saved.DeepClone(), sceneType, displayType, defaultCommand, formerCommands, steps);
+            now = Compared((JObject)now.DeepClone(), sceneType, displayType, defaultCommand, formerCommands, steps);
             foreach (JProperty part in now.Properties())
                 if (part.Value is JObject inUse && saved[part.Name] is JObject said)
+                {
+                    // taken away since
                     foreach (JProperty setting in new List<JProperty>(said.Properties()))
                         if (inUse[setting.Name] == null) setting.Remove();
+                    // added since, and holding nothing
+                    foreach (JProperty setting in new List<JProperty>(inUse.Properties()))
+                        if (said[setting.Name] == null && HoldsNothing(setting.Value)) setting.Remove();
+                }
             return !JToken.DeepEquals(saved, now);
         }
 
-        private static JObject Compared(JObject all, Type sceneType, Type displayType, string defaultCommand, IEnumerable<string> formerCommands)
+        // Whether a setting's value holds nothing: null, an empty text, 0, false, an empty list or object.
+        private static bool HoldsNothing(JToken value)
+        {
+            switch (value?.Type)
+            {
+                case null:
+                case JTokenType.Null:
+                case JTokenType.Undefined:
+                    return true;
+                case JTokenType.String:
+                    return string.IsNullOrEmpty(value.Value<string>());
+                case JTokenType.Integer:
+                    return value.ToString(Formatting.None) == "0";
+                case JTokenType.Float:
+                    return value.Value<double>() == 0;
+                case JTokenType.Boolean:
+                    return !value.Value<bool>();
+                case JTokenType.Array:
+                case JTokenType.Object:
+                    return !value.HasValues;
+                default:
+                    return false;
+            }
+        }
+
+        private static JObject Compared(JObject all, Type sceneType, Type displayType, string defaultCommand, IEnumerable<string> formerCommands, IReadOnlyList<PipelineStep> steps)
         {
             if (all["scene"] is JObject sceneSaid && sceneType != null)
                 all["scene"] = UnderNamesOfNow(sceneSaid, sceneType);
@@ -152,6 +187,7 @@ namespace RootView.EditorTools
                 string command = said[EventDisplay.CommandField]?.Type == JTokenType.String ? said.Value<string>(EventDisplay.CommandField) : null;
                 if (command != null && (string.IsNullOrWhiteSpace(command) || EventDisplay.IsDefault(command, defaultCommand, formerCommands)))
                     said[EventDisplay.CommandField] = string.Empty;
+                if (said[EventDisplay.StepsField] is JArray kept) KeptSteps(kept, steps);
                 all["reconstruction"] = said;
             }
             (all["generation"] as JObject)?.Remove(nameof(EventTools.FireSetup.Seed));
@@ -160,27 +196,90 @@ namespace RootView.EditorTools
             return all;
         }
 
+        // What is kept of the steps, as it is compared: each entry as EachKept leaves it, in the steps' order whatever order
+        // they were kept in (entries of steps not given after them, by their ids).
+        private static void KeptSteps(JArray kept, IReadOnlyList<PipelineStep> steps)
+        {
+            EachKept(kept, steps);
+            var entries = new List<(JToken Entry, int Place, string Id, int At)>();
+            for (int i = 0; i < kept.Count; i++)
+            {
+                string id = kept[i][nameof(StepKept.Id)]?.Type == JTokenType.String ? kept[i].Value<string>(nameof(StepKept.Id)) : string.Empty;
+                int place = int.MaxValue;
+                if (steps != null)
+                    for (int s = 0; s < steps.Count; s++)
+                        if (steps[s] != null && steps[s].Id == id)
+                        {
+                            place = s;
+                            break;
+                        }
+                entries.Add((kept[i], place, id, i));
+            }
+            entries.Sort((a, b) => a.Place != b.Place ? a.Place.CompareTo(b.Place) : string.CompareOrdinal(a.Id, b.Id) != 0 ? string.CompareOrdinal(a.Id, b.Id) : a.At.CompareTo(b.At));
+            kept.RemoveAll();
+            foreach ((JToken Entry, int Place, string Id, int At) one in entries) kept.Add(one.Entry);
+        }
+
+        // Each entry kept of a step: a line that is the step's own (but for its layout) is none, a switch of a step that cannot
+        // be switched is none, and what then keeps nothing is not there. A step not among those given (none given, or one no
+        // longer declared) keeps what it says.
+        private static void EachKept(JArray kept, IReadOnlyList<PipelineStep> steps)
+        {
+            for (int i = kept.Count - 1; i >= 0; i--)
+            {
+                if (!(kept[i] is JObject entry))
+                {
+                    kept.RemoveAt(i);
+                    continue;
+                }
+                string id = entry[nameof(StepKept.Id)]?.Type == JTokenType.String ? entry.Value<string>(nameof(StepKept.Id)) : null;
+                PipelineStep step = null;
+                if (steps != null && id != null)
+                    foreach (PipelineStep one in steps)
+                        if (one != null && one.Id == id) step = one;
+                var said = new StepKept
+                {
+                    Id = id ?? string.Empty,
+                    Off = entry[nameof(StepKept.Off)]?.Type == JTokenType.Boolean && entry.Value<bool>(nameof(StepKept.Off)),
+                    Line = entry[nameof(StepKept.Line)]?.Type == JTokenType.String ? entry.Value<string>(nameof(StepKept.Line)) : string.Empty,
+                };
+                if (said.KeepsNothing(step))
+                {
+                    kept.RemoveAt(i);
+                    continue;
+                }
+                if (step != null)
+                {
+                    if (string.IsNullOrWhiteSpace(said.Line) || step.IsOwn(said.Line)) entry[nameof(StepKept.Line)] = string.Empty;
+                    if (!step.CanSwitch) entry[nameof(StepKept.Off)] = false;
+                }
+            }
+        }
+
         /// <summary>
         /// What a setup says of a display, as it is taken in: its settings under their names of now
         /// (<see cref="UnderNamesOfNow"/>), its command (none saved: the experiment's own), its variables
-        /// (none saved: none of the user's).
+        /// (none saved: none of the user's), what is kept of its steps (none saved: the experiment's steps).
         /// </summary>
         public static JObject ForDisplay(JObject said, Type displayType)
         {
             JObject taken = UnderNamesOfNow(said, displayType);
             if (taken[EventDisplay.CommandField] == null) taken[EventDisplay.CommandField] = string.Empty;
             if (taken[EventDisplay.VariablesField] == null) taken[EventDisplay.VariablesField] = new JArray();
+            if (taken[EventDisplay.StepsField] == null) taken[EventDisplay.StepsField] = new JArray();
             return taken;
         }
 
         /// <summary>
-        /// A setup's reconstruction put into a display (<see cref="ForDisplay"/>); a command that is the
+        /// A setup's reconstruction put into a display (<see cref="ForDisplay"/>); a command, or a step's line, that is the
         /// experiment's own but for its layout is forgotten, so that it follows the settings again.
         /// </summary>
         public static void ApplyTo(EventDisplay display, JObject said)
         {
             JsonUtility.FromJsonOverwrite(ForDisplay(said, display.GetType()).ToString(), display);
             display.ForgetCommandIfDefault();
+            display.ForgetStepsIfDefault();
+            display.ForgetPlan();
         }
 
         private static double comparedAt = -10;

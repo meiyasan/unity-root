@@ -12,10 +12,11 @@ namespace RootView.EditorTools
     /// <summary>
     /// The Inspector of an experiment's event display, whatever the experiment: what is to be provided
     /// (each file there or missing, to choose), the experiment's own settings, what the event shown holds
-    /// of each stage, and its three moves — show the file as it is, run the reconstruction, show the one made before.
+    /// of each stage, and its three moves — show the file as it is, run the reconstruction, show the one made before;
+    /// its steps under them, and the Pipeline block (EventDisplayEditor.Pipeline.cs).
     /// </summary>
     [CustomEditor(typeof(EventDisplay), true)]
-    internal sealed class EventDisplayEditor : Editor
+    internal sealed partial class EventDisplayEditor : Editor
     {
         private static bool logOpen;
         private static Vector2 logScroll, lineScroll, commandScroll;
@@ -40,11 +41,12 @@ namespace RootView.EditorTools
         }
 
         /// <summary>What the Reconstruction header says of it.</summary>
-        internal const string ReconstructionSaid = "The experiment's reconstruction of the event file, as a command line: run here, or in a terminal of yours. Read file reads the file as it is, with each stage it holds.";
+        internal const string ReconstructionSaid = "The experiment's reconstruction of the event file, as command lines: run here, or in a terminal of yours. Read file reads the file as it is, with each stage it holds.";
 
         /// <summary>
-        /// The reconstruction, whole: the display's settings, the command's variables, its command (the
-        /// experiment's or the user's), the line as it runs, the three moves, how the last one went and its log.
+        /// The reconstruction, whole: the display's settings, the variables, its pipeline (each step's line, the
+        /// experiment's or the user's, as it runs; for a display without steps its command), the three moves with its
+        /// steps under them, how the last one went and its log.
         /// </summary>
         internal static void DrawReconstruction(EventDisplay display, SerializedObject serialized)
         {
@@ -52,18 +54,43 @@ namespace RootView.EditorTools
             string output = display.ReconstructionOutput;
             DrawSettings(display, serialized);
             DrawVariables(display, serialized, output);
-            DrawCommand(display, serialized, output);
+            DrawPipeline(display, serialized, output);
             serialized.ApplyModifiedProperties();
             DrawMoves(display);
             DrawLog();
         }
 
-        /// <summary>The files the display declares, each there or missing, to choose.</summary>
+        /// <summary>
+        /// The files the display declares, each there or missing, to choose; a file a step makes while it is on, greyed:
+        /// "made by 1 Simulate from the Generation file" (the file chosen is read while that step is off).
+        /// </summary>
         internal static void DrawFiles(EventDisplay display, SerializedObject serialized)
         {
             List<EventDisplay.InputFile> inputs = display.Inputs();
-            foreach (EventDisplay.InputFile input in inputs) InputRow(input, serialized);
+            Pipeline plan = PlanOf(display, out _);
+            foreach (EventDisplay.InputFile input in inputs) InputRow(input, serialized, MadeSaid(plan, input, inputs));
             if (inputs.Count == 0) PanelStyle.Note("This display declares no file.");
+        }
+
+        // What a file row says of a file a step that runs here makes while it is on ("made by 1 Simulate from the Generation
+        // file"); null: no step makes it now.
+        private static GUIContent MadeSaid(Pipeline plan, EventDisplay.InputFile input, List<EventDisplay.InputFile> inputs)
+        {
+            string variable = input.Is.Placeholder;
+            if (plan == null || string.IsNullOrEmpty(variable)) return null;
+            foreach (PlannedStep step in plan.Steps)
+            {
+                if (!step.On || !step.Here || !step.Writes.TryGetValue(variable, out string path)) continue;
+                string from = null;
+                if (step.Step.Reads.Count > 0)
+                    foreach (EventDisplay.InputFile other in inputs)
+                        if (string.Equals(other.Is.Placeholder, step.Step.Reads[0], System.StringComparison.OrdinalIgnoreCase)) from = other.Is.Label;
+                string said = $"made by {step.Number} {step.Step.Title}" + (from != null ? $" from the {from} file" : string.Empty);
+                string tip = $"{step.Step.Title} makes it while it is on" + (string.IsNullOrEmpty(path) ? "." : ": " + path + ".")
+                             + (input.Set ? $" The file chosen ({Path.GetFileName(input.Full)}) is read while {step.Step.Title} is off." : string.Empty);
+                return new GUIContent(said, tip);
+            }
+            return null;
         }
 
         /// <summary>
@@ -121,11 +148,14 @@ namespace RootView.EditorTools
         {
             List<CommandVariable> all = display.Variables(output);
             SerializedProperty yours = serialized.FindProperty(EventDisplay.VariablesField);
+            // with steps, a column of the steps that use each variable and the one that makes it
+            Pipeline plan = PlanOf(display, out _);
             EditorGUILayout.Space(2);
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label(new GUIContent("Name", NameSaid), PanelStyle.ColumnTitle, GUILayout.Width(PanelStyle.NameWidth));
-                GUILayout.Label(new GUIContent("Value", ValueSaid), PanelStyle.ColumnTitle, GUILayout.MinWidth(0));
+                GUILayout.Label(new GUIContent("Value", ValueSaid), PanelStyle.ColumnTitle, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+                if (plan != null) GUILayout.Label(new GUIContent("Used by", UsedBySaid), PanelStyle.ColumnTitle, GUILayout.Width(UsedByWidth));
             }
             int own = 0, removed = -1;
             foreach (CommandVariable one in all)
@@ -143,6 +173,7 @@ namespace RootView.EditorTools
                             PanelStyle.ElidedValue(new GUIContent(set ? one.Value : "none", one.From + (set ? "\n" + one.Value : " Not set.")), true);
                             GUI.contentColor = was;
                             PanelStyle.IconSpace();
+                            if (plan != null) UsedByCell(plan, one);
                         }
                         break;
                     case CommandVariableKind.Setting:
@@ -157,6 +188,7 @@ namespace RootView.EditorTools
                             Match unit = UnitOf.Match(one.Label ?? string.Empty);
                             if (unit.Success) PanelStyle.RowUnit(new GUIContent(unit.Groups[1].Value, one.From));
                             else PanelStyle.IconSpace();
+                            if (plan != null) UsedByCell(plan, one);
                         }
                         if (one.Problem != null) PanelStyle.Warning(one.Problem);
                         break;
@@ -171,6 +203,7 @@ namespace RootView.EditorTools
                             if (EditorGUI.EndChangeCheck()) name.stringValue = typed;
                             EditorGUILayout.PropertyField(kept.FindPropertyRelative(nameof(EventDisplay.Variable.Value)), GUIContent.none, GUILayout.MinWidth(0));
                             if (PanelStyle.IconButton("Toolbar Minus", "−", one.Name.Length > 0 ? $"Takes {{{one.Name}}} away." : "Takes this variable away.")) removed = own;
+                            if (plan != null) UsedByCell(plan, one);
                         }
                         if (one.Problem != null) PanelStyle.Warning(one.Problem);
                         own++;
@@ -212,47 +245,12 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// The reconstruction's command: the experiment's own, which follows the settings, or the user's,
-        /// kept with the setup (Reset brings the experiment's back); under it the line as it runs, with its
-        /// variables filled in, to copy into a terminal.
+        /// The reconstruction's command: now the Pipeline block (<see cref="DrawPipeline"/>), which shows a display without
+        /// steps its command as before.
         /// </summary>
-        internal static void DrawCommand(EventDisplay display, SerializedObject serialized, string output)
-        {
-            SerializedProperty kept = serialized.FindProperty(EventDisplay.CommandField);
-            if (kept == null) return;
-            bool own = !display.CommandIsDefault;
-            bool hasDefault = !string.IsNullOrWhiteSpace(display.DefaultCommand);
-            string state = own ? "Yours" : hasDefault ? display.Experiment + "'s own" : "None: write one";
+        internal static void DrawCommand(EventDisplay display, SerializedObject serialized, string output) => DrawPipeline(display, serialized, output);
 
-            EditorGUILayout.Space(4);
-            if (PanelStyle.ButtonRow(
-                    new GUIContent("Command", "The reconstruction as a line for a terminal, kept with the setup. A variable written {name} is filled in when it runs (Name and Value, above): write it bare, each value is quoted for the shell. A backslash at the end of a line goes on to the next."
-                        + (string.IsNullOrEmpty(display.CommandNote) ? string.Empty : " " + display.CommandNote)),
-                    new GUIContent(state, own ? "You changed it: it no longer follows the settings above. Reset brings back the experiment's." : hasDefault ? "The experiment's command: it follows the settings above until you change it." : display.NoReconstruction),
-                    "Reset", "Back to the experiment's command, which follows the settings.", own && hasDefault))
-            {
-                kept.stringValue = string.Empty;
-                serialized.ApplyModifiedProperties();
-                GUI.FocusControl(null); // the field shows the experiment's line, not what was being typed
-            }
-            EditorGUI.BeginChangeCheck();
-            string written = PanelStyle.CodeArea(display.Command, ref commandScroll);
-            if (EditorGUI.EndChangeCheck()) kept.stringValue = display.CommandKept(written);
-
-            EventDisplayCommand asked = display.Reconstruction(output);
-            string shell = EventDisplayRun.Shell();
-            string shellName = shell != null ? Path.GetFileName(shell) : "your shell";
-            EditorGUILayout.Space(4);
-            if (asked == null) PanelStyle.Note(display.NoReconstruction);
-            else if (asked.Line == null) PanelStyle.Warning(asked.Problem);
-            else
-                PanelStyle.CommandBlock(asked.Line, asked.Filled, new GUIContent("Runs in " + shellName,
-                    $"The command with its variables filled in (in colour), as Reconstruct runs it: through your login shell ({shell ?? "none found"}), in the project's folder ({Toolchain.ProjectDirectory}). Selected and copied, it runs as it is."), ref lineScroll);
-            PanelStyle.Note("Reconstruct runs it here. Or run it yourself in a terminal, then press Read result."
-                + (string.IsNullOrEmpty(display.CommandNote) ? string.Empty : " " + display.CommandNote));
-        }
-
-        private static void InputRow(EventDisplay.InputFile input, SerializedObject serialized)
+        private static void InputRow(EventDisplay.InputFile input, SerializedObject serialized, GUIContent made = null)
         {
             SerializedProperty property = serialized.FindProperty(input.Field.Name);
             if (property == null) return; // not serialized: nothing to set here
@@ -260,7 +258,8 @@ namespace RootView.EditorTools
             string tip = property.tooltip;
             if (!string.IsNullOrEmpty(input.Is.Placeholder)) tip = (tip + " In the command: {" + input.Is.Placeholder + "}.").Trim();
             var name = new GUIContent(input.Is.Label, tip);
-            switch (PanelStyle.FileRow(name, input.Set ? input.Full : null, input.Set, input.There, input.Is.Required, !input.Is.Required))
+            PanelStyle.FileAsked asked = made != null ? MadeRow(name, made, input) : PanelStyle.FileRow(name, input.Set ? input.Full : null, input.Set, input.There, input.Is.Required, !input.Is.Required);
+            switch (asked)
             {
                 case PanelStyle.FileAsked.Clear:
                     property.stringValue = string.Empty;
@@ -275,6 +274,25 @@ namespace RootView.EditorTools
             }
         }
 
+        // A file a step makes while it is on, as a row of the files: its name and what makes it greyed; the file chosen kept,
+        // to choose or take away, for when that step is off.
+        private static PanelStyle.FileAsked MadeRow(GUIContent name, GUIContent made, EventDisplay.InputFile input)
+        {
+            PanelStyle.FileAsked asked = PanelStyle.FileAsked.Nothing;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(true))
+                    GUILayout.Label(name, GUILayout.Width(PanelStyle.NameWidth));
+                Color was = GUI.contentColor;
+                GUI.contentColor = PanelStyle.Grey;
+                PanelStyle.ElidedValue(made);
+                GUI.contentColor = was;
+                if (!input.Is.Required && input.Set && PanelStyle.IconButton(null, "×", "Without it.")) asked = PanelStyle.FileAsked.Clear;
+                if (PanelStyle.RowButton("Choose…", "The file read while the step that makes it is off.")) asked = PanelStyle.FileAsked.Choose;
+            }
+            return asked;
+        }
+
         // A path inside the project is kept relative to it: the scene then goes with the project.
         private static string Kept(string chosen)
         {
@@ -283,39 +301,54 @@ namespace RootView.EditorTools
             return chosen.StartsWith(project, System.StringComparison.Ordinal) ? chosen.Substring(project.Length) : chosen;
         }
 
-        /// <summary>The display's moves: show the file as it is, run the reconstruction, show a reconstruction made before; and how the last one went.</summary>
+        /// <summary>
+        /// The display's moves: show the file as it is, run the reconstruction (its steps, or its command), show a
+        /// reconstruction made before; under them the experiment's steps, a row each (<see cref="DrawStepList(EventDisplay)"/>);
+        /// then what runs, with Stop, or how the last one went.
+        /// </summary>
         internal static void DrawMoves(EventDisplay display)
         {
             string missing = display.Missing();
-            bool busy = EventDisplayRun.Running || FireRun.Running || PodioTools.Reading || Geant4Tools.Running;
+            string busy = EventDisplayRun.BusyWith();
+            Pipeline plan = PlanOf(display, out string planProblem);
+            bool steps = display.Steps != null;
             string output = display.ReconstructionOutput;
-            EventDisplayCommand asked = missing == null ? display.Reconstruction(output) : null;
-            bool reconstructs = asked?.Line != null;
+            EventDisplayCommand asked = !steps && missing == null ? display.Reconstruction(output) : null;
+            bool reconstructs = steps ? plan != null && plan.Cannot == null && plan.Running.Count > 0 : asked?.Line != null;
+            // what Read file reads: for a display with steps, the file they read first, which a step may make
+            string show = steps ? plan?.Value("input") ?? string.Empty : display.EventFile ?? string.Empty;
+            bool showThere = !steps || (show.Length > 0 && File.Exists(ExperimentScene.Absolute(show)));
             bool made = File.Exists(output);
             EditorGUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
                 // the three share the row's width, however narrow: none asks for more than its share
-                using (new EditorGUI.DisabledScope(busy || missing != null))
+                using (new EditorGUI.DisabledScope(busy != null || missing != null || !showThere))
                 {
-                    if (GUILayout.Button(new GUIContent("Read file", missing ?? $"Reads {display.Events} events of {Path.GetFileName(display.EventFile ?? string.Empty)} as they are, in place of the events kept."), GUILayout.MinWidth(0)))
+                    string tip = busy ?? missing ?? (showThere ? $"Reads {display.Events} events of {Path.GetFileName(show)} as they are, in place of the events kept." : MadeFirst(plan, show));
+                    if (GUILayout.Button(new GUIContent("Read file", tip), GUILayout.MinWidth(0)))
                     {
                         TopLine.Clear();
                         EventDisplayRun.Show(display);
                     }
                 }
-                using (new EditorGUI.DisabledScope(busy || !reconstructs))
+                using (new EditorGUI.DisabledScope(busy != null || missing != null || !reconstructs))
                 {
-                    string tip = missing ?? (reconstructs ? $"Runs the command above in your login shell, then shows what it wrote ({output}) with the generation and the simulation it was made from." : asked?.Problem ?? display.NoReconstruction);
+                    string tip = busy ?? missing ?? (steps
+                        ? planProblem ?? plan?.Cannot ?? (reconstructs ? ReconstructSaid(plan) : "Nothing runs here.")
+                        : reconstructs ? $"Runs the command above in your login shell, then shows what it wrote ({output}) with the generation and the simulation it was made from." : asked?.Problem ?? display.NoReconstruction);
                     if (GUILayout.Button(new GUIContent("Reconstruct", tip), GUILayout.MinWidth(0)))
                     {
                         TopLine.Clear();
                         EventDisplayRun.Reconstruct(display);
+                        GUIUtility.ExitGUI();
                     }
                 }
-                using (new EditorGUI.DisabledScope(busy || !made))
+                using (new EditorGUI.DisabledScope(busy != null || !made))
                 {
-                    if (GUILayout.Button(new GUIContent("Read result", made ? "Reads the reconstruction made before, with the generation and the simulation it was made from: " + output : "No reconstruction has been made yet."), GUILayout.MinWidth(0)))
+                    string tip = busy ?? (made ? "Reads the reconstruction made before, with the generation and the simulation it was made from: " + output
+                        : steps ? $"Nothing reconstructed yet: Reconstruct writes {Path.GetFileName(output)}." : "No reconstruction has been made yet.");
+                    if (GUILayout.Button(new GUIContent("Read result", tip), GUILayout.MinWidth(0)))
                     {
                         TopLine.Clear();
                         EventDisplayRun.ShowReconstruction(display);
@@ -323,13 +356,20 @@ namespace RootView.EditorTools
                 }
             }
             if (missing != null) PanelStyle.Warning(missing);
+            if (plan != null && plan.Steps.Count > 0) DrawStepList(display, plan);
             if (EventDisplayRun.Running)
             {
+                bool step = EventDisplayRun.RunningStep != null;
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     Rect bar = EditorGUILayout.GetControlRect(false, 18f);
-                    EditorGUI.ProgressBar(bar, (float)(EventDisplayRun.RunningFor % 4.0 / 4.0), $"{EventDisplayRun.Status} {EventDisplayRun.RunningFor:F0} s");
-                    if (PanelStyle.RowButton("Stop", "Stops the command; the events shown stay as they are.")) EventDisplayRun.Stop();
+                    string now = step ? EventDisplayRun.RunningSaid : $"{EventDisplayRun.Status} {EventDisplayRun.RunningFor:F0} s";
+                    EditorGUI.ProgressBar(bar, (float)(EventDisplayRun.RunningFor % 4.0 / 4.0), PanelStyle.CutAtEnd(now, EditorStyles.label, Mathf.Max(0f, bar.width - 10f)));
+                    if (PanelStyle.RowButton("Stop", step ? "Stops the step running: the steps after it are not run, and the events shown stay as they are." : "Stops the command; the events shown stay as they are."))
+                    {
+                        EventDisplayRun.Stop();
+                        GUIUtility.ExitGUI();
+                    }
                 }
             }
             else if (!string.IsNullOrEmpty(EventDisplayRun.Status))
@@ -337,6 +377,35 @@ namespace RootView.EditorTools
                 if (EventDisplayRun.LastFailed) PanelStyle.Warning(EventDisplayRun.Status, EventDisplayRun.StatusMore);
                 else PanelStyle.Note(EventDisplayRun.Status, EventDisplayRun.StatusMore);
             }
+        }
+
+        // Why Read file waits: the step that makes the file it reads, run first ("Simulate makes it first: Reconstruct, or ▸ on
+        // Simulate."), or the file not there.
+        private static string MadeFirst(Pipeline plan, string show)
+        {
+            if (plan != null)
+                foreach (PlannedStep step in plan.Steps)
+                    if (step.On && step.Here && step.Writes.ContainsKey("input"))
+                        return $"{step.Step.Title} makes it first: Reconstruct, or ▸ on {step.Step.Title}.";
+            return show.Length > 0 ? $"{Path.GetFileName(show)} is not there." : "No file of events to read.";
+        }
+
+        // What Reconstruct does with a display's steps: "Runs Merge then Reconstruct in your login shell, then reads
+        // pions.reconstructed.root. Segment runs on the cluster."
+        private static string ReconstructSaid(Pipeline plan)
+        {
+            var titles = new List<string>();
+            bool reads = false;
+            foreach (PlannedStep step in plan.Running)
+            {
+                titles.Add(step.Step.Title);
+                reads |= step.Writes.ContainsKey("output");
+            }
+            string said = $"Runs {string.Join(" then ", titles)} " + (plan.RunIn.Length > 0 ? "through Run in" : "in your login shell")
+                          + (reads ? $", then reads {Path.GetFileName(plan.Value("output"))}." : ".");
+            foreach (PlannedStep step in plan.Steps)
+                if (step.Step.Place == StepPlace.Elsewhere) said += $" {step.Step.Title} runs {step.Step.Elsewhere ?? "elsewhere"}.";
+            return said;
         }
 
         /// <summary>What the last command wrote, folded.</summary>

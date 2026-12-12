@@ -1,0 +1,595 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using RootView.EditorTools;
+using RootView.Physics;
+using RootView.Rendering;
+using UnityEngine;
+
+namespace EIC.Tests
+{
+    /// <summary>
+    /// The EIC's pipeline: its steps read as its chain (npsim, timeframe_builder, EICrecon, then the GNN event builder on
+    /// the cluster), each on as the files chosen say; Merge and Reconstruct joined, the EIC's command of before; a fired
+    /// event simulated from its generation, then merged and reconstructed; the files made where they were made before; the
+    /// shipped setups with the EIC's steps; the Docker line only suggested, never pulled, with ROOT's Python set up; the
+    /// EIC's programs registered with the toolchain; what a failure says; a setup's script running the steps as RootView
+    /// does. Most of it is planned from a declaration built here as the display builds it, so that it runs without a scene.
+    /// </summary>
+    public sealed class EICPipelineTests
+    {
+        private string temporary;
+        private Func<string, (string RunIn, string SetUp)> runnerOf;
+
+        // The runner the user keeps on this computer is theirs: the display's plans here run in the login shell.
+        [SetUp]
+        public void KeepRunner()
+        {
+            runnerOf = Pipeline.RunnerOf;
+            Pipeline.RunnerOf = null;
+        }
+
+        [TearDown]
+        public void PutBack()
+        {
+            Pipeline.RunnerOf = runnerOf;
+            if (temporary != null && Directory.Exists(temporary)) Directory.Delete(temporary, true);
+            temporary = null;
+        }
+
+        private const string Project = "/Users/someone/My Project";
+        private const string Simulation = Project + "/var/data/sim/pions.edm4hep.root";
+        private const string Noise = Project + "/var/data/sim/noise.edm4hep.root";
+
+        // What the EIC's display gives Plan (EventDisplay.Declaration), built here from its settings: the table's rows before
+        // the steps' own (the files' full paths, the settings as the fields hold them), the files chosen, the EIC's endings.
+        private static PipelineDeclaration Declared(string project, string simulation, string noise = "", string generation = "", string segmented = "",
+            int events = 3, int noiseEvents = 4, double frame = 200, int seed = 1, string detectorConfig = "", string simulationOptions = "", string parameters = "")
+        {
+            string name = Path.GetFileName(simulation ?? string.Empty);
+            foreach (string ending in new[] { ".edm4hep.root", ".root" })
+                if (name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) { name = name.Substring(0, name.Length - ending.Length); break; }
+            if (name.Length == 0) name = "events";
+            bool withNoise = !string.IsNullOrEmpty(noise);
+            CommandVariable Setting(string placeholder, string field, string label, string value, VariableType type, bool usedWithNoise = false) => new CommandVariable
+            {
+                Name = placeholder, Field = field, Label = label, Value = value, Kind = CommandVariableKind.Setting, Type = type,
+                AsWritten = type == VariableType.ShellText, Used = !usedWithNoise || withNoise, From = label,
+            };
+            var rows = new List<CommandVariable>
+            {
+                CommandVariable.Computed("input", simulation, "The event file the reconstruction reads, chosen in Files above: its full path."),
+                CommandVariable.Computed("output", Path.Combine(project, "var", "data", "reconstruction", name + ".reconstructed.root"), "Where the reconstruction is written, as a full path: Read result reads it."),
+                CommandVariable.Computed("events", events.ToString(CultureInfo.InvariantCulture), "How many events are read.", VariableType.Count),
+                CommandVariable.Computed("project", project, "The project's folder.", VariableType.Folder),
+                CommandVariable.Computed("noise", noise, "The Noise file, chosen in Files above: its full path."),
+                CommandVariable.Computed("generation", generation, "The Generation file, chosen in Files above: its full path."),
+                CommandVariable.Computed("segmented", segmented, "The Segmented file, chosen in Files above: its full path."),
+                Setting("noise_events", "NoiseEvents", "Noise events", noiseEvents.ToString(CultureInfo.InvariantCulture), VariableType.Count, true),
+                Setting("frame", "Frame", "Frame (ns)", frame.ToString("R", CultureInfo.InvariantCulture), VariableType.Number, true),
+                Setting("seed", "Seed", "Seed", seed.ToString(CultureInfo.InvariantCulture), VariableType.Count, true),
+                Setting("detector_config", "DetectorConfig", "Detector config", detectorConfig, VariableType.Word),
+                Setting("simulation_options", "SimulationOptions", "Simulation options", simulationOptions, VariableType.ShellText),
+                Setting("parameters", "Parameters", "Parameters", parameters, VariableType.ShellText),
+            };
+            var chosen = new List<string>();
+            if (!string.IsNullOrEmpty(simulation)) chosen.Add("input");
+            if (withNoise) chosen.Add("noise");
+            if (!string.IsNullOrEmpty(generation)) chosen.Add("generation");
+            if (!string.IsNullOrEmpty(segmented)) chosen.Add("segmented");
+            return new PipelineDeclaration
+            {
+                Experiment = "EIC",
+                Project = project,
+                Steps = EICEventDisplay.StepsOf(detectorConfig, !string.IsNullOrWhiteSpace(simulationOptions), !string.IsNullOrWhiteSpace(parameters)),
+                Variables = rows,
+                Kept = new List<StepKept>(),
+                Chosen = chosen,
+                Endings = EICEventDisplay.Endings,
+                Events = events,
+                RunIn = string.Empty,
+                SetUp = string.Empty,
+            };
+        }
+
+        // A project of the test's own, a space in its path, with a simulation and a noise to read. Its folder is named as the
+        // shell's pwd -P names it (the computer's temporary folder can be reached through a link), so that a path a script
+        // works out from its own place is the same as RootView's.
+        private string TemporaryProject()
+        {
+            temporary = Path.Combine(Path.GetTempPath(), "EIC pipeline " + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(temporary);
+            if (File.Exists("/bin/sh"))
+            {
+                string physical = RunIn("/bin/sh", "cd " + CommandTemplate.Quote(temporary) + " && pwd -P").Trim();
+                if (physical.Length > 0 && Directory.Exists(physical)) temporary = physical;
+            }
+            string project = Path.Combine(temporary, "My Project");
+            string sim = Path.Combine(project, "var", "data", "sim");
+            Directory.CreateDirectory(sim);
+            File.WriteAllText(Path.Combine(sim, "pions.edm4hep.root"), "a simulation");
+            File.WriteAllText(Path.Combine(sim, "noise.edm4hep.root"), "a noise");
+            return project;
+        }
+
+        private static string[] Ids(IEnumerable<PipelineStep> steps) => steps.Select(step => step.Id).ToArray();
+
+        private static string[] Ids(IEnumerable<PlannedStep> steps) => steps.Select(step => step.Step.Id).ToArray();
+
+        [Test]
+        public void TheEICsStepsReadAsItsChain()
+        {
+            IReadOnlyList<PipelineStep> steps = EICEventDisplay.StepsOf(string.Empty, false, false);
+            Assert.That(Ids(steps), Is.EqualTo(new[] { "simulate", "merge", "reconstruct", "segment" }));
+            Assert.That(steps.Select(step => step.Title), Is.EqualTo(new[] { "Simulate", "Merge", "Reconstruct", "Segment" }));
+            Assert.That(steps.Select(step => step.Program), Is.EqualTo(new[] { "npsim", "timeframe_builder", "eicrecon", null }), "the GNN's line is not known here");
+            PipelineStep simulate = steps[0], merge = steps[1], reconstruct = steps[2], segment = steps[3];
+
+            // what each reads and writes, and the ending its file takes after the run's name
+            Assert.That(steps.Select(step => string.Join(" ", step.Reads) + " -> " + string.Join(" ", step.Writes.Select(file => file.Key + file.Value))), Is.EqualTo(new[]
+            {
+                "generation -> input.simulated.edm4hep.root",
+                "input noise -> merged.reconstructed.merged.edm4hep.root",
+                "merged -> output.reconstructed.root",
+                "merged -> segmented.segmented.edm4eic.root",
+            }));
+
+            // generation → simulation → reconstruction: only npsim is the experiment's simulation
+            Assert.That(steps.Select(step => (step.Takes, step.Makes)), Is.EqualTo(new[]
+            {
+                (Stage.Generator, Stage.Simulation), (Stage.Simulation, Stage.Simulation), (Stage.Simulation, Stage.Reconstruction), (Stage.Simulation, Stage.Reconstruction),
+            }));
+            Assert.That(steps.Select(step => step.Simulates), Is.EqualTo(new[] { true, false, false, false }));
+
+            // Merge and Reconstruct were the EIC's one command; Reconstruct is the pipeline's point
+            Assert.That(steps.Select(step => step.InCommand), Is.EqualTo(new[] { false, true, true, false }));
+            Assert.That(steps.Select(step => step.CanSwitch), Is.EqualTo(new[] { true, true, false, true }));
+            Assert.That(simulate.OnlyWith, Is.EqualTo(new[] { "generation" }));
+            Assert.That(simulate.OffWhy, Does.StartWith("No Generation file"));
+            Assert.That(merge.OnlyWith, Is.EqualTo(new[] { "noise", "noise_events" }));
+            Assert.That(merge.OffGives.ToArray(), Is.EqualTo(new[] { Pair("merged", "input") }), "off, EICrecon reads the simulation itself");
+            Assert.That(merge.OffWhy, Does.StartWith("No noise"));
+            Assert.That(reconstruct.OnlyWith, Is.Empty);
+            Assert.That((simulate.TimeoutSeconds, merge.TimeoutSeconds, reconstruct.TimeoutSeconds), Is.EqualTo((6 * 3600, 3600, 3600)), "npsim is slow under emulation");
+
+            // Segment runs on the cluster, and has no line yet: it says what one must do
+            Assert.That(steps.Take(3).Select(step => step.Place), Is.All.EqualTo(StepPlace.Here));
+            Assert.That((segment.Place, segment.Elsewhere, segment.Line), Is.EqualTo((StepPlace.Elsewhere, "on the cluster", (string)null)));
+            Assert.That(segment.LineHint, Does.Contain("{merged}").And.Contain("{segmented}"));
+
+            // each line runs its program, and names only the table's variables
+            var names = new[] { "input", "output", "events", "project", "noise", "generation", "segmented", "merged", "noise_events", "frame", "seed", "detector_config", "simulation_options", "parameters" };
+            foreach (bool configured in new[] { false, true })
+                foreach (bool options in new[] { false, true })
+                    foreach (PipelineStep step in EICEventDisplay.StepsOf(configured ? "epic_craterlake" : string.Empty, options, options).Take(3))
+                    {
+                        Assert.That(Pipeline.ProgramOf(step.Line), Is.EqualTo(step.Program), step.Id);
+                        Assert.That(CommandTemplate.Used(step.Line), Is.SubsetOf(names), step.Id);
+                        Assert.That(step.Line, Does.Not.Contain("&&"), step.Id + ": one program a step");
+                    }
+
+            // a run is named after its file, whichever of the EIC's formats it is
+            Assert.That(new[] { "pions.edm4hep.root", "majestic.hepmc3.tree.root", "gen.hepmc3", "gen.hepmc3.gz", "chk_prod11rp_disp_o.edm4eic.root", "plain.root" }
+                .Select(file => Pipeline.NameOf("/data/" + file, EICEventDisplay.Endings)), Is.EqualTo(new[] { "pions", "majestic", "gen", "gen", "chk_prod11rp_disp_o", "plain" }));
+        }
+
+        private static KeyValuePair<string, string> Pair(string key, string value) => new KeyValuePair<string, string>(key, value);
+
+        [Test]
+        public void MergeAndReconstructJoinedAreTheEICsCommandOfBefore()
+        {
+            string kept = EICEventDisplay.KeptCollections;
+            const string Merge = "timeframe_builder \\\n  -n {events} \\\n  -d {frame} \\\n  --random-seed {seed} \\\n"
+                + "  --source:signal:input_files {input} \\\n  --source:signal:static_events true \\\n  --source:signal:events_per_frame 1 \\\n"
+                + "  --source:noise:input_files {noise} \\\n  --source:noise:static_events true \\\n  --source:noise:events_per_frame {noise_events} \\\n"
+                + "  --source:noise:repeat_on_eof true \\\n  --source:noise:status_offset 1000 \\\n  -o {merged}";
+            string Reconstruct(string read) => "eicrecon \\\n  -Ppodio:output_file={output} \\\n  -Pjana:nevents={events} \\\n  " + kept + " \\\n  " + read;
+            Func<string, bool> withNoise = name => name == "noise" || name == "noise_events";
+            Func<string, bool> without = name => name == "noise_events";
+
+            IReadOnlyList<PipelineStep> steps = EICEventDisplay.StepsOf(string.Empty, false, false);
+            Assert.That(Pipeline.CommandOf(steps, withNoise), Is.EqualTo(Merge + " && \\\n" + Reconstruct("{merged}")), "with noise, as the EIC's command was");
+            Assert.That(Pipeline.CommandOf(steps, without), Is.EqualTo(Reconstruct("{input}")), "without: Merge off passes the simulation on");
+            Assert.That(Pipeline.CommandOf(steps, name => name == "generation"), Is.EqualTo(Reconstruct("{input}")), "Simulate is not part of the command");
+
+            // a detector configuration, npsim's options and EICrecon's parameters: EICrecon's line takes the two of its own
+            steps = EICEventDisplay.StepsOf("epic_craterlake", true, true);
+            Assert.That(Pipeline.CommandOf(steps, withNoise), Is.EqualTo(Merge + " && \\\nDETECTOR_CONFIG={detector_config} " + Reconstruct("{parameters} \\\n  {merged}")));
+            Assert.That(steps[0].Line, Is.EqualTo("npsim \\\n  --compactFile \"${DETECTOR_PATH}/{detector_config}.xml\" \\\n  --inputFiles {generation} \\\n"
+                + "  --outputFile {input} \\\n  --numberOfEvents {events} \\\n  {simulation_options}"));
+            Assert.That(EICEventDisplay.StepsOf(string.Empty, false, false)[0].Line, Does.Contain("--compactFile \"${DETECTOR_PATH}/${DETECTOR_CONFIG}.xml\" \\\n"),
+                "the shell's configuration, as EICrecon takes it");
+        }
+
+        [Test]
+        public void SimulateIsOnWithAGenerationFileAndUsesTheDetectorConfig()
+        {
+            string project = TemporaryProject();
+            string simulation = Path.Combine(project, "var", "data", "sim", "pions.edm4hep.root");
+            string noise = Path.Combine(project, "var", "data", "sim", "noise.edm4hep.root");
+            string folder = Path.Combine(project, "var", "data", "reconstruction");
+
+            // without a Generation file, Simulate is off and says why: the Simulation chosen is read as it is
+            Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise));
+            PlannedStep simulate = plan["simulate"];
+            Assert.That((simulate.On, simulate.Here), Is.EqualTo((false, false)));
+            Assert.That(simulate.Off, Is.EqualTo(simulate.Step.OffWhy));
+            Assert.That(plan.Value("input"), Is.EqualTo(simulation));
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "merge", "reconstruct" }));
+            Assert.That(plan.Simulator, Is.Null);
+
+            // with one, npsim simulates it first, into a simulation of the run's own the later steps read: the one chosen stays as it is
+            string generation = Path.Combine(project, "var", "data", "gen", "majestic.hepmc3.tree.root");
+            plan = Pipeline.Plan(Declared(project, simulation, noise, generation: generation));
+            simulate = plan["simulate"];
+            Assert.That((simulate.On, simulate.Here, simulate.Off), Is.EqualTo((true, true, (string)null)));
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "simulate", "merge", "reconstruct" }));
+            Assert.That(plan.Simulator, Is.SameAs(simulate));
+            Assert.That(plan.Name, Is.EqualTo("majestic"), "named after the generation, its first file");
+            string made = Path.Combine(folder, "majestic.simulated.edm4hep.root");
+            Assert.That((plan.Value("input"), simulate.Writes["input"], plan["merge"].Reads["input"]), Is.EqualTo((made, made, made)));
+            Assert.That(simulate.Reads["generation"], Is.EqualTo(generation));
+            Assert.That(File.Exists(simulation), Is.True);
+            string line = simulate.Command.Line;
+            Assert.That(simulate.Command.Problem, Is.Null);
+            Assert.That(line, Does.StartWith("npsim \\\n  --compactFile \"${DETECTOR_PATH}/${DETECTOR_CONFIG}.xml\" \\\n"), "the shell's configuration");
+            Assert.That(line, Does.Contain("\\\n  --inputFiles " + CommandTemplate.Quote(generation) + " \\\n").And.Contain("\\\n  --outputFile " + CommandTemplate.Quote(made) + " \\\n"));
+            Assert.That(line, Does.EndWith("\\\n  --numberOfEvents 3"));
+            Assert.That(simulate.Step.TimeoutSeconds, Is.EqualTo(6 * 3600));
+
+            // a detector configuration: npsim simulates in the one EICrecon reconstructs in; npsim's own options as written
+            plan = Pipeline.Plan(Declared(project, simulation, noise, generation: generation, detectorConfig: "epic_craterlake_10x100", simulationOptions: "--random.seed 3 --part.userParticleHandler=''"));
+            line = plan["simulate"].Command.Line;
+            Assert.That(line, Does.Contain("--compactFile \"${DETECTOR_PATH}/epic_craterlake_10x100.xml\" \\\n"));
+            Assert.That(line, Does.EndWith("\\\n  --numberOfEvents 3 \\\n  --random.seed 3 --part.userParticleHandler=''"));
+            Assert.That(plan["reconstruct"].Command.Line, Does.StartWith("DETECTOR_CONFIG=epic_craterlake_10x100 eicrecon \\\n"));
+            CommandVariable config = plan.Variables.First(one => one.Name == "detector_config");
+            Assert.That(config.UsedBy, Is.EqualTo(new[] { "simulate", "reconstruct" }));
+            CommandVariable options = plan.Variables.First(one => one.Name == "simulation_options");
+            Assert.That(options.UsedBy, Is.EqualTo(new[] { "simulate" }));
+            Assert.That(options.Used, Is.True);
+
+            // npsim's options while Simulate is off: not used, and said so
+            plan = Pipeline.Plan(Declared(project, simulation, noise, simulationOptions: "--random.seed 3"));
+            options = plan.Variables.First(one => one.Name == "simulation_options");
+            Assert.That(options.Used, Is.False, "Simulate is off");
+        }
+
+        [Test]
+        public void AFiredEventIsSimulatedFromItsGenerationThenMergedAndReconstructed()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string project = TemporaryProject();
+            string simulation = Path.Combine(project, "var", "data", "sim", "pions.edm4hep.root");
+            string noise = Path.Combine(project, "var", "data", "sim", "noise.edm4hep.root");
+            string folder = Path.Combine(project, "var", "cache", "reconstruction");
+            string generation = Path.Combine(folder, "fired-13.generation.edm4hep.root");
+
+            // as the Player's Reconstruct asks for it: its generation given, one event, the steps elsewhere left out
+            var fired = new PipelineRun { Folder = folder, Name = "fired-13", Events = 1, HereOnly = true };
+            fired.Given["generation"] = generation;
+            Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise, segmented: string.Empty, detectorConfig: "epic_craterlake"), fired);
+            Assert.That(plan.Cannot, Is.Null, "its generation given counts as there; the noise is there");
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "simulate", "merge", "reconstruct" }));
+            Assert.That((plan["segment"].Here, plan["segment"].Off), Is.EqualTo((false, "Left out: an event's steps run here only.")));
+            Assert.That(plan.Records, Is.EqualTo(Path.Combine(folder, "fired-13.pipeline")));
+            string simulated = Path.Combine(folder, "fired-13.simulated.edm4hep.root");
+            string merged = Path.Combine(folder, "fired-13.reconstructed.merged.edm4hep.root");
+            string output = Path.Combine(folder, "fired-13.reconstructed.root");
+            Assert.That((plan.Value("input"), plan.Value("merged"), plan.Value("output"), plan.Value("events")), Is.EqualTo((simulated, merged, output, "1")));
+            Assert.That(File.Exists(simulation), Is.True, "the Simulation chosen is never written");
+
+            // the three lines, joined, through each shell: each program gets its words
+            EventDisplayCommand joined = plan.Command();
+            Assert.That(joined.Problem, Is.Null);
+            const string Programs = "npsim() { printf 'npsim'; printf '|%s' \"$@\"; printf '\\n'; }\n"
+                + "timeframe_builder() { printf 'timeframe_builder'; printf '|%s' \"$@\"; printf '\\n'; }\n"
+                + "eicrecon() { printf 'eicrecon %s' \"$DETECTOR_CONFIG\"; printf '|%s' \"$@\"; printf '\\n'; }\n"
+                + "DETECTOR_PATH=/opt/detector\n";
+            string expected = "npsim|--compactFile|/opt/detector/epic_craterlake.xml|--inputFiles|" + generation + "|--outputFile|" + simulated + "|--numberOfEvents|1\n"
+                + "timeframe_builder|-n|1|-d|200|--random-seed|1|--source:signal:input_files|" + simulated
+                + "|--source:signal:static_events|true|--source:signal:events_per_frame|1|--source:noise:input_files|" + noise
+                + "|--source:noise:static_events|true|--source:noise:events_per_frame|4|--source:noise:repeat_on_eof|true|--source:noise:status_offset|1000|-o|" + merged + "\n"
+                + "eicrecon epic_craterlake|-Ppodio:output_file=" + output + "|-Pjana:nevents=1|" + EICEventDisplay.KeptCollections + "|" + merged + "\n";
+            foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/bin/zsh" })
+            {
+                if (!File.Exists(shell)) continue;
+                Assert.That(RunIn(shell, Programs + joined.Line), Is.EqualTo(expected), shell);
+                // and each step alone, as the runner runs them
+                Assert.That(string.Concat(plan.Running.Select(step => RunIn(shell, Programs + step.Command.Line))), Is.EqualTo(expected), shell + ": step by step");
+            }
+
+            // without noise, Merge is off: EICrecon reads npsim's simulation itself
+            plan = Pipeline.Plan(Declared(project, simulation, string.Empty), fired);
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "simulate", "reconstruct" }));
+            Assert.That(plan["reconstruct"].Reads.Values, Is.EqualTo(new[] { simulated }));
+            Assert.That(plan["reconstruct"].Command.Line, Does.EndWith("\\\n  " + CommandTemplate.Quote(simulated)));
+        }
+
+        [Test]
+        public void TheMadeFilesKeepTheirPathsOfBefore()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                display.NoiseFile = Noise;
+                string folder = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? string.Empty, "var", "data", "reconstruction");
+                Pipeline plan = display.PlanFor();
+                Assert.That(plan.Name, Is.EqualTo("pions"), "named after the event file, as before");
+                Assert.That(plan.Value("output"), Is.EqualTo(Path.Combine(folder, "pions.reconstructed.root")));
+                Assert.That(display.ReconstructionOutput, Is.EqualTo(plan.Value("output")), "what Read result reads");
+                Assert.That(plan.Value("merged"), Is.EqualTo(Path.Combine(folder, "pions.reconstructed.merged.edm4hep.root")), "beside the reconstruction, as before");
+                Assert.That(plan.Records, Is.EqualTo(Path.Combine(folder, "pions.pipeline")));
+                EventDisplayCommand asked = display.Reconstruction(display.ReconstructionOutput);
+                Assert.That(asked.Line, Does.Contain("\\\n  -o " + CommandTemplate.Quote(plan.Value("merged")) + " && \\\neicrecon \\\n"));
+                Assert.That(asked.Output, Is.EqualTo(display.ReconstructionOutput));
+
+                // the files made before records were kept are the same files
+                display.NoiseFile = string.Empty;
+                plan = display.PlanFor();
+                Assert.That(plan.Value("output"), Is.EqualTo(Path.Combine(folder, "pions.reconstructed.root")));
+                Assert.That(plan.Value("merged"), Is.EqualTo(plan.Value("input")), "no noise: EICrecon reads the simulation");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
+        public void WhatTheDisplayGivesPlanIsWhatTheseTestsPlan()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                display.NoiseFile = Noise;
+                display.GenerationFile = Project + "/var/data/gen/majestic.hepmc3";
+                display.DetectorConfig = "epic_craterlake";
+                display.Parameters = "-Pjana:debug_plugin_loading=1";
+                PipelineDeclaration given = display.Declaration();
+                PipelineDeclaration built = Declared(given.Project, Simulation, Noise, generation: display.GenerationFile, events: display.Events, detectorConfig: "epic_craterlake", parameters: "-Pjana:debug_plugin_loading=1");
+                Assert.That(given.Variables.Select(Said), Is.EqualTo(built.Variables.Select(Said)), "the rows, in their order");
+                Assert.That(given.Chosen, Is.EquivalentTo(built.Chosen));
+                Assert.That(given.Endings, Is.EqualTo(EICEventDisplay.Endings));
+                Assert.That(Ids(given.Steps), Is.EqualTo(Ids(built.Steps)));
+                Assert.That(given.Steps.Select(step => step.Line), Is.EqualTo(built.Steps.Select(step => step.Line)));
+                Assert.That((given.YourCommand, given.Kept.Count, given.Events), Is.EqualTo(((string)null, 0, built.Events)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
+        }
+
+        private static string Said(CommandVariable one) => $"{one.Name} {one.Kind} {one.Type} {one.AsWritten} {one.Used} {one.Field} '{one.Value}'";
+
+        [Test]
+        public void TheShippedSetupsComeBackWithTheEICsSteps()
+        {
+            string folder = Path.Combine(Application.dataPath, "EIC", "Setups");
+            foreach (string name in new[] { "pions with noise", "majestic collision" })
+            {
+                string file = Path.Combine(folder, name + ".setup.json");
+                string before = File.ReadAllText(file);
+                var said = (JObject)JObject.Parse(before)["reconstruction"];
+                EICEventDisplay display = Make(out GameObject holder);
+                try
+                {
+                    EventDisplaySetup.ApplyTo(display, said);
+                    Assert.That(display.StepsKept, Is.Empty, name + ": saved before steps, it has the EIC's");
+                    Assert.That(display.CommandIsDefault, Is.True, name);
+                    var now = new JObject { ["reconstruction"] = JObject.Parse(JsonUtility.ToJson(display)) };
+                    Assert.That(EventDisplaySetup.Differs(new JObject { ["reconstruction"] = said }, now, null, display.GetType(), display.DefaultCommand, display.FormerDefaultCommands, display.Steps),
+                        Is.False, name + ": not changed by the steps, nor by the files and settings added since");
+
+                    bool noise = name == "pions with noise";
+                    Pipeline plan = display.PlanFor();
+                    Assert.That(Ids(plan.Steps), Is.EqualTo(new[] { "simulate", "merge", "reconstruct", "segment" }), name);
+                    Assert.That((plan["simulate"].On, plan["merge"].On, plan["reconstruct"].On, plan["segment"].Here), Is.EqualTo((false, noise, true, false)), name);
+                    Assert.That(Ids(plan.Running), Is.EqualTo(noise ? new[] { "merge", "reconstruct" } : new[] { "reconstruct" }), name);
+                    Assert.That(display.Command, Is.EqualTo(display.DefaultCommand), name);
+                    Assert.That(display.DefaultCommand, Does.StartWith(noise ? "timeframe_builder \\\n" : "eicrecon \\\n"), name);
+                    Assert.That(File.ReadAllText(file), Is.EqualTo(before), name + ": read only");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(holder);
+                }
+            }
+        }
+
+        [Test]
+        public void TheDockerLineIsOnlySuggestedNeverPulledAndSetsUpROOTsPython()
+        {
+            RunnerSuggestion local = EICEventDisplay.LocalImage;
+            Assert.That(local.RunIn, Does.StartWith("docker run --rm --init --pull never ").And.EndWith(" bash -lc {line}"));
+            Assert.That(local.RunIn, Does.Contain("-v \"{project}:{project}\""), "the project's folder, where it is on this computer");
+            Assert.That(local.RunIn, Does.Not.Contain(" -w ").And.Not.Contain("docker pull"), "each step goes to its own folder itself");
+            Assert.That(local.SetUp, Is.EqualTo("export PYTHONPATH=/opt/local/lib/root${PYTHONPATH:+:$PYTHONPATH}"));
+            Assert.That(local.Name, Does.Contain("never pulled"));
+            Assert.That(local.Note, Does.Contain("never pulled").And.Contain("ROOT's Python").And.Contain("--init"));
+
+            // nothing runs in it until the user picks it: their runner is empty at first, and the EIC's code never sets one
+            ToolchainSettings.SavedRunner first = new ToolchainSettings().RunnerOf("EIC");
+            Assert.That((first.RunIn, first.SetUp), Is.EqualTo((string.Empty, string.Empty)), "the login shell, nothing around the lines");
+            foreach (string source in Directory.GetFiles(EICFolder(), "*.cs", SearchOption.AllDirectories))
+            {
+                if (source.EndsWith("Tests.cs", StringComparison.Ordinal)) continue;
+                string text = File.ReadAllText(source);
+                Assert.That(text, Does.Not.Contain("SetRunner(").And.Not.Contain("KeepRunner(").And.Not.Contain("RunnerOf ="), source);
+            }
+
+            // as the runner wraps a step's line in it: the container gets the line as one word, after Set up, in the step's folder
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string records = Project + "/var/data/reconstruction/pions.pipeline";
+            string wrapped = Pipeline.Wrap("npsim --help", records, local.SetUp, local.RunIn, new Dictionary<string, string> { ["project"] = Project }, out string problem);
+            Assert.That(problem, Is.Null);
+            const string Docker = "docker() { for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }\n";
+            string expected = "[run]\n[--rm]\n[--init]\n[--pull]\n[never]\n[--platform]\n[linux/amd64]\n[-v]\n[" + Project + ":" + Project + "]\n"
+                + "[eic-shell-container:latest]\n[bash]\n[-lc]\n"
+                + "[set -e\nexport PYTHONPATH=/opt/local/lib/root${PYTHONPATH:+:$PYTHONPATH}\nset +e\ncd '" + records + "' && npsim --help]\n";
+            foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/bin/zsh" })
+                if (File.Exists(shell)) Assert.That(RunIn(shell, Docker + wrapped), Is.EqualTo(expected), shell);
+        }
+
+        // The EIC's sources: around this file as it was compiled, else in the project's Assets.
+        private static string EICFolder([CallerFilePath] string path = "")
+        {
+            string folder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)));
+            return folder != null && File.Exists(Path.Combine(folder, "EICEventDisplay.cs")) ? folder : Path.Combine(Application.dataPath, "EIC");
+        }
+
+        [Test]
+        public void TheEICRegistersItsProgramsWithTheToolchain()
+        {
+            Assert.That(EICTools.Programs.Select(program => program.Key), Is.EqualTo(new[] { "eicrecon", "npsim", "ddsim", "timeframe_builder" }));
+            foreach (ToolSpec program in EICTools.Programs)
+            {
+                Assert.That((program.Executable, program.Owner), Is.EqualTo((program.Key, "EIC")), program.Key);
+                Assert.That(program.Purpose, Is.Not.Empty, program.Key);
+            }
+            // every program a step runs is one of them
+            foreach (PipelineStep step in EICEventDisplay.StepsOf(string.Empty, false, false))
+                if (step.Program != null) Assert.That(EICTools.Programs.Select(program => program.Key), Does.Contain(step.Program), step.Id);
+
+            // registered as the editor loaded, under the EIC's name, the package's own rows left as they are
+            foreach (ToolSpec program in EICTools.Programs)
+            {
+                ToolSpec registered = Toolchain.Registered.FirstOrDefault(spec => spec.Key == program.Key);
+                Assert.That(registered, Is.Not.Null, program.Key + ": registered as the editor loaded");
+                Assert.That((registered.Executable, registered.Owner, registered.Purpose), Is.EqualTo((program.Executable, "EIC", program.Purpose)), program.Key);
+            }
+        }
+
+        [Test]
+        public void NpsimWithoutROOTsPythonSaysWhatToSetUp()
+        {
+            IReadOnlyList<PipelineStep> steps = EICEventDisplay.StepsOf(string.Empty, false, false);
+            PipelineStep simulate = steps[0], merge = steps[1], reconstruct = steps[2];
+            const string NoRoot = "Traceback (most recent call last):\n  File \"/opt/local/bin/npsim\", line 5, in <module>\n    import ROOT\nModuleNotFoundError: No module named 'ROOT'\n";
+            string said = EICEventDisplay.FailureSaid(simulate, 1, NoRoot);
+            Assert.That(said, Does.StartWith("npsim needs ROOT's Python").And.Contain("Set up"));
+            Assert.That(said, Does.EndWith(EICEventDisplay.LocalImage.SetUp), "the very line the local image's Set up holds");
+
+            // the other failures the EIC knows of
+            Assert.That(EICEventDisplay.FailureSaid(merge, 125, "Unable to find image 'eic-shell-container:latest' locally\ndocker: Error response from daemon: No such image: eic-shell-container:latest."),
+                Does.Contain("never pulls it"));
+            Assert.That(EICEventDisplay.FailureSaid(merge, 125, "docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"),
+                Does.StartWith("Docker is not running"));
+            Assert.That(EICEventDisplay.FailureSaid(simulate, 1, "DDSim INFO ...\nERROR: The compact file '/opt/detector/epic_nothing.xml' does not exist"),
+                Does.Contain("Detector config").And.Contain("DETECTOR_PATH"));
+            Assert.That(EICEventDisplay.FailureSaid(reconstruct, 127, "bash: line 1: eicrecon: command not found"), Does.Contain("Run in"));
+            Assert.That(EICEventDisplay.FailureSaid(reconstruct, 1, "reading geometry from epic.xml\n[ERROR] a collection was not found"), Is.Null,
+                "a line that does not name the description: nothing more to say");
+            Assert.That(EICEventDisplay.FailureSaid(null, 2, null), Is.Null);
+        }
+
+        [Test]
+        public void TheScriptOfASetupRunsTheStepsAsRootViewWould()
+        {
+            if (!File.Exists("/bin/bash")) Assert.Ignore("The script runs in bash.");
+            string project = TemporaryProject();
+            string simulation = Path.Combine(project, "var", "data", "sim", "pions.edm4hep.root");
+            string noise = Path.Combine(project, "var", "data", "sim", "noise.edm4hep.root");
+            Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise, parameters: "-Pjana:debug_plugin_loading=1 -Pname='a b'"));
+            Assert.That(plan.Cannot, Is.Null);
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "merge", "reconstruct" }));
+
+            // stand-ins for the EIC's programs: each says its words into a log, and writes the file it is asked to
+            string stubs = Path.Combine(temporary, "programs");
+            Directory.CreateDirectory(stubs);
+            const string Stub = "#!/bin/bash\n"
+                + "name=$(basename \"$0\")\n"
+                + "{ printf '%s' \"$name\"; for a in \"$@\"; do printf '|%s' \"$a\"; done; printf '\\n'; } >> \"$ARGV_LOG\"\n"
+                + "prev=\"\"\n"
+                + "for a in \"$@\"; do\n"
+                + "  case \"$prev\" in -o|--outputFile) echo \"made by $name\" > \"$a\";; esac\n"
+                + "  case \"$a\" in -Ppodio:output_file=*) echo \"made by $name\" > \"${a#-Ppodio:output_file=}\";; esac\n"
+                + "  prev=$a\n"
+                + "done\n";
+            foreach (string program in new[] { "npsim", "timeframe_builder", "eicrecon" })
+                File.WriteAllText(Path.Combine(stubs, program), Stub);
+            Assert.That(Run("/bin/chmod", null, null, "+x", Path.Combine(stubs, "npsim"), Path.Combine(stubs, "timeframe_builder"), Path.Combine(stubs, "eicrecon")).Exit, Is.Zero);
+
+            // the setup's script, beside the setup, as Write script… writes it
+            string script = PipelineScript.Write(plan, new PipelineScript.Options
+            {
+                Title = "pions with noise", ProjectFromScript = "../../..", Written = new DateTime(2026, 12, 12, 16, 0, 0, DateTimeKind.Utc),
+            });
+            string setups = Path.Combine(project, "Assets", "EIC", "Setups");
+            Directory.CreateDirectory(setups);
+            string file = Path.Combine(setups, PipelineScript.FileName("pions with noise"));
+            File.WriteAllText(file, script);
+
+            // run where the programs are, as on the cluster
+            string scriptLog = Path.Combine(temporary, "script.log");
+            (int exit, string said) = Run("/bin/bash", stubs, scriptLog, file);
+            Assert.That(exit, Is.Zero, said);
+
+            // RootView's lines, as its runner runs them
+            string rootViewLog = Path.Combine(temporary, "rootview.log");
+            Directory.CreateDirectory(plan.WorkingFolder);
+            foreach (PlannedStep step in plan.Running)
+            {
+                Assert.That(step.AsItRuns, Is.Not.Null, step.Step.Id);
+                (int code, string output) = Run("/bin/bash", stubs, rootViewLog, "-c", step.AsItRuns);
+                Assert.That(code, Is.Zero, step.Step.Id + ": " + output);
+            }
+            string ran = File.ReadAllText(rootViewLog);
+            Assert.That(ran.Split('\n').Count(one => one.Length > 0), Is.EqualTo(2), "timeframe_builder, then EICrecon");
+            Assert.That(File.ReadAllText(scriptLog), Is.EqualTo(ran), "the same programs, with the same words, in the same order");
+            Assert.That(ran, Does.Contain("|-Pjana:debug_plugin_loading=1|-Pname=a b|"), "the parameters as written");
+
+            // what the script kept of each step is read by RootView
+            foreach (PlannedStep step in plan.Running)
+            {
+                StepRecord record = StepRecord.Read(step.RecordFile);
+                Assert.That(record, Is.Not.Null, step.Step.Id);
+                Assert.That((record.Step, record.State, record.By, record.Line, record.Exit), Is.EqualTo((step.Step.Id, StepRecord.Done, "script", step.Fingerprint, (int?)0)), step.Step.Id);
+            }
+        }
+
+        // A program run to its end: its exit code and what it said (both streams), with the stand-ins first on PATH and their log.
+        private static (int Exit, string Said) Run(string program, string stubs, string log, params string[] arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(program) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            foreach (string argument in arguments) start.ArgumentList.Add(argument);
+            if (stubs != null) start.Environment["PATH"] = stubs + ":" + (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin");
+            if (log != null) start.Environment["ARGV_LOG"] = log;
+            using (var run = System.Diagnostics.Process.Start(start))
+            {
+                var error = run.StandardError.ReadToEndAsync();
+                string said = run.StandardOutput.ReadToEnd();
+                Assert.That(run.WaitForExit(60000), Is.True, program);
+                return (run.ExitCode, said + error.Result);
+            }
+        }
+
+        private static EICEventDisplay Make(out GameObject holder)
+        {
+            holder = new GameObject("EIC display under test") { hideFlags = HideFlags.HideAndDontSave };
+            var display = holder.AddComponent<EICEventDisplay>();
+            display.SimulationFile = Simulation;
+            display.NoiseFile = string.Empty;
+            return display;
+        }
+
+        private static string RunIn(string shell, string line)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(shell) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(line);
+            using (var run = System.Diagnostics.Process.Start(start))
+            {
+                string said = run.StandardOutput.ReadToEnd();
+                Assert.That(run.WaitForExit(10000), Is.True, shell);
+                return said;
+            }
+        }
+    }
+}

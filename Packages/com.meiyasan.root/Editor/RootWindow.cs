@@ -258,10 +258,13 @@ namespace RootView.EditorTools
             }
             else if (EventDisplayRun.Running)
             {
-                seconds = EventDisplayRun.RunningFor;
-                text = "Reconstructing · " + Took(seconds);
+                // the experiment's step running and its place: "Reconstructing · Reconstruct (2 of 2) · 41 s"
+                string step = PipelineRunner.StepSaid;
+                seconds = step.Length > 0 ? PipelineRunner.StepRunningFor : EventDisplayRun.RunningFor;
+                string doing = PipelineRunner.Current?.Doing;
+                text = (string.IsNullOrWhiteSpace(doing) ? "Reconstructing" : doing.Trim()) + " · " + (step.Length > 0 ? step + " · " : string.Empty) + Took(seconds);
                 stop = EventDisplayRun.Stop;
-                stopTip = "Stop the reconstruction: the events shown stay as they are.";
+                stopTip = step.Length > 0 ? "Stop the step running: the steps after it are not run, and the events shown stay as they are." : "Stop the reconstruction: the events shown stay as they are.";
             }
             else if (FireRun.Running || PodioTools.Reading)
             {
@@ -391,12 +394,13 @@ namespace RootView.EditorTools
             return string.Join(" · ", parts);
         }
 
-        // The band's own words: nothing left out, every stage off, or how much of the event is drawn.
+        // The band's own words: nothing left out, every stage off, or how much of the event is drawn. A step or a repeat
+        // of the reconstruction the experiment leaves off at first is not counted as left out (EventFilter.LeavesNothingOut).
         private static string FilterSummary()
         {
             Physics.Event current = EventQueue.Current;
             EventFilter filter = EventFilter.Current;
-            if (filter.IsOpen && !StageColours.AnyHidden) return "nothing left out";
+            if (filter.LeavesNothingOut && !StageColours.AnyHidden) return "nothing left out";
             if (!filter.Generator && !filter.Simulation && !filter.Reconstruction) return "every stage off";
             if (current == null || current.IsEmpty) return "something left out";
             HitLayer hits = EventTools.HitsOnDetector();
@@ -485,7 +489,7 @@ namespace RootView.EditorTools
                 case Section.EventFile: return "a selection, the collections, unknown types";
                 case Section.Gun: return Collisions.On ? "how far back the beams are drawn" : "PDG code, vertex, spread, one of each, beams";
                 case Section.Geant4: return Geant4Details();
-                case Section.Experiment: return ExperimentScene.OfActiveScene() != null && EventDisplay.OfActiveScene() != null ? "the reconstruction's settings, variables, command, log" : null;
+                case Section.Experiment: return ExperimentScene.OfActiveScene() != null && EventDisplay.OfActiveScene() != null ? "the reconstruction's settings, variables, pipeline, log" : null;
                 default: return null;
             }
         }
@@ -692,7 +696,7 @@ namespace RootView.EditorTools
                 string output = display.ReconstructionOutput;
                 EventDisplayEditor.DrawSettings(display, serialized);
                 EventDisplayEditor.DrawVariables(display, serialized, output);
-                EventDisplayEditor.DrawCommand(display, serialized, output);
+                EventDisplayEditor.DrawPipeline(display, serialized, output);
                 serialized.ApplyModifiedProperties();
                 EventDisplayEditor.DrawLog();
             }
