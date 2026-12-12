@@ -43,6 +43,7 @@ namespace RootView.EditorTools
             foreach (DetectorRenderer r in DetectorRenderer.All) if (r != null && r.LastReport != null && r.LastReport.Loaded) { renderer = r; break; }
             FieldVolume volume = renderer != null ? renderer.GetComponent<FieldVolume>() : null;
             if (volume == null || !volume.Visible || volume.Field == null) return;
+            if (SceneViewVisibility.HiddenFrom(view.camera, volume.gameObject)) return; // the eye hides the field here: no values on it
 
             // the slice's direction across the axis, in the detector's frame
             Vector3 forward = view.camera.transform.forward;

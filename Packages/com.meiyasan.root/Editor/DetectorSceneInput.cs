@@ -14,7 +14,8 @@ namespace RootView.EditorTools
     /// pointing and scrolling is enough.
     ///
     /// The point is found with <see cref="DetectorRenderer.Pick"/> — a ray against what is drawn,
-    /// passing through whatever a sectional view has cut away — so no colliders exist for this.
+    /// passing through whatever a sectional view has cut away, and in a Scene view through what the
+    /// Hierarchy's eye hides there — so no colliders exist for this.
     /// </summary>
     [InitializeOnLoad]
     public static class DetectorSceneInput
@@ -127,12 +128,27 @@ namespace RootView.EditorTools
             TryPick(camera, ray, null, -1, out worldPoint, out met, out metAt);
 
         /// <summary>The same, on one detector and one of its parts only (null, -1: any).</summary>
-        public static bool TryPick(Camera camera, Ray ray, DetectorRenderer only, int onlySubsystem, out Vector3 worldPoint, out DetectorRenderer met, out DetectorRenderer.Hit metAt)
+        public static bool TryPick(Camera camera, Ray ray, DetectorRenderer only, int onlySubsystem, out Vector3 worldPoint, out DetectorRenderer met, out DetectorRenderer.Hit metAt) =>
+            TryPick(camera, ray, only, onlySubsystem, false, out worldPoint, out met, out metAt);
+
+        /// <summary>
+        /// What a click picks: the same, passing also through what the Hierarchy's hand makes unpickable in a Scene view
+        /// (a detector, or a part of it), on to what is behind.
+        /// </summary>
+        public static bool TryPickToSelect(Camera camera, Ray ray, out Vector3 worldPoint, out DetectorRenderer met, out DetectorRenderer.Hit metAt) =>
+            TryPick(camera, ray, null, -1, true, out worldPoint, out met, out metAt);
+
+        // In a Scene view the ray passes through what the eye hides there (as the eye hides it, it is not drawn), and for
+        // a click through what the hand makes unpickable: each part judged by its own object (a part shown inside a hidden
+        // detector is met), a part with no object by the detector's own.
+        private static bool TryPick(Camera camera, Ray ray, DetectorRenderer only, int onlySubsystem, bool toSelect, out Vector3 worldPoint, out DetectorRenderer met, out DetectorRenderer.Hit metAt)
         {
             worldPoint = default;
             met = null;
             metAt = default;
             double nearest = double.MaxValue;
+            bool sceneView = camera != null && camera.cameraType == CameraType.SceneView;
+            bool passing = sceneView && (SceneViewVisibility.AnyHidden || (toSelect && SceneViewVisibility.AnyPickingOff));
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
             {
                 if (renderer == null || renderer.Bundle == null || (only != null && renderer != only)) continue;
@@ -156,7 +172,17 @@ namespace RootView.EditorTools
                 System.Func<Vec3, bool> hidden = null;
                 if (section != null && section.isActiveAndEnabled && section.AnyCut && camera != null)
                     hidden = point => section.IsCutAway(point, camera);
-                if (!renderer.Pick(origin, direction, out DetectorRenderer.Hit hit, hidden, onlySubsystem)) continue;
+                System.Func<int, bool> passThrough = null;
+                if (passing)
+                {
+                    DetectorRenderer parts = renderer;
+                    passThrough = part =>
+                    {
+                        GameObject own = parts.ObjectOf(part);
+                        return PassedThrough(camera, own != null ? own : parts.gameObject, toSelect);
+                    };
+                }
+                if (!renderer.Pick(origin, direction, out DetectorRenderer.Hit hit, hidden, onlySubsystem, passThrough)) continue;
                 double metres = hit.Distance * DetectorFrame.MetresPerCentimetre * host.lossyScale.x;
                 if (metres >= nearest) continue;
                 nearest = metres;
@@ -166,5 +192,8 @@ namespace RootView.EditorTools
             }
             return nearest < double.MaxValue;
         }
+
+        private static bool PassedThrough(Camera camera, GameObject target, bool toSelect) =>
+            toSelect ? !SceneViewVisibility.PickableFrom(camera, target) : SceneViewVisibility.HiddenFrom(camera, target);
     }
 }

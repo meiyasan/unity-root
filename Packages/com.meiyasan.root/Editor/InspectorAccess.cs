@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
@@ -69,6 +70,31 @@ namespace RootView.EditorTools
             if (inspector != null) inspector.Repaint();
         }
 
+        /// <summary>
+        /// Every Inspector made again at once for what is selected now, not at its next update — none comes
+        /// before a script reload, after which an Inspector still showing an object gone throws. Each Inspector
+        /// has a tracker of its own (the first one's is <see cref="ActiveEditorTracker.sharedTracker"/>); a
+        /// locked one is left showing what it is locked on.
+        /// </summary>
+        public static void RebuildInspectors()
+        {
+            bool any = false;
+            System.Type type = InspectorType;
+            System.Reflection.PropertyInfo trackerOf = type?.GetProperty("tracker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+            if (trackerOf != null)
+                foreach (Object candidate in Resources.FindObjectsOfTypeAll(type))
+                {
+                    if (!(candidate is EditorWindow)) continue;
+                    ActiveEditorTracker tracker;
+                    try { tracker = trackerOf.GetValue(candidate) as ActiveEditorTracker; }
+                    catch (System.Reflection.TargetInvocationException) { continue; } // a window going away: nothing of it to rebuild
+                    if (tracker == null) continue;
+                    any = true;
+                    if (!tracker.isLocked) tracker.ForceRebuild();
+                }
+            if (!any) ActiveEditorTracker.sharedTracker.ForceRebuild();
+        }
+
         /// <summary>Selects an object and makes sure its settings are on screen. Returns the window they are shown in.</summary>
         public static EditorWindow Show(Object target, bool focus = true)
         {
@@ -99,16 +125,72 @@ namespace RootView.EditorTools
         public override void OnInspectorGUI()
         {
             var panel = (DetectorPartPanel)target;
-            Draw(panel.Renderer, panel.Subsystem, panel.Solid);
+            Draw(panel.Renderer, panel.Subsystem, panel.Solid, panel.Place);
+        }
+
+        // The places on the way down to a level, by name, its part's first.
+        private static string PathOf(DetectorRenderer renderer, int place) => string.Join(" / ", renderer.PlacePath(place));
+
+        // What the solids of a level are made of, the commonest first: found once for each level shown, in the
+        // build it was found in (a tree is made anew at every build).
+        private static PlacementTree madeOfTree;
+        private static readonly Dictionary<int, string> madeOf = new Dictionary<int, string>();
+
+        private static string MadeOf(DetectorRenderer renderer, int place)
+        {
+            Geometry.DetectorBundle bundle = renderer.Bundle;
+            PlacementTree tree = renderer.Tree;
+            if (madeOfTree != tree)
+            {
+                madeOf.Clear();
+                madeOfTree = tree;
+            }
+            if (madeOf.TryGetValue(place, out string said)) return said;
+            var counts = new Dictionary<string, int>();
+            for (int i = tree.FirstSolid(place), end = i + tree.SolidCount(place); i < end; i++)
+            {
+                int material = bundle.Volumes[renderer.SolidAt(i).Volume].Material;
+                string name = material >= 0 && material < bundle.Materials.Length ? bundle.Name(bundle.Materials[material].Name) : "(none)";
+                counts.TryGetValue(name, out int n);
+                counts[name] = n + 1;
+            }
+            var sorted = new List<KeyValuePair<string, int>>(counts);
+            sorted.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var words = new List<string>();
+            for (int k = 0; k < sorted.Count && k < 3; k++) words.Add(sorted[k].Key + (counts.Count > 1 ? $" ({sorted[k].Value:N0})" : ""));
+            said = string.Join(", ", words) + (sorted.Count > 3 ? $", and {sorted.Count - 3} more" : "");
+            if (madeOf.Count > 64) madeOf.Clear();
+            madeOf[place] = said;
+            return said;
         }
 
         /// <summary>
-        /// What a part of the detector is: the solid picked in it, if one is (-1: none), and the
-        /// subsystem. Drawn in the Inspector for the part's own object (<see cref="DetectorPart"/>).
+        /// The solid the Inspector shows for a part: the one picked in it, if one is; else, with nothing below
+        /// the part picked (<paramref name="placeIndex"/> -1, or the part's own place), the part's own solid if
+        /// the part is drawn as one solid — nothing it holds drawn at this level of detail — which the part then
+        /// is: the deepest level a click reaches in it, shown and its material changed as a deeper solid's are.
+        /// Else -1.
         /// </summary>
-        public static void Draw(DetectorRenderer renderer, int subsystemIndex, int solidIndex)
+        public static int SolidShown(DetectorRenderer renderer, int subsystemIndex, int solidIndex, int placeIndex)
         {
-            var panel = new { Renderer = renderer, Subsystem = subsystemIndex, Solid = solidIndex };
+            if (renderer == null || subsystemIndex < 0 || subsystemIndex >= renderer.Subsystems.Count) return -1;
+            if (solidIndex >= 0 && solidIndex < renderer.SolidCount && renderer.SolidAt(solidIndex).Subsystem == subsystemIndex) return solidIndex;
+            int own = renderer.Subsystems[subsystemIndex].Place;
+            if (placeIndex >= 0 && placeIndex != own && renderer.SubsystemOfPlace(placeIndex) == subsystemIndex) return -1; // a volume within it is picked
+            return renderer.Tree.SolidOf(own);
+        }
+
+        /// <summary>
+        /// What a part of the detector is: the solid picked in it, if one is (-1: none), or else the volume
+        /// picked in it — a level of what the part is made of, a place of the detector's placement tree
+        /// (<see cref="DetectorRenderer.Tree"/>; -1 or the part's own: none) — and the subsystem. A part drawn
+        /// as one solid is shown as that solid (<see cref="SolidShown"/>). Drawn in the Inspector for the
+        /// part's own object (<see cref="DetectorPart"/>).
+        /// </summary>
+        public static void Draw(DetectorRenderer renderer, int subsystemIndex, int solidIndex, int placeIndex = -1)
+        {
+            solidIndex = SolidShown(renderer, subsystemIndex, solidIndex, placeIndex);
+            var panel = new { Renderer = renderer, Subsystem = subsystemIndex, Solid = solidIndex, Place = placeIndex };
             if (renderer == null || renderer.Bundle == null || panel.Subsystem < 0 || panel.Subsystem >= renderer.Subsystems.Count)
             {
                 PanelStyle.Note("That part is no longer shown.", "Click a part of the detector, or its name, in the Scene view.");
@@ -117,14 +199,27 @@ namespace RootView.EditorTools
             Geometry.DetectorBundle bundle = renderer.Bundle;
             DetectorRenderer.Subsystem part = renderer.Subsystems[panel.Subsystem];
             SceneView sceneView = SceneView.lastActiveSceneView;
+            PlacementTree tree = renderer.Tree;
+            // a volume between the part and its solids: one within the part, and not the part itself
+            bool level = panel.Solid < 0 && panel.Place >= 0 && panel.Place < tree.Count && panel.Place != part.Place && renderer.SubsystemOfPlace(panel.Place) == panel.Subsystem;
+            // the part drawn as one solid, which it then is: the solid shown is the part itself
+            bool whole = panel.Solid >= 0 && panel.Solid < renderer.SolidCount && renderer.SolidAt(panel.Solid).Place == part.Place;
+            int up = -1; // the level above what is shown, for "One level up"
 
             if (panel.Solid >= 0 && panel.Solid < renderer.SolidCount)
             {
                 DetectorRenderer.Solid solid = renderer.SolidAt(panel.Solid);
                 Geometry.BundleVolume volume = bundle.Volumes[solid.Volume];
                 Geometry.BundleShape shape = bundle.Shapes[solid.Shape];
-                PanelStyle.Header("Solid", "The solid picked in the part.", null, true);
+                PanelStyle.Header("Solid", whole
+                    ? "The part is drawn as this one solid: nothing it holds is drawn at this level of detail (more detail draws it). It is the deepest level, where a further click stays."
+                    : "The solid picked in the part: the deepest level, where a further click stays.", null, true);
                 Line("Volume", bundle.Name(volume.Name));
+                if (solid.Place >= 0 && solid.Place < tree.Count)
+                {
+                    PanelStyle.ValueRow("Path", PathOf(renderer, solid.Place), "Where it is placed: the part, then each volume placed in the one before, down to this solid's own placement (as the file names them). " + PathOf(renderer, solid.Place));
+                    up = tree.Parent(solid.Place);
+                }
                 Line("Solid", bundle.Name(shape.ClassName) + "   " + bundle.Name(shape.Name));
                 if (volume.Material >= 0 && volume.Material < bundle.Materials.Length)
                 {
@@ -139,7 +234,38 @@ namespace RootView.EditorTools
                 Line("Size (cm)", Three(solid.Max - solid.Min));
                 Line("Centre (cm)", Three(part.ToDrawn((solid.Min + solid.Max) * 0.5)));
                 Line("Triangles", solid.Triangles.ToString("N0"));
-                if (sceneView != null && GUILayout.Button("Go to it", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOfSolid(panel.Solid), false);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (sceneView != null && GUILayout.Button("Go to it", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOfSolid(panel.Solid), false);
+                    UpALevel(renderer, up, part);
+                }
+                PanelStyle.Header(whole ? "Part" : "Part of");
+            }
+            else if (level)
+            {
+                int place = panel.Place;
+                Geometry.BundleVolume volume = bundle.Volumes[renderer.VolumeOfPlace(place)];
+                int solids = tree.SolidCount(place);
+                PanelStyle.Header("Volume", "The volume picked in the part: one level of what it is made of, picked out with every solid drawn within it. A click within it goes one level deeper; a click on a solid of another volume of the part picks the level just below what the two share.", null, true);
+                Line("Volume", bundle.Name(volume.Name));
+                PanelStyle.ValueRow("Path", PathOf(renderer, place), "Where it is placed: the part, then each volume placed in the one before, down to this one (as the file names them). " + PathOf(renderer, place));
+                Line("Level", $"{tree.Depth(place)}   (the part is 1)");
+                Line("Solids", solids.ToString("N0") + "   (" + renderer.TrianglesOf(place).ToString("N0") + " triangles)");
+                if (renderer.HighlightedPlace == place && renderer.PickedSolidsDrawn < solids)
+                    PanelStyle.ValueRow("Picked out", $"{renderer.PickedSolidsDrawn:N0} of them, spread over it",
+                        $"Too large to draw it all picked out: at most {DetectorRenderer.PickedTrianglesAtMost:N0} triangles are, of solids spread evenly over the volume, enough to show where it is and its shape. The volume itself is drawn whole, as ever.");
+                PanelStyle.ValueRow("Made of", MadeOf(renderer, place), "The materials of the solids drawn within it, the commonest first, with how many solids are of each.");
+                if (renderer.BoxOfPlace(place, out Physics.Vec3 min, out Physics.Vec3 max))
+                {
+                    Line("Size (cm)", Three(max - min));
+                    Line("Centre (cm)", Three(part.ToDrawn((min + max) * 0.5)));
+                }
+                up = tree.Parent(place);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (sceneView != null && GUILayout.Button("Go to it", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOfPlace(place), false);
+                    UpALevel(renderer, up, part);
+                }
                 PanelStyle.Header("Part of");
             }
             else PanelStyle.Header("Part", null, null, true);
@@ -151,8 +277,16 @@ namespace RootView.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (sceneView != null && GUILayout.Button("Go to the part", GUILayout.ExpandWidth(false))) sceneView.Frame(renderer.WorldBoundsOf(panel.Subsystem), false);
-                if (panel.Solid >= 0 && GUILayout.Button("Pick the whole part", GUILayout.ExpandWidth(false))) DetectorLabels.Pick(renderer, panel.Subsystem, -1);
+                if (((panel.Solid >= 0 && !whole) || level) && GUILayout.Button("Pick the whole part", GUILayout.ExpandWidth(false))) DetectorLabels.Pick(renderer, panel.Subsystem, -1);
             }
+        }
+
+        // The level above the one shown, picked: a button beside "Go to it" (none above the part's own).
+        private static void UpALevel(DetectorRenderer renderer, int up, DetectorRenderer.Subsystem part)
+        {
+            if (up < 0 || up == part.Place) return;
+            if (GUILayout.Button(new GUIContent("One level up", "Pick the volume this one is placed in: " + renderer.PlaceName(up) + "."), GUILayout.ExpandWidth(false)))
+                DetectorLabels.PickPlace(renderer, up);
         }
     }
 

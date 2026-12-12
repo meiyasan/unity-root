@@ -9,8 +9,9 @@ namespace RootView.EditorTools
 {
     /// <summary>
     /// A part of the detector in the Inspector: its object is selected in the Hierarchy or by a
-    /// click in the Scene view. Shown or hidden; where it has been moved to; the element picked in
-    /// it, if one was clicked, with its material and a way to change it; what the part is made of.
+    /// click in the Scene view. Shown or hidden; where it has been moved to; the level picked in it,
+    /// if one was clicked (a volume, a solid) — a solid, or a part drawn as one solid, with its
+    /// material and a way to change it; what the part is made of.
     /// Everything changed here is a change to the geometry, kept apart from its file and written
     /// into what is exported.
     /// </summary>
@@ -71,11 +72,13 @@ namespace RootView.EditorTools
                     SceneView.RepaintAll();
                 }
 
-            // ---- the element picked in it, and the part itself ----
+            // ---- the level picked in it (a volume, a solid), and the part itself ----
             EditorGUILayout.Space(6);
-            int solid = renderer.HighlightedSolid;
-            if (solid >= 0 && (solid >= renderer.SolidCount || renderer.SolidAt(solid).Subsystem != part.Index)) solid = -1;
-            DetectorPartPanelEditor.Draw(renderer, part.Index, solid);
+            int place = renderer.HighlightedPlace;
+            if (place >= 0 && renderer.SubsystemOfPlace(place) != part.Index) place = -1;
+            // the solid picked in it; or, the part drawn as one solid, that solid, which the part then is
+            int solid = DetectorPartPanelEditor.SolidShown(renderer, part.Index, renderer.HighlightedSolid, place);
+            DetectorPartPanelEditor.Draw(renderer, part.Index, solid, place);
 
             // ---- the picked element's material, changed ----
             if (solid >= 0)
@@ -151,8 +154,21 @@ namespace RootView.EditorTools
     /// <summary>
     /// What the editor does for every detector that is built: its meshes are not outlined by Unity
     /// when a part is selected (the part is picked out in RootView's own way, and an outline of two
-    /// million triangles is slow and says nothing), and what the user moved is kept with the
-    /// geometry's other changes — and put back on a detector built from the same file.
+    /// million triangles is slow and says nothing), nor is the drawing of what is picked out in it,
+    /// made later at the first pick; and what the user moved is kept with the geometry's other
+    /// changes — and put back on a detector built from the same file.
+    ///
+    /// And a part selected stays selected through a rebuild. A part's object is made at each build and
+    /// goes with the next, or with a script reload, or on entering or leaving Play mode; an Inspector left
+    /// holding it threw (MissingReferenceException in GameObjectInspector, then
+    /// SerializedObjectNotCreatableException in TransformInspector). So before the parts go, a part
+    /// selected — and the level picked in it — is remembered by name (in SessionState, which outlives a
+    /// script reload), the selection moves to the detector's own object, which stays, and every
+    /// Inspector follows it at once. Once the detector is built again — the same object, or a new one
+    /// of the same name in its place (a detector the scene's file does not hold is made anew on going
+    /// into or out of Play mode) — the selection goes back to the part of that name, and to that level
+    /// as deep as it is still drawn; then it is forgotten. A selection made meanwhile is the user's own
+    /// and is never overridden.
     /// </summary>
     [InitializeOnLoad]
     internal static class DetectorHierarchy
@@ -164,11 +180,132 @@ namespace RootView.EditorTools
             DetectorRenderer.AnyRebuilt += OnRebuilt;
             DetectorRenderer.PartMoved -= OnMoved;
             DetectorRenderer.PartMoved += OnMoved;
+            DetectorRenderer.PartsGoing -= OnPartsGoing;
+            DetectorRenderer.PartsGoing += OnPartsGoing;
+            DetectorRenderer.PickedDrawn -= OnPickedDrawn;
+            DetectorRenderer.PickedDrawn += OnPickedDrawn;
+            AssemblyReloadEvents.beforeAssemblyReload -= BeforePartsGo;
+            AssemblyReloadEvents.beforeAssemblyReload += BeforePartsGo;
+            EditorApplication.playModeStateChanged -= OnPlayMode;
+            EditorApplication.playModeStateChanged += OnPlayMode;
             EditorApplication.delayCall += () =>
             {
                 foreach (DetectorRenderer renderer in DetectorRenderer.All)
                     if (renderer != null) OnRebuilt(renderer);
             };
+            // A detector built again by the reload before this class was listening: its part selected again at
+            // the first update (not by delayCall, which waits for the editor to be focused).
+            EditorApplication.update -= SelectAgainLater;
+            EditorApplication.update += SelectAgainLater;
+        }
+
+        // ---- the selection kept through a rebuild ----
+
+        /// <summary>Where the part selected is remembered while its detector is rebuilt (lines: the detector, its path in the scene, the part, then the levels below it).</summary>
+        internal const string KeptKey = "RootView.Detector.SelectionKept";
+
+        private static bool IsPartOf(DetectorRenderer renderer, Object one) =>
+            (one is GameObject chosen && renderer.IsGenerated(chosen)) || (one is DetectorPartPanel panel && panel.Renderer == renderer);
+
+        // A script reload, or Play mode entered or left: every detector's parts are about to go (in its
+        // OnDisable), and the Inspectors are about to be kept as they are and made again after — an editor of a
+        // part made again for a part gone is what threw. So the selection moves to the detector now, and every
+        // Inspector follows it at once, before it is kept (a locked one stays on what it is locked on).
+        private static void BeforePartsGo()
+        {
+            bool moved = false;
+            foreach (DetectorRenderer renderer in DetectorRenderer.All)
+                if (renderer != null) moved |= MoveToDetector(renderer);
+            if (moved) InspectorAccess.RebuildInspectors();
+        }
+
+        private static void OnPlayMode(PlayModeStateChange change)
+        {
+            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.ExitingPlayMode) BeforePartsGo();
+        }
+
+        // The parts of a detector are about to go (Discard, at a rebuild or in OnDisable).
+        private static void OnPartsGoing(DetectorRenderer renderer) => MoveToDetector(renderer);
+
+        // If a part of a detector is selected, the selection moves to the detector's own object, and the part
+        // (and the level picked in it) is remembered by name. True if it moved.
+        private static bool MoveToDetector(DetectorRenderer renderer)
+        {
+            if (renderer == null) return false;
+            bool ours = false;
+            foreach (Object one in Selection.objects) ours |= IsPartOf(renderer, one);
+            if (!ours) return false;
+            int part = -1;
+            if (Selection.activeObject is DetectorPartPanel panel && panel.Renderer == renderer) part = panel.Subsystem;
+            else if (Selection.activeObject is GameObject chosen) part = OrbitCamera.PartOf(renderer, chosen); // -1: the holder of the parts
+            if (part >= 0 && part < renderer.Subsystems.Count)
+            {
+                var lines = new List<string> { renderer.gameObject.GetInstanceID().ToString(), PathInScene(renderer.gameObject), renderer.Subsystems[part].Name };
+                // the level picked in it, by the names below the part's own
+                int place = renderer.HighlightedPlace;
+                if (place >= 0 && renderer.SubsystemOfPlace(place) == part)
+                {
+                    List<string> path = renderer.PlacePath(place);
+                    for (int k = 1; k < path.Count; k++) lines.Add(path[k]);
+                }
+                SessionState.SetString(KeptKey, string.Join("\n", lines));
+                EditorApplication.update -= SelectAgainLater;
+                EditorApplication.update += SelectAgainLater;
+            }
+            Selection.activeObject = renderer.gameObject;
+            return true;
+        }
+
+        private static string PathInScene(GameObject one)
+        {
+            string path = one.name;
+            for (Transform up = one.transform.parent; up != null; up = up.parent) path = up.name + "/" + path;
+            return one.scene.name + ":" + path;
+        }
+
+        // At the editor's next update, once: if the detector was not built again meanwhile, it is not coming back now.
+        // (Not while the editor goes into or out of Play mode: the scene the detector comes back in is not there yet.)
+        private static void SelectAgainLater()
+        {
+            if (EditorApplication.isPlaying != EditorApplication.isPlayingOrWillChangePlaymode) return;
+            EditorApplication.update -= SelectAgainLater;
+            SelectAgain(null);
+        }
+
+        /// <summary>
+        /// The part remembered selected again, if its detector is built (<paramref name="rebuilt"/>: the one
+        /// just built; null: whichever it is), and forgotten. Nothing is selected again unless the selection is
+        /// still that detector's own object (or empty, the detector being a new object of the same name in the
+        /// same place of the scene): what the user chose meanwhile stays.
+        /// </summary>
+        internal static void SelectAgain(DetectorRenderer rebuilt)
+        {
+            string kept = SessionState.GetString(KeptKey, string.Empty);
+            if (kept.Length == 0) return;
+            string[] lines = kept.Split('\n');
+            if (lines.Length < 3) { SessionState.EraseString(KeptKey); return; }
+            DetectorRenderer renderer = null;
+            foreach (DetectorRenderer one in DetectorRenderer.All)
+                if (one != null && (one.gameObject.GetInstanceID().ToString() == lines[0] || PathInScene(one.gameObject) == lines[1])) { renderer = one; break; }
+            // Another detector built: not the one remembered, which may still come.
+            if (rebuilt != null && renderer != rebuilt) return;
+            SessionState.EraseString(KeptKey);
+            if (renderer == null) return;
+            // Still the detector's own object selected; or the detector made anew — one the scene's file does
+            // not hold is, going into or out of Play mode — and nothing selected, the old object having gone
+            // with the scene it was in: nobody can choose anything in between.
+            bool same = Selection.activeObject == renderer.gameObject;
+            bool madeAnew = Selection.activeObject == null && renderer.gameObject.GetInstanceID().ToString() != lines[0];
+            if (!same && !madeAnew) return;
+            int part = -1;
+            for (int i = 0; i < renderer.Subsystems.Count && part < 0; i++)
+                if (renderer.Subsystems[i].Name == lines[2]) part = i;
+            if (part < 0) return; // not drawn at this level of detail, or not in this file: the detector stays selected
+            var below = new List<string>();
+            for (int k = 3; k < lines.Length; k++) below.Add(lines[k]);
+            int place = renderer.PlaceAlong(part, below);
+            if (place >= 0) DetectorLabels.PickPlace(renderer, place);
+            else DetectorLabels.Pick(renderer, part, -1);
         }
 
         // Unity is told not to outline the generated meshes when a part is selected.
@@ -177,6 +314,13 @@ namespace RootView.EditorTools
             if (renderer == null) return;
             foreach (MeshRenderer mesh in renderer.GetComponentsInChildren<MeshRenderer>(true))
                 if (mesh.GetComponentInParent<ScaleFigure>() == null) EditorUtility.SetSelectedRenderState(mesh, EditorSelectedRenderState.Hidden);
+        }
+
+        // Nor what is picked out, drawn once more under the part's object (made after the build, at the first
+        // pick): the part selected, Unity would outline it as a child of the selection at every repaint.
+        private static void OnPickedDrawn(DetectorRenderer renderer, MeshRenderer drawing)
+        {
+            if (drawing != null) EditorUtility.SetSelectedRenderState(drawing, EditorSelectedRenderState.Hidden);
         }
 
         private static void OnRebuilt(DetectorRenderer renderer)
@@ -192,6 +336,8 @@ namespace RootView.EditorTools
                 if (edits.Turns.TryGetValue(renderer.Subsystems[i].Name, out double[] turn) && turn != null && turn.Length == 9)
                     renderer.SetSubsystemTurned(i, Rotation3.FromArray(turn), false);
             }
+            // a part selected before the build: selected again, its parts now in place
+            SelectAgain(renderer);
         }
 
         private static void OnMoved(DetectorRenderer renderer, int index)

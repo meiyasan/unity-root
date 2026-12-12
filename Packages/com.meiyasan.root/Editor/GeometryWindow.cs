@@ -871,7 +871,7 @@ namespace RootView.EditorTools
             string looking = ExtraViews.Showing(view);
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("Orbit", "While the detector is selected, hold the Scene view's camera to orbiting it: a drag turns the view round it (the left button with any tool, the right too) and Alt (Option) + drag slides it. It goes round the part selected; clicking that part again, or double clicking the detector, selects the whole detector and goes round the interaction point. Nothing selected, or off: Unity's own camera.",
+                PanelStyle.Pill.Switch("Orbit", "While something of the detector or its event is selected, hold the Scene view's camera to orbiting it: a drag turns the view round it (the left button with any tool, the right too) and Alt (Option) + drag slides it. It goes round what is selected: the detector (round the interaction point of the event shown, else its origin), a part, or the level picked in it (each click on the part goes one level deeper); or a tower piece or a jet cone picked in the Scene view (round its middle). A double click flies to what is under the pointer. Nothing selected, or off: Unity's own camera.",
                     orbit, () => { OrbitCamera.Locked = !orbit; SceneView.RepaintAll(); }),
                 PanelStyle.Pill.Switch("Free", "Orbit freely about the point it goes round.", orbit && axis < 0, () => { OrbitCamera.Axis = -1; SceneView.RepaintAll(); }, orbit),
             };
@@ -884,7 +884,7 @@ namespace RootView.EditorTools
             pills.Add(PanelStyle.Pill.MenuButton("View: " + looking, "Look through one of the detector's cameras (End, Side, Top, far forward and backward, each cutting its own half away), or back to the view as it was (Main).", ()
                 => ExtraViews.CamerasMenu(SceneView.lastActiveSceneView).ShowAsContext()));
             PanelStyle.Pills(new GUIContent(label, "The Scene view's camera: orbiting the detector or Unity's own, and which of the detector's cameras it looks through."), pills);
-            if (orbit && !OrbitCamera.Orbiting) PanelStyle.Note("Select the detector or a part of it to orbit it; until then the camera is Unity's own.");
+            if (orbit && !OrbitCamera.Orbiting) PanelStyle.Note("Select the detector, a part of it, or a tower piece or a jet cone of its event to orbit it; until then the camera is Unity's own.");
             else if (orbit) PanelStyle.Note("Turning round " + OrbitCamera.CentreName + (axis < 0 ? ", freely" : ", about " + "xyz"[axis]) + ". A drag turns the view; Alt (Option) + drag slides it.");
         }
 

@@ -217,7 +217,7 @@ namespace RootView.EditorTools
             controls.Add(gridRow);
 
             // The camera held to orbiting the detector: freely, or about one of its axes.
-            VisualElement orbitRow = Row("Orbit camera", "While the detector is selected, hold the Scene view's camera to orbiting it: a drag turns the view round it (the left button with any tool, the right too) and Alt (Option) + drag slides it, the reverse of Unity's camera. It goes round the part selected; clicking that part again, or double clicking the detector, selects the whole detector, and it goes round the interaction point of the event shown (the detector's origin with no event). With X, Y or Z chosen it turns about that axis of the detector only, through that point; with none, freely. Nothing selected, or off: Unity's own camera.",
+            VisualElement orbitRow = Row("Orbit camera", "While something of the detector or its event is selected, hold the Scene view's camera to orbiting it: a drag turns the view round it (the left button with any tool, the right too) and Alt (Option) + drag slides it, the reverse of Unity's camera. It goes round what is selected: the detector (round the interaction point of the event shown, else its origin), a part, or the level picked in it (each click on the part goes one level deeper); or a tower piece or a jet cone picked in the Scene view (round its middle). A double click flies to what is under the pointer. With X, Y or Z chosen it turns about that axis of the detector only; with none, freely. Nothing selected, or off: Unity's own camera.",
                 on => OrbitCamera.Locked = on, null, out Toggle orbit, out _);
             Label orbitNote = OverlayRows.Note(orbitRow);
             orbitNote.style.flexGrow = 1;
@@ -225,7 +225,7 @@ namespace RootView.EditorTools
             var centreOrbit = new Button(() => OrbitCamera.CentreOnInteractionPoint(SceneView.lastActiveSceneView))
             {
                 text = "Centre",
-                tooltip = "Look at the interaction point again (the origin with no event), turned as the view is now. While the lock is on, a drag orbits (left button with the hand tool, right button with any) and Alt (Option) + drag slides the view: the reverse of Unity's camera.",
+                tooltip = "Look again at the point the orbit goes round (what is picked, else the interaction point, or the origin with no event), turned as the view is now. While the lock is on, a drag orbits (left button with the hand tool, right button with any) and Alt (Option) + drag slides the view: the reverse of Unity's camera.",
             };
             centreOrbit.style.width = 52;
             orbitRow.Add(centreOrbit);
@@ -236,7 +236,7 @@ namespace RootView.EditorTools
                 var pick = new Button(() => OrbitCamera.Axis = OrbitCamera.Axis == mine ? -1 : mine)
                 {
                     text = "XYZ"[a].ToString(),
-                    tooltip = "Turn about the detector's " + "xyz"[a] + " axis only, through the interaction point (the origin with no event). Click again for a free orbit.",
+                    tooltip = "Turn about the detector's " + "xyz"[a] + " axis only, through the point the orbit goes round (what is picked, else the interaction point, or the origin with no event). Click again for a free orbit.",
                 };
                 pick.style.width = 22;
                 pick.style.marginLeft = a == 0 ? 6 : 0;

@@ -7,13 +7,16 @@ using UnityEngine;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// The Scene view's camera held to orbiting the detector while the detector is selected.
+    /// The Scene view's camera held to orbiting the detector while something of the detector or its
+    /// event is selected.
     ///
     /// The orbit belongs to the selection: with a part of the detector selected (or one of its
     /// solids picked out) the view goes round that part — a double click on a part also flies the
-    /// view to it; with the Detector itself selected it goes round the interaction point. With nothing of the detector selected the camera is
-    /// Unity's own. The lock (<see cref="Locked"/>, on unless switched off) says whether selecting
-    /// orbits at all.
+    /// view to it; with the Detector itself selected it goes round the interaction point; with a
+    /// calorimeter tower piece or a jet cone of the event picked in the Scene view, round that piece's
+    /// middle or half way along that cone (<see cref="Centres"/>). With nothing of the detector or its
+    /// event selected the camera is Unity's own. The lock (<see cref="Locked"/>, on unless switched off)
+    /// says whether selecting orbits at all.
     ///
     /// While it orbits, the camera is the reverse of Unity's: a drag turns the view round the
     /// detector — the left button with any tool, unless the drag begins on a handle (a selected
@@ -21,9 +24,9 @@ namespace RootView.EditorTools
     /// (Option) with the left button slides it. With a tool other than the hand, a left drag turns
     /// the view once it has gone a few points, so that a click still selects. (Unity's own camera slides on a plain drag and turns
     /// on an Alt drag.) <see cref="CentreOnInteractionPoint"/> brings the view back round the point
-    /// it orbits. What it goes round is
-    /// the interaction point of the event shown — where its primaries leave from — or, with no
-    /// event, the detector's origin (<see cref="Centre"/>). With one of X, Y, Z chosen it turns
+    /// it orbits. What it goes round is <see cref="Centre"/>: the tower piece or jet cone picked,
+    /// else the part picked out, else the interaction point of the event shown — where its
+    /// primaries leave from — or, with no event, the detector's origin. With one of X, Y, Z chosen it turns
     /// about that axis of the detector and no other — about the beam, say — the axis being the
     /// line through that point; with none chosen it orbits freely about the point itself. Panning
     /// (middle button) and zooming are as ever: the view may look anywhere, and still goes round
@@ -117,23 +120,27 @@ namespace RootView.EditorTools
         private static Vector2 pressedAt;
         private const float DragSlop = 8f; // a hand wobbles a few points during a click: measured, a 6 pt wobble was taken for an orbit and picked nothing
 
-        /// <summary>Whether selecting the detector, or a part of it, holds the Scene view's camera to orbiting it.</summary>
+        /// <summary>Whether selecting the detector, a part of it, or a tower piece or a jet cone of its event holds the Scene view's camera to orbiting it.</summary>
         public static bool Locked
         {
             get => EditorPrefs.GetBool(LockedKey, true);
             set => EditorPrefs.SetBool(LockedKey, value);
         }
 
-        /// <summary>True while the camera orbits: the lock is on and something of the detector is selected.</summary>
+        /// <summary>True while the camera orbits: the lock is on and the detector, a part of it, or a tower piece or a jet cone of its event is selected.</summary>
         public static bool Orbiting => Locked && DetectorSelected;
 
-        /// <summary>True if what is selected is of the detector: the Detector itself, one of its parts or a solid picked out.</summary>
+        /// <summary>
+        /// True if what is selected is of the detector: the Detector itself, one of its parts or a solid picked out; or of
+        /// the event drawn on it: a calorimeter tower piece or a jet cone picked in the Scene view.
+        /// </summary>
         public static bool DetectorSelected
         {
             get
             {
                 if (Selection.activeObject is DetectorPartPanel) return true;
                 if (OfDetector(Selection.activeGameObject)) return true;
+                if (EventPickCentre(out _, out _)) return true;
                 return PickedCentre(out _, out _);
             }
         }
@@ -269,23 +276,39 @@ namespace RootView.EditorTools
         public static bool AboutAnEvent => Detector != null && InteractionPoint.TryFind(EventQueue.Current, out _);
 
         /// <summary>
-        /// What the orbit goes round, in the scene: the part of the detector that is picked out, if one
-        /// is — a detector forty metres down the beamline is not looked at by turning about the
+        /// What the orbit goes round, in the scene: the tower piece or the jet cone picked in the Scene
+        /// view, if one is (<see cref="EventPickCentre"/>); else the part of the detector that is picked
+        /// out, if one is — a detector forty metres down the beamline is not looked at by turning about the
         /// interaction point, which swings it out of sight — else the interaction point of the event
-        /// shown, or the detector's origin if no event is; the scene's origin if there is no detector.
+        /// shown, or the detector's origin if no event is; the scene's origin if there is no detector
+        /// (in that order: <see cref="Centres.Choose"/>).
         /// </summary>
-        public static Vector3 Centre
+        public static Vector3 Centre => Chosen(out _);
+
+        // What the orbit goes round and its name, the first there is in the order of Centres.Choose. (Asked at every drag
+        // and repaint while orbiting: the candidates made once.)
+        private static readonly Centres.Candidate eventPick = EventPickCentre, partPick = PickedCentre, interactionPoint = AtInteractionPoint;
+
+        private static Vector3 Chosen(out string name)
         {
-            get
-            {
-                DetectorView detector = Detector;
-                if (detector == null) return Vector3.zero;
-                if (PickedCentre(out Vector3 picked, out _)) return picked;
-                return InteractionPoint.TryFind(EventQueue.Current, out Vec3 point) ? detector.DetectorToWorld(point) : detector.transform.position;
-            }
+            DetectorView detector = Detector;
+            return detector == null
+                ? Centres.Choose(eventPick, null, null, Vector3.zero, out name)
+                : Centres.Choose(eventPick, partPick, interactionPoint, detector.transform.position, out name);
         }
 
-        /// <summary>The middle of what is picked out — one solid, or a whole part — and its name; false if nothing is.</summary>
+        // The interaction point of the event shown, in the scene; false with no event shown, or none found in it.
+        private static bool AtInteractionPoint(out Vector3 centre, out string name)
+        {
+            centre = Vector3.zero;
+            name = "the interaction point";
+            DetectorView detector = Detector;
+            if (detector == null || !InteractionPoint.TryFind(EventQueue.Current, out Vec3 point)) return false;
+            centre = detector.DetectorToWorld(point);
+            return true;
+        }
+
+        /// <summary>The middle of what is picked out — one solid, a volume within a part, or a whole part — and the part's name; false if nothing is.</summary>
         public static bool PickedCentre(out Vector3 centre, out string name)
         {
             centre = Vector3.zero;
@@ -297,13 +320,21 @@ namespace RootView.EditorTools
             // anything under it), else the part picked out in the Scene view. A solid picked out
             // within that part narrows it to the solid; a highlight left from before does not count.
             int selected = PartOf(renderer, Selection.activeGameObject);
-            int highlightedPart = renderer.HighlightedSolid >= 0 && renderer.HighlightedSolid < renderer.SolidCount ? renderer.SolidAt(renderer.HighlightedSolid).Subsystem : renderer.Highlighted;
+            int highlightedPart = renderer.HighlightedSolid >= 0 && renderer.HighlightedSolid < renderer.SolidCount ? renderer.SolidAt(renderer.HighlightedSolid).Subsystem
+                                : renderer.Highlighted >= 0 ? renderer.Highlighted : renderer.SubsystemOfPlace(renderer.HighlightedPlace);
             int whole = selected >= 0 ? selected : highlightedPart;
             if (whole < 0 || whole >= renderer.Subsystems.Count || renderer.Subsystems[whole].Hidden) return false;
             name = renderer.Subsystems[whole].Name;
             if (renderer.HighlightedSolid >= 0 && renderer.HighlightedSolid < renderer.SolidCount && renderer.SolidAt(renderer.HighlightedSolid).Subsystem == whole)
             {
                 centre = renderer.WorldBoundsOfSolid(renderer.HighlightedSolid).center;
+                return true;
+            }
+            // a volume picked within the part (a level between the part and its solids): its middle
+            int level = renderer.HighlightedPlace;
+            if (level >= 0 && level != renderer.Subsystems[whole].Place && renderer.SubsystemOfPlace(level) == whole)
+            {
+                centre = renderer.WorldBoundsOfPlace(level).center;
                 return true;
             }
             Bounds bounds = renderer.WorldBoundsOf(whole);
@@ -324,7 +355,8 @@ namespace RootView.EditorTools
             DetectorRenderer renderer = detector.GetComponent<DetectorRenderer>();
             int part = renderer == null ? -1
                 : renderer.HighlightedSolid >= 0 && renderer.HighlightedSolid < renderer.SolidCount ? renderer.SolidAt(renderer.HighlightedSolid).Subsystem
-                : renderer.Highlighted;
+                : renderer.Highlighted >= 0 ? renderer.Highlighted
+                : renderer.SubsystemOfPlace(renderer.HighlightedPlace); // a volume within a part: the part's
             Vec3 origin = default;
             if (part >= 0 && part < renderer.Subsystems.Count && !renderer.Subsystems[part].Hidden)
             {
@@ -341,9 +373,183 @@ namespace RootView.EditorTools
             SceneView.RepaintAll();
         }
 
-        /// <summary>What the orbit goes round, in words.</summary>
-        public static string CentreName =>
-            PickedCentre(out _, out string picked) ? picked : AboutAnEvent ? "the interaction point" : "the origin";
+        /// <summary>What the orbit goes round, in words: "the tower piece", "the jet cone", a part's name, "the interaction point"…</summary>
+        public static string CentreName
+        {
+            get
+            {
+                Chosen(out string name);
+                return name;
+            }
+        }
+
+        // The tower piece or cone picked, as last seen here, and the event it was picked in: one picked in an event that
+        // is no longer shown is not gone round (OutreachPick no longer outlines it either).
+        private static readonly Centres.Seen pickSeen = new Centres.Seen();
+
+        /// <summary>
+        /// Where the calorimeter tower piece or the jet cone picked in the Scene view (<see cref="OutreachPick"/>) is gone
+        /// round, in the scene, and what it is in words; false if none is picked, the outreach look is off, or the event it
+        /// was picked in is no longer shown. A piece is gone round its middle, a cone the point half way along its axis
+        /// (<see cref="Centres.OfPick"/>).
+        /// </summary>
+        public static bool EventPickCentre(out Vector3 centre, out string name)
+        {
+            centre = Vector3.zero;
+            name = null;
+            OutreachLayer.TowerRecord tower = OutreachPick.Tower;
+            OutreachLayer.ConeRecord cone = tower == null ? OutreachPick.Cone : null;
+            if (tower == null && cone == null)
+            {
+                pickSeen.Forget();
+                return false;
+            }
+            OutreachDisplay display = OutreachTools.Current;
+            OutreachLayer layer = display != null && display.On ? display.GetComponent<OutreachLayer>() : null;
+            return layer != null &&
+                   Centres.OfPick(tower, cone, layer.TowerRecords, layer.ConeRecords, layer.Shown, layer.transform.localToWorldMatrix, pickSeen, out centre, out name);
+        }
+
+        /// <summary>
+        /// The orbit's choice of what it goes round, and the points of an event's tower pieces and jet cones it goes round:
+        /// plain arithmetic on their records and plain bookkeeping (no engine needed, so tested outside Unity).
+        /// </summary>
+        public static class Centres
+        {
+            /// <summary>A point the orbit may go round, and its name in words; false if there is none.</summary>
+            public delegate bool Candidate(out Vector3 centre, out string name);
+
+            /// <summary>
+            /// What the orbit goes round, and its name: the first there is of the tower piece or jet cone picked
+            /// (<paramref name="eventPick"/>), the part of the detector picked out (<paramref name="partPick"/>) and the
+            /// interaction point of the event shown (<paramref name="interactionPoint"/>), those after it not asked; else
+            /// <paramref name="origin"/>, "the origin" (the detector's; the scene's with no detector). Null: none of that kind.
+            /// </summary>
+            public static Vector3 Choose(Candidate eventPick, Candidate partPick, Candidate interactionPoint, Vector3 origin, out string name)
+            {
+                if (eventPick != null && eventPick(out Vector3 centre, out name)) return centre;
+                if (partPick != null && partPick(out centre, out name)) return centre;
+                if (interactionPoint != null && interactionPoint(out centre, out name)) return centre;
+                name = "the origin";
+                return origin;
+            }
+
+            /// <summary>
+            /// The event a tower piece or a jet cone was picked in, as first seen: it is gone round only while that event is
+            /// shown (OutreachPick no longer outlines it either). Plain bookkeeping, for <see cref="OfPick"/>.
+            /// </summary>
+            public sealed class Seen
+            {
+                private object pick, pickedIn;
+
+                /// <summary>
+                /// Whether <paramref name="picked"/> counts with <paramref name="shown"/> the event shown. Met for the first
+                /// time, it counts for that event if it is among what is drawn now (<paramref name="drawnNow"/>): one that is
+                /// not was picked in an event since replaced. From then on, only while that event is shown.
+                /// </summary>
+                public bool Counts(object picked, object shown, bool drawnNow)
+                {
+                    if (picked == null)
+                    {
+                        Forget();
+                        return false;
+                    }
+                    if (!ReferenceEquals(picked, pick))
+                    {
+                        pick = picked;
+                        pickedIn = drawnNow ? shown : null;
+                    }
+                    return pickedIn != null && ReferenceEquals(pickedIn, shown);
+                }
+
+                /// <summary>Nothing picked: what was seen is forgotten.</summary>
+                public void Forget()
+                {
+                    pick = null;
+                    pickedIn = null;
+                }
+            }
+
+            /// <summary>
+            /// Where a tower piece or a jet cone picked (<paramref name="tower"/>, else <paramref name="cone"/>) is gone round,
+            /// in the scene, and what it is in words. What the outreach layer draws now is <paramref name="towers"/> and
+            /// <paramref name="cones"/>, for the event <paramref name="shown"/>, and <paramref name="layerToScene"/> places
+            /// the layer in the scene. False if nothing is picked, it was picked in an event no longer shown
+            /// (<paramref name="seen"/>), or it is drawn no more; one drawn anew since (a style or the filter changed) is
+            /// found again, as OutreachPick finds it (<see cref="Again(IReadOnlyList{OutreachLayer.TowerRecord}, OutreachLayer.TowerRecord)"/>).
+            /// </summary>
+            public static bool OfPick(OutreachLayer.TowerRecord tower, OutreachLayer.ConeRecord cone, IReadOnlyList<OutreachLayer.TowerRecord> towers,
+                                      IReadOnlyList<OutreachLayer.ConeRecord> cones, object shown, Matrix4x4 layerToScene, Seen seen,
+                                      out Vector3 centre, out string name)
+            {
+                centre = Vector3.zero;
+                name = null;
+                if (tower != null) cone = null;
+                bool drawnNow = tower != null ? Holds(towers, tower) : cone != null && Holds(cones, cone);
+                if (seen == null || !seen.Counts(tower != null ? (object)tower : cone, shown, drawnNow)) return false;
+                if (!drawnNow)
+                {
+                    // drawn anew since: the same piece or cone, found again
+                    if (tower != null) tower = Again(towers, tower);
+                    else cone = Again(cones, cone);
+                    if (tower == null && cone == null) return false;
+                }
+                centre = layerToScene.MultiplyPoint3x4(tower != null ? OfTower(tower) : OfCone(cone));
+                name = tower != null ? NameOf(tower) : "the jet cone";
+                return true;
+            }
+
+            // Whether a list holds this very record.
+            private static bool Holds<T>(IReadOnlyList<T> records, T record) where T : class
+            {
+                if (records == null) return false;
+                for (int i = 0; i < records.Count; i++)
+                    if (ReferenceEquals(records[i], record)) return true;
+                return false;
+            }
+
+            /// <summary>A tower piece's middle: half way along its axis from where it starts.</summary>
+            public static Vector3 OfTower(OutreachLayer.TowerRecord tower) => tower.Start + tower.Axis * (0.5f * tower.Length);
+
+            /// <summary>
+            /// A jet cone's: half way along its axis, from the apex to the open end. Not the apex: that is the interaction
+            /// point, gone round with nothing picked, and turning about it swings the cone's open end across the view; half
+            /// way, the whole cone stays in the middle of the view as it turns.
+            /// </summary>
+            public static Vector3 OfCone(OutreachLayer.ConeRecord cone) => cone.Apex + cone.Axis * (0.5f * cone.Length);
+
+            /// <summary>A tower piece in words: "the tower" for a tower of one piece, "the tower piece" for one of several.</summary>
+            public static string NameOf(OutreachLayer.TowerRecord tower) => tower.Pieces > 1 ? "the tower piece" : "the tower";
+
+            /// <summary>
+            /// The same tower piece among pieces made anew, as OutreachPick finds it again: the same collection and cell, of
+            /// the same colour and collision if it is still there, else the cell's first; null if the cell is gone.
+            /// </summary>
+            public static OutreachLayer.TowerRecord Again(IReadOnlyList<OutreachLayer.TowerRecord> towers, OutreachLayer.TowerRecord was)
+            {
+                OutreachLayer.TowerRecord sameCell = null;
+                if (towers == null || was == null) return null;
+                foreach (OutreachLayer.TowerRecord t in towers)
+                {
+                    if (t.Collection != was.Collection || System.Math.Abs(t.EtaLow - was.EtaLow) >= 1e-9 || System.Math.Abs(t.PhiLow - was.PhiLow) >= 1e-9) continue;
+                    if (t.Says == was.Says && t.Slot == was.Slot) return t;
+                    if (sameCell == null) sameCell = t;
+                }
+                return sameCell;
+            }
+
+            /// <summary>The same jet cone among cones made anew: the one led by the same particle; null if none is.</summary>
+            public static OutreachLayer.ConeRecord Again(IReadOnlyList<OutreachLayer.ConeRecord> cones, OutreachLayer.ConeRecord was)
+            {
+                int lead = was != null ? Lead(was) : -1;
+                if (lead < 0 || cones == null) return null;
+                foreach (OutreachLayer.ConeRecord c in cones)
+                    if (Lead(c) == lead) return c;
+                return null;
+            }
+
+            private static int Lead(OutreachLayer.ConeRecord cone) => cone.Jet.Members != null && cone.Jet.Members.Length > 0 ? cone.Jet.Members[0] : -1;
+        }
 
         /// <summary>The direction in the scene of the axis the orbit is held to; null for a free orbit.</summary>
         public static Vector3? AxisInScene
@@ -370,7 +576,7 @@ namespace RootView.EditorTools
             sceneView.LookAtDirect(sceneView.pivot - rotation * Vector3.right * moved.x + rotation * Vector3.up * moved.y, rotation);
         }
 
-        /// <summary>Brings the view back to look at the point it orbits — the interaction point, or the origin — as it is turned now.</summary>
+        /// <summary>Brings the view back to look at the point it orbits (<see cref="Centre"/>: what is picked, else the interaction point or the origin), as it is turned now.</summary>
         public static void CentreOnInteractionPoint(SceneView sceneView)
         {
             if (sceneView == null) return;

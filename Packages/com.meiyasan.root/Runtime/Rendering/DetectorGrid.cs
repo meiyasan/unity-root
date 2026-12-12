@@ -107,15 +107,17 @@ namespace RootView.Rendering
         }
 
         // Which planes this camera sees: the ones switched on, and the one that faces it. Decided
-        // for each camera just before it draws, so that every view has its own.
+        // for each camera just before it draws, so that every view has its own. None in a Scene
+        // view while the eye in the Hierarchy hides the detector there.
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
             if (generated == null || !generated.activeSelf) return;
+            bool hidden = SceneViewVisibility.HiddenFrom(camera, gameObject);
             Vector3 forward = camera.transform.forward;
             for (int axis = 0; axis < 3 && axis < generated.transform.childCount; axis++)
             {
                 var plane = generated.transform.GetChild(axis).GetComponent<MeshRenderer>();
-                if (plane != null) plane.enabled = camera != NotFor && Shows(axis, forward, camera.orthographic);
+                if (plane != null) plane.enabled = !hidden && camera != NotFor && Shows(axis, forward, camera.orthographic);
             }
         }
 

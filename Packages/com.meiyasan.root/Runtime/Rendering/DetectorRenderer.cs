@@ -119,6 +119,8 @@ namespace RootView.Rendering
             public long Solids, Triangles;
             /// <summary>True while it is not drawn (see <see cref="SetSubsystemVisible"/>): neither seen, picked nor named.</summary>
             public bool Hidden { get; internal set; }
+            /// <summary>Its own place in the placement tree (<see cref="Tree"/>), holding every solid drawn of it; -1 if nothing of it is drawn.</summary>
+            public int Place { get; internal set; } = -1;
             internal GameObject Object;
             internal int FirstSolid, SolidCount;
         }
@@ -128,6 +130,8 @@ namespace RootView.Rendering
         {
             public Placement Placement;
             public int Shape, Volume, Subsystem;
+            /// <summary>Its own place in the placement tree (<see cref="Tree"/>): the placement it is drawn by.</summary>
+            public int Place;
             public uint Rgba;
             public float MinX, MinY, MinZ, MaxX, MaxY, MaxZ; // detector frame, cm
         }
@@ -152,6 +156,7 @@ namespace RootView.Rendering
         private readonly List<Material> materials = new List<Material>();
         private readonly List<Subsystem> subsystems = new List<Subsystem>();
         private DrawnSolid[] drawn = System.Array.Empty<DrawnSolid>();
+        private PlacementTree tree = new PlacementTree();
 
         public string BundlePath
         {
@@ -398,6 +403,7 @@ namespace RootView.Rendering
             Discard();
             Highlighted = -1;
             HighlightedSolid = -1;
+            pickedPlace = -1;
             var report = new Report { VisLevel = detailDepth };
             LastReport = report;
             string path = ResolvedBundlePath;
@@ -430,6 +436,8 @@ namespace RootView.Rendering
 
         private void Discard()
         {
+            // Whoever holds one of the objects about to go lets go of it first (the editor's selection).
+            PartsGoing?.Invoke(this);
             foreach (Mesh mesh in meshes) DestroyGenerated(mesh);
             foreach (Material material in materials) DestroyGenerated(material);
             meshes.Clear();
@@ -439,11 +447,15 @@ namespace RootView.Rendering
             fileAlphas.Clear();
             subsystems.Clear();
             drawn = System.Array.Empty<DrawnSolid>();
+            tree = new PlacementTree();
+            boxPlace = -1;
             // The picked solid's own drawing hangs under a subsystem and goes with it; its mesh does not.
             if (pickedMesh != null) DestroyGenerated(pickedMesh);
             pickedMesh = null;
             pickedObject = null;
-            pickedMaterial = null;
+            pickedMaterials.Clear(); // (destroyed among the materials)
+            pickedPlace = -1;
+            PickedSolidsDrawn = 0;
             throughMaterial = null;
             if (generated != null) DestroyGenerated(generated);
             generated = null;
@@ -489,13 +501,17 @@ namespace RootView.Rendering
 
             // Depth-first over the cut. Explicit stack: depth is small, but a geometry is data and
             // data should not be able to overflow the call stack. `subsystem` is the index, in
-            // `subsystems`, of the daughter of the world everything below belongs to.
-            var stack = new Stack<(int volume, Placement placement, int depth, int subsystem)>();
-            stack.Push((bundle.TopVolume, Placement.Identity, 0, -1));
+            // `subsystems`, of the daughter of the world everything below belongs to; `node` the
+            // placement that put the volume there (an index into the bundle's nodes, -1 for the world):
+            // where each solid drawn is in the placement tree is kept as the walk goes (see Tree).
+            var stack = new Stack<(int volume, Placement placement, int depth, int subsystem, int node)>();
+            stack.Push((bundle.TopVolume, Placement.Identity, 0, -1, -1));
+            var places = new PlacementTree();
             while (stack.Count > 0)
             {
-                (int volumeIndex, Placement placement, int depth, int subsystem) = stack.Pop();
+                (int volumeIndex, Placement placement, int depth, int subsystem, int nodeIndex) = stack.Pop();
                 report.NodesVisited++;
+                places.Enter(depth, nodeIndex);
                 BundleVolume volume = bundle.Volumes[volumeIndex];
                 bool visible = (volume.Flags & VolumeFlags.Visible) != 0;
                 bool showDaughters = (volume.Flags & VolumeFlags.VisibleDaughters) != 0 && depth < detailDepth && volume.NodeCount > 0;
@@ -525,7 +541,7 @@ namespace RootView.Rendering
                         }
                         if (batch.Positions.Count + shape.VertexCount > ChunkVertexLimit)
                             Flush(batch, MaterialFor(rgba, materialOf), owner, report);
-                        var solid = new DrawnSolid { Placement = placement, Shape = volume.Shape, Volume = volumeIndex, Subsystem = subsystem, Rgba = rgba };
+                        var solid = new DrawnSolid { Placement = placement, Shape = volume.Shape, Volume = volumeIndex, Subsystem = subsystem, Place = places.Drawn(depth), Rgba = rgba };
                         Append(batch, shape, placement, ref solid);
                         solids.Add(solid);
                         owner.Solids++;
@@ -543,16 +559,22 @@ namespace RootView.Rendering
                         // Each daughter of the world is a subsystem of its own, even when two of
                         // them place the same volume: an exploded view moves them separately.
                         int inSubsystem = depth == 0 ? AddSubsystem(bundle.Name(node.Name), (int)node.Volume) : subsystem;
-                        stack.Push(((int)node.Volume, placement.Then(Placement.From(node)), depth + 1, inSubsystem));
+                        stack.Push(((int)node.Volume, placement.Then(Placement.From(node)), depth + 1, inSubsystem, (int)(volume.FirstNode + k)));
                     }
             }
 
             foreach (KeyValuePair<(int subsystem, uint rgba), Batch> entry in batches)
                 Flush(entry.Value, MaterialFor(entry.Key.rgba, materialOf), subsystems[entry.Key.subsystem], report);
 
-            // Solids grouped by subsystem, so a ray that misses a subsystem's box skips all of it.
-            solids.Sort((a, b) => a.Subsystem.CompareTo(b.Subsystem));
+            // Solids grouped by subsystem, so a ray that misses a subsystem's box skips all of it; within
+            // one, in the walk's order (a solid's place is made as it is drawn, so the places of the solids
+            // count up along the walk), which keeps every placed volume's solids one run of the order.
+            solids.Sort((a, b) => a.Subsystem != b.Subsystem ? a.Subsystem.CompareTo(b.Subsystem) : a.Place.CompareTo(b.Place));
             drawn = solids.ToArray();
+            var placeOfSolid = new int[drawn.Length];
+            for (int i = 0; i < drawn.Length; i++) placeOfSolid[i] = drawn[i].Place;
+            places.Finish(placeOfSolid);
+            tree = places;
             double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
             double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
             foreach (Subsystem each in subsystems)
@@ -583,6 +605,8 @@ namespace RootView.Rendering
             {
                 if (subsystems[i].SolidCount == 0) subsystems[i].Min = subsystems[i].Max = Vec3.Zero;
                 subsystems[i].Centre = weight[i] > 0 ? weighted[i] / weight[i] : Vec3.Zero;
+                // its own place: the one at the top of the way down to any of its solids
+                subsystems[i].Place = subsystems[i].SolidCount > 0 ? tree.Above(tree.PlaceOf(subsystems[i].FirstSolid), 1) : -1;
             }
 
             report.Colours = materialOf.Count;
@@ -706,6 +730,23 @@ namespace RootView.Rendering
         /// <summary>Raised after any detector was rebuilt: for whoever has to do something to every new mesh.</summary>
         public static event System.Action<DetectorRenderer> AnyRebuilt;
 
+        /// <summary>
+        /// Raised before the objects a detector made — its parts, under "Detector (generated)" — are destroyed:
+        /// at every rebuild (another level of detail, another file), and when the detector is disabled (a
+        /// script reload, entering or leaving Play mode). Whoever holds one of them lets go of it here: the
+        /// editor moves a part's selection to the detector's own object, which stays, and back once it is built.
+        /// </summary>
+        public static event System.Action<DetectorRenderer> PartsGoing;
+
+        /// <summary>
+        /// Raised when what is picked out is drawn (<see cref="HighlightSolid"/>, <see cref="HighlightPlace"/>):
+        /// its own drawing, made at the first pick after a build and hung under the part's object, which is then
+        /// what the editor selects. For whoever has to do to it what is done to every mesh at
+        /// <see cref="AnyRebuilt"/>: the editor keeps Unity's selection outline off it (a volume picked out can
+        /// be a million triangles, drawn twice).
+        /// </summary>
+        public static event System.Action<DetectorRenderer, MeshRenderer> PickedDrawn;
+
         /// <summary>The object of the scene that stands for a subsystem; null if it is not drawn.</summary>
         public GameObject ObjectOf(int index) => index >= 0 && index < subsystems.Count ? subsystems[index].Object : null;
 
@@ -761,6 +802,8 @@ namespace RootView.Rendering
         {
             /// <summary>Indices into the bundle's volumes and shapes, and into <see cref="Subsystems"/>.</summary>
             public int Volume, Shape, Subsystem;
+            /// <summary>Its own place in the placement tree (<see cref="Tree"/>): the placement it is drawn by.</summary>
+            public int Place;
             /// <summary>Its box in the detector's frame (cm), where the file puts it; the subsystem's offset is not included.</summary>
             public Vec3 Min, Max;
             /// <summary>The colour it is drawn in, 0xAABBGGRR.</summary>
@@ -776,10 +819,115 @@ namespace RootView.Rendering
             DrawnSolid d = drawn[index];
             return new Solid
             {
-                Volume = d.Volume, Shape = d.Shape, Subsystem = d.Subsystem, Rgba = d.Rgba,
+                Volume = d.Volume, Shape = d.Shape, Subsystem = d.Subsystem, Place = d.Place, Rgba = d.Rgba,
                 Min = new Vec3(d.MinX, d.MinY, d.MinZ), Max = new Vec3(d.MaxX, d.MaxY, d.MaxZ),
                 Triangles = (int)(bundle.Shapes[d.Shape].IndexCount / 3),
             };
+        }
+
+        // ---- the placement tree: the levels a part is made of ------------------------------------
+
+        /// <summary>
+        /// Where each drawn solid is in the detector's placement tree: the placed volumes ("places") on the way
+        /// down from the world to it, each with the run of drawn solids it holds — a part, what is placed in it,
+        /// and so on to the solid's own placement. Made anew at every build; empty before one.
+        /// </summary>
+        public PlacementTree Tree => tree;
+
+        /// <summary>The subsystem a place is in; -1 for none.</summary>
+        public int SubsystemOfPlace(int place) =>
+            place >= 0 && place < tree.Count && tree.SolidCount(place) > 0 ? drawn[tree.FirstSolid(place)].Subsystem : -1;
+
+        /// <summary>The volume a place puts there: an index into the bundle's volumes; -1 for none.</summary>
+        public int VolumeOfPlace(int place)
+        {
+            if (bundle == null || place < 0 || place >= tree.Count) return -1;
+            int node = tree.Node(place);
+            return node >= 0 ? (int)bundle.Nodes[node].Volume : bundle.TopVolume;
+        }
+
+        /// <summary>A place's own name: its placement's, as the file names it (the volume's name and its copy, often), or the world's.</summary>
+        public string PlaceName(int place)
+        {
+            if (bundle == null || place < 0 || place >= tree.Count) return string.Empty;
+            int node = tree.Node(place);
+            return node >= 0 ? bundle.Name(bundle.Nodes[node].Name) : bundle.Name(bundle.Volumes[bundle.TopVolume].Name);
+        }
+
+        /// <summary>The names of the places on the way down to a place, its part's first and its own last.</summary>
+        public List<string> PlacePath(int place)
+        {
+            var names = new List<string>();
+            if (place < 0 || place >= tree.Count) return names;
+            for (int p = place; p >= 0; p = tree.Parent(p)) names.Add(PlaceName(p));
+            names.Reverse();
+            return names;
+        }
+
+        /// <summary>
+        /// The place a path of names leads to below a subsystem (see <see cref="PlacePath"/>, here without the
+        /// part's own name): as deep as the path is still drawn — the part itself if none of it is. -1 if the
+        /// subsystem has nothing drawn.
+        /// </summary>
+        public int PlaceAlong(int subsystem, IReadOnlyList<string> below)
+        {
+            if (subsystem < 0 || subsystem >= subsystems.Count) return -1;
+            return tree.Along(subsystems[subsystem].Place, below, PlaceName, out _);
+        }
+
+        /// <summary>How many triangles the solids drawn within a place have.</summary>
+        public long TrianglesOf(int place)
+        {
+            if (bundle == null || place < 0 || place >= tree.Count) return 0;
+            long triangles = 0;
+            for (int i = tree.FirstSolid(place), end = i + tree.SolidCount(place); i < end; i++) triangles += bundle.Shapes[drawn[i].Shape].IndexCount / 3;
+            return triangles;
+        }
+
+        // The box of the place asked for last, in the detector's frame where the file puts it (cm): its solids
+        // are gone through once, not at each repaint.
+        private int boxPlace = -1;
+        private Vec3 boxMin, boxMax;
+
+        /// <summary>The box of a place's solids in the detector's frame (cm), where the file puts them (the part's move and turn not included); false for no such place.</summary>
+        public bool BoxOfPlace(int place, out Vec3 min, out Vec3 max)
+        {
+            min = max = Vec3.Zero;
+            if (SubsystemOfPlace(place) < 0) return false;
+            if (place != boxPlace)
+            {
+                double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
+                double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
+                for (int i = tree.FirstSolid(place), end = i + tree.SolidCount(place); i < end; i++)
+                {
+                    DrawnSolid d = drawn[i];
+                    minX = System.Math.Min(minX, d.MinX); minY = System.Math.Min(minY, d.MinY); minZ = System.Math.Min(minZ, d.MinZ);
+                    maxX = System.Math.Max(maxX, d.MaxX); maxY = System.Math.Max(maxY, d.MaxY); maxZ = System.Math.Max(maxZ, d.MaxZ);
+                }
+                boxMin = new Vec3(minX, minY, minZ);
+                boxMax = new Vec3(maxX, maxY, maxZ);
+                boxPlace = place;
+            }
+            min = boxMin;
+            max = boxMax;
+            return true;
+        }
+
+        /// <summary>Where a place's solids are now, exploded or not, as a box in world space.</summary>
+        public Bounds WorldBoundsOfPlace(int place)
+        {
+            if (!BoxOfPlace(place, out Vec3 min, out Vec3 max)) return new Bounds();
+            int subsystem = SubsystemOfPlace(place);
+            var bounds = new Bounds();
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var p = subsystems[subsystem].ToDrawn(new Vec3((corner & 1) == 0 ? min.X : max.X, (corner & 2) == 0 ? min.Y : max.Y,
+                                 (corner & 4) == 0 ? min.Z : max.Z));
+                Vector3 world = transform.TransformPoint(DetectorFrame.Point(p));
+                if (corner == 0) bounds = new Bounds(world, Vector3.zero);
+                else bounds.Encapsulate(world);
+            }
+            return bounds;
         }
 
         /// <summary>Where a solid is now, exploded or not, as a box in world space.</summary>
@@ -801,42 +949,122 @@ namespace RootView.Rendering
         private const string PickedName = "Picked solid";
         private GameObject pickedObject;
         private Mesh pickedMesh;
-        private Material pickedMaterial;
+        // The materials what is picked out is drawn with, one per colour: made as they are first needed.
+        private readonly Dictionary<uint, Material> pickedMaterials = new Dictionary<uint, Material>();
+        // The place drawn picked out by the picked drawing (a single solid's own, or a volume's), or -1.
+        private int pickedPlace = -1;
 
         /// <summary>The single solid drawn picked out, or -1.</summary>
         public int HighlightedSolid { get; private set; } = -1;
 
         /// <summary>
-        /// Picks out one solid (-1: none), letting any subsystem go. The solids of a subsystem are
-        /// drawn merged, so one of them cannot be tinted where it is: it is drawn once more, alone,
-        /// from the very same vertices and after the rest — at equal depth the later drawing wins,
-        /// with no offset to tune and no fighting.
+        /// The place picked out (see <see cref="Tree"/>), whatever its level: a part's own (<see cref="Highlighted"/>),
+        /// a single solid's (<see cref="HighlightedSolid"/>), or a volume's between the two (<see cref="HighlightPlace"/>); -1 for none.
+        /// </summary>
+        public int HighlightedPlace => Highlighted >= 0 && Highlighted < subsystems.Count ? subsystems[Highlighted].Place : pickedPlace;
+
+        /// <summary>
+        /// At most this many triangles are drawn picked out: of a larger volume picked, only some solids are,
+        /// spread evenly over it (<see cref="PickedSolidsDrawn"/>). Building them all would stall the editor
+        /// for seconds on the largest; this many show where the volume is and its shape.
+        /// </summary>
+        public const int PickedTrianglesAtMost = 1_000_000;
+
+        /// <summary>How many of the solids of what is drawn picked out (a solid, or a volume's) are drawn so: all of them, unless they have more than <see cref="PickedTrianglesAtMost"/> triangles (then some, at least one).</summary>
+        public int PickedSolidsDrawn { get; private set; }
+
+        /// <summary>
+        /// Picks out one solid (-1: none — nor any volume picked out), letting any subsystem go. The solids
+        /// of a subsystem are drawn merged, so one of them cannot be tinted where it is: it is drawn once
+        /// more, alone, from the very same vertices and after the rest — at equal depth the later drawing
+        /// wins, with no offset to tune and no fighting.
         /// </summary>
         public void HighlightSolid(int index)
         {
             if (index >= SolidCount) index = -1;
-            if (index >= 0) Highlight(-1);
-            HighlightedSolid = index;
             if (index < 0)
             {
-                if (pickedObject != null) pickedObject.SetActive(false);
+                LetPickedGo();
                 return;
             }
-            DrawnSolid solid = drawn[index];
-            Subsystem owner = subsystems[solid.Subsystem];
-            if (pickedMaterial == null)
+            Highlight(-1);
+            HighlightedSolid = index;
+            pickedPlace = drawn[index].Place;
+            DrawPicked(index, 1);
+        }
+
+        /// <summary>
+        /// Picks out one place of <see cref="Tree"/> (-1: none): a part's own as <see cref="Highlight"/> does, a
+        /// single solid's as <see cref="HighlightSolid"/> does, and a volume between the two — a level of what a
+        /// part is made of — with every solid drawn within it, drawn once more as a single solid is (past
+        /// <see cref="PickedTrianglesAtMost"/> triangles, some of them).
+        /// </summary>
+        public void HighlightPlace(int place)
+        {
+            if (place < 0 || place >= tree.Count || tree.SolidCount(place) <= 0)
             {
-                Shader shader = Resources.Load<Shader>("RootView/Detector");
-                if (shader == null) return; // the fallback shader cannot pick anything out
-                pickedMaterial = new Material(shader) { name = "Detector picked solid", hideFlags = HideFlags.DontSave };
-                pickedMaterial.SetFloat(HighlightId, 1f);
-                pickedMaterial.renderQueue = (int)RenderQueue.Geometry + 1;
-                // Among the detector's materials, so that it draws both faces while something is cut, as they do.
-                materials.Add(pickedMaterial);
-                if (materials.Count > 1 && materials[0] != null && materials[0].HasProperty("_Cull"))
-                    pickedMaterial.SetFloat("_Cull", materials[0].GetFloat("_Cull"));
+                Highlight(-1);
+                LetPickedGo();
+                return;
             }
-            pickedMaterial.SetColor("_BaseColor", new Color32((byte)(solid.Rgba & 0xff), (byte)((solid.Rgba >> 8) & 0xff), (byte)((solid.Rgba >> 16) & 0xff), 255));
+            int first = tree.FirstSolid(place), count = tree.SolidCount(place), subsystem = drawn[first].Subsystem;
+            // (a part drawn as one solid is picked out as the part: the editor shows it as that solid)
+            if (place == subsystems[subsystem].Place)
+            {
+                Highlight(subsystem);
+                return;
+            }
+            int own = tree.SolidOf(place);
+            if (own >= 0)
+            {
+                HighlightSolid(own);
+                return;
+            }
+            Highlight(-1);
+            HighlightedSolid = -1;
+            pickedPlace = place;
+            DrawPicked(first, count);
+        }
+
+        // What the picked drawing shows is let go.
+        private void LetPickedGo()
+        {
+            HighlightedSolid = -1;
+            pickedPlace = -1;
+            if (pickedObject != null) pickedObject.SetActive(false);
+        }
+
+        // The solids picked out — one, or a volume's run of them — drawn once more, alone, after the rest
+        // (see HighlightSolid): under the same parent as their own drawing, so they move with an exploded view;
+        // a piece for each colour, then all of them once more for the tint that shows them through whatever
+        // hides them. Past PickedTrianglesAtMost triangles, solids spread evenly over the run, up to that many.
+        private void DrawPicked(int first, int count)
+        {
+            Shader shader = Resources.Load<Shader>("RootView/Detector");
+            if (shader == null) return; // the fallback shader cannot pick anything out
+            Subsystem owner = subsystems[drawn[first].Subsystem];
+            long total = 0;
+            for (int i = first; i < first + count; i++) total += bundle.Shapes[drawn[i].Shape].IndexCount / 3;
+            var chosen = new List<int>(count);
+            long seen = 0, taken = 0;
+            for (int i = first; i < first + count; i++)
+            {
+                long triangles = bundle.Shapes[drawn[i].Shape].IndexCount / 3;
+                seen += triangles;
+                // past the most drawn, a solid is taken while the share taken is not ahead of the share gone through
+                if (count > 1 && total > PickedTrianglesAtMost && (taken + triangles) * (double)total > (double)PickedTrianglesAtMost * seen) continue;
+                chosen.Add(i);
+                taken += triangles;
+            }
+            if (chosen.Count == 0)
+            {
+                // a few solids, each past the most drawn: the smallest of them, so that something shows where the volume is
+                int smallest = first;
+                for (int i = first + 1; i < first + count; i++)
+                    if (bundle.Shapes[drawn[i].Shape].IndexCount < bundle.Shapes[drawn[smallest].Shape].IndexCount) smallest = i;
+                chosen.Add(smallest);
+            }
+            PickedSolidsDrawn = chosen.Count;
             if (pickedObject == null)
             {
                 pickedObject = new GameObject(PickedName) { hideFlags = HideFlags.DontSave | HideFlags.HideInHierarchy };
@@ -846,28 +1074,59 @@ namespace RootView.Rendering
                 meshRenderer.shadowCastingMode = ShadowCastingMode.Off;
                 meshRenderer.receiveShadows = false;
             }
-            {
-                Material through = ThroughMaterial();
-                pickedObject.GetComponent<MeshRenderer>().sharedMaterials = through != null ? new[] { pickedMaterial, through } : new[] { pickedMaterial };
-            }
-            // Under the same parent as the solid's own drawing, so it moves with an exploded view.
-            pickedObject.transform.SetParent(owner.Object.transform, false);
+            // By colour: a piece of the mesh for each, drawn in its own.
+            chosen.Sort((a, b) => drawn[a].Rgba != drawn[b].Rgba ? drawn[a].Rgba.CompareTo(drawn[b].Rgba) : a.CompareTo(b));
             var batch = new Batch();
-            DrawnSolid scratch = solid;
-            Append(batch, bundle.Shapes[solid.Shape], solid.Placement, ref scratch);
+            var pieces = new List<(uint rgba, int start, int length)>();
+            foreach (int i in chosen)
+            {
+                DrawnSolid scratch = drawn[i];
+                int start = batch.Indices.Count;
+                Append(batch, bundle.Shapes[scratch.Shape], scratch.Placement, ref scratch);
+                if (pieces.Count > 0 && pieces[pieces.Count - 1].rgba == scratch.Rgba)
+                    pieces[pieces.Count - 1] = (scratch.Rgba, pieces[pieces.Count - 1].start, batch.Indices.Count - pieces[pieces.Count - 1].start);
+                else pieces.Add((scratch.Rgba, start, batch.Indices.Count - start));
+            }
+            Material through = ThroughMaterial();
+            var used = new Material[pieces.Count + (through != null ? 1 : 0)];
+            for (int k = 0; k < pieces.Count; k++) used[k] = PickedMaterial(shader, pieces[k].rgba);
+            if (through != null) used[pieces.Count] = through;
+            pickedObject.GetComponent<MeshRenderer>().sharedMaterials = used;
+            pickedObject.transform.SetParent(owner.Object.transform, false);
             pickedMesh.Clear();
             pickedMesh.indexFormat = batch.Positions.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             pickedMesh.SetVertices(batch.Positions);
             pickedMesh.SetNormals(batch.Normals);
-            pickedMesh.SetTriangles(batch.Indices, 0, true);
+            pickedMesh.subMeshCount = used.Length;
+            for (int k = 0; k < pieces.Count; k++) pickedMesh.SetTriangles(batch.Indices, pieces[k].start, pieces[k].length, k, false);
+            if (through != null) pickedMesh.SetTriangles(batch.Indices, 0, batch.Indices.Count, pieces.Count, false);
+            pickedMesh.RecalculateBounds();
             pickedObject.SetActive(true);
+            PickedDrawn?.Invoke(this, pickedObject.GetComponent<MeshRenderer>());
         }
 
-        /// <summary>Picks out one subsystem (-1: none), letting any single solid go. Nothing is rebuilt: its renderers get a property each.</summary>
+        // The material a solid of a colour is drawn picked out with: the detector's own shader, tinted, solid,
+        // after everything else of the detector.
+        private Material PickedMaterial(Shader shader, uint rgba)
+        {
+            if (pickedMaterials.TryGetValue(rgba, out Material made) && made != null) return made;
+            var material = new Material(shader) { name = "Detector picked solid", hideFlags = HideFlags.DontSave };
+            material.SetFloat(HighlightId, 1f);
+            material.renderQueue = (int)RenderQueue.Geometry + 1;
+            material.SetColor("_BaseColor", new Color32((byte)(rgba & 0xff), (byte)((rgba >> 8) & 0xff), (byte)((rgba >> 16) & 0xff), 255));
+            // Among the detector's materials, so that it draws both faces while something is cut, as they do.
+            materials.Add(material);
+            if (materials.Count > 1 && materials[0] != null && materials[0].HasProperty("_Cull"))
+                material.SetFloat("_Cull", materials[0].GetFloat("_Cull"));
+            pickedMaterials[rgba] = material;
+            return material;
+        }
+
+        /// <summary>Picks out one subsystem (-1: none), letting any single solid or volume go. Nothing is rebuilt: its renderers get a property each.</summary>
         public void Highlight(int index)
         {
             if (index >= subsystems.Count) index = -1;
-            if (index >= 0 && HighlightedSolid >= 0) HighlightSolid(-1);
+            if (index >= 0 && pickedPlace >= 0) LetPickedGo();
             if (Highlighted >= 0 && Highlighted < subsystems.Count) SetHighlight(subsystems[Highlighted], false);
             Highlighted = index;
             if (index >= 0) SetHighlight(subsystems[index], true);
@@ -1080,12 +1339,15 @@ namespace RootView.Rendering
         /// <summary>
         /// The nearest drawn surface along a ray given in the detector's frame (cm), or false.
         /// <paramref name="hidden"/>, if given, says which points are cut away by a sectional view
-        /// and must be passed through. Exploded positions are honoured.
+        /// and must be passed through; <paramref name="passThrough"/>, which subsystems the ray goes
+        /// through as if they were not there (hidden or not pickable in the view clicked). Exploded
+        /// positions are honoured.
         ///
         /// No colliders are involved: the ray is tested against each subsystem's box, then each of
         /// its solids' boxes, then the triangles of the few solids left, in the solid's own frame.
         /// </summary>
-        public bool Pick(Vec3 origin, Vec3 direction, out Hit hit, System.Func<Vec3, bool> hidden = null, int onlySubsystem = -1)
+        public bool Pick(Vec3 origin, Vec3 direction, out Hit hit, System.Func<Vec3, bool> hidden = null, int onlySubsystem = -1,
+                         System.Func<int, bool> passThrough = null)
         {
             hit = new Hit { Distance = double.MaxValue, Volume = -1, Subsystem = -1, Solid = -1 };
             if (bundle == null) return false;
@@ -1093,7 +1355,7 @@ namespace RootView.Rendering
             {
                 if (onlySubsystem >= 0 && s != onlySubsystem) continue;
                 Subsystem subsystem = subsystems[s];
-                if (subsystem.SolidCount == 0 || subsystem.Hidden) continue;
+                if (subsystem.SolidCount == 0 || subsystem.Hidden || (passThrough != null && passThrough(s))) continue;
                 // Moving and turning the subsystem is the same as moving and turning the ray back.
                 Vec3 o = subsystem.FromDrawn(origin);
                 Vec3 d = subsystem.Turned.Undo(direction);

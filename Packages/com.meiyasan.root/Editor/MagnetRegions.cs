@@ -101,7 +101,7 @@ namespace RootView.EditorTools
             ToolchainSettings.SavedField s = FieldTools.Settings;
             DetectorRenderer detector = null;
             foreach (DetectorRenderer one in DetectorRenderer.All) if (one != null) detector = one;
-            if (detector == null) return;
+            if (detector == null || SceneViewVisibility.HiddenFrom(view.camera, detector.gameObject)) return; // nothing while the eye hides the detector here
             if (label == null) label = new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.9f, 0.92f, 1f) } };
             // Names are one thing to the eye: with the parts' names switched off (Display > Show > Part names),
             // the magnets' are not written either — "Solenoid" stayed alone on a detector with no name on it.

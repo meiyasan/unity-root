@@ -131,10 +131,11 @@ namespace RootView.Rendering
         /// <summary>Puts back everything the stage borrowed.</summary>
         // The Scene view's camera is set up by Unity before every frame (its sky, or the editor's
         // grey); it is given the stage's background just before it draws. The camera is the
-        // editor's own and is not saved with anything.
+        // editor's own and is not saved with anything. Not while the eye in the Hierarchy hides the
+        // detector there: the view is then Unity's own, as if nothing of the detector were in it.
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
-            if (!sceneView || camera.cameraType != CameraType.SceneView) return;
+            if (!sceneView || camera.cameraType != CameraType.SceneView || SceneViewVisibility.HiddenFrom(camera, gameObject)) return;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = background;
         }

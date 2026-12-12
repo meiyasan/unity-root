@@ -25,9 +25,20 @@ namespace RootView.EditorTools
     /// parts at equal depth — a beamline seen from the side — replace one another continuously.)
     /// Zooming in brings the others out.
     ///
-    /// Clicking a solid picks that solid out, and clicking a name picks the whole subsystem; what is
-    /// picked stays selected and is what the Inspector shows (<see cref="DetectorPartPanel"/>).
-    /// Clicking it again — at once or later — flies the view to it. Clicking empty space lets it go.
+    /// Clicking the detector goes down into it one level a click, as Unity opens nested prefabs: with
+    /// nothing of it selected, a click selects the detector itself; the next, the part under the
+    /// pointer; each further click the volume one level deeper on the way down to the solid under the
+    /// pointer (the whole volume picked out: every solid drawn within it), down to the solid itself,
+    /// where it stays. A click elsewhere in the same detector picks the level just below the deepest
+    /// one it shares with what is picked (another part: that part; a sibling volume: that sibling).
+    /// Clicking a name picks that part at once. What is picked stays selected — the part's own object,
+    /// listed under the detector in the Hierarchy — and the Inspector says which level of it is picked
+    /// (<see cref="DetectorPartEditor"/>). A double click flies the view to the part under the pointer;
+    /// clicking empty space lets it go.
+    ///
+    /// The Hierarchy's eye and hand hold here as for Unity's own objects: a detector or a part the eye
+    /// hides in a Scene view has no name there and is not under the pointer; one the hand makes
+    /// unpickable is passed through, its name too, and a click goes to what is behind.
     /// </summary>
     [InitializeOnLoad]
     public static class DetectorLabels
@@ -106,8 +117,8 @@ namespace RootView.EditorTools
             public float Distance;
             public Vector2 Anchor; // the point on the part, on screen, GUI points
             public bool Behind;    // something else is in front of that point
-            public int Solid;      // the picked solid this names, or -1 for a subsystem
-            public int Priority;   // 0: a picked solid's own name; 1: hovered or picked; 2: on screen already; 3: the rest
+            public int Place;      // the level picked within a part this names (a volume, a solid), or -1 for a subsystem
+            public int Priority;   // 0: the picked level's own name; 1: hovered or picked; 2: on screen already; 3: the rest
         }
 
         private struct Drawn
@@ -115,7 +126,7 @@ namespace RootView.EditorTools
             public Rect Rect;
             public DetectorRenderer Renderer;
             public int Index;
-            public int Solid; // -1: the subsystem's name
+            public int Place; // -1: the subsystem's name
             public string Name;
         }
 
@@ -139,6 +150,8 @@ namespace RootView.EditorTools
             SceneView.beforeSceneGui += BeforeSceneGui;
             Selection.selectionChanged -= FollowSelection;
             Selection.selectionChanged += FollowSelection;
+            DetectorRenderer.PartsGoing -= Forget;
+            DetectorRenderer.PartsGoing += Forget;
         }
 
         // What is picked out is what is selected: when the selection moves to anything else — a view's
@@ -152,44 +165,86 @@ namespace RootView.EditorTools
             if (chosen != null)
                 foreach (DetectorRenderer renderer in DetectorRenderer.All)
                 {
+                    if (renderer == null) continue;
+                    // The detector itself (or the holder of its parts, which is never a level of its own):
+                    // the whole of it, nothing of it picked out.
+                    if (chosen == renderer.gameObject || (renderer.IsGenerated(chosen) && OrbitCamera.PartOf(renderer, chosen) < 0))
+                    {
+                        if (picked.Renderer == renderer && picked.Subsystem < 0 && !AnyHighlight()) return;
+                        LetGoOfHighlights();
+                        picked = new Target { Renderer = renderer, Subsystem = -1, Solid = -1, Place = -1 };
+                        SceneView.RepaintAll();
+                        return;
+                    }
                     int subsystem = OrbitCamera.PartOf(renderer, chosen); // the part, or anything under it (its meshes)
                     if (subsystem < 0) continue;
-                    // Selected by a click on one of its elements: the element stays picked out.
-                    if (picked.Renderer == renderer && picked.Subsystem == subsystem && picked.Solid >= 0 && renderer.HighlightedSolid == picked.Solid) return;
+                    // Selected by a click on a level within it (a volume, a solid): that level stays picked out.
+                    if (picked.Renderer == renderer && picked.Subsystem == subsystem && picked.Place >= 0 && renderer.HighlightedPlace == picked.Place) return;
                     foreach (DetectorRenderer other in DetectorRenderer.All)
                         if (other != null && other != renderer) { other.Highlight(-1); other.HighlightSolid(-1); }
                     renderer.Highlight(subsystem);
-                    picked = new Target { Renderer = renderer, Subsystem = subsystem, Solid = -1 };
+                    picked = new Target { Renderer = renderer, Subsystem = subsystem, Solid = -1, Place = renderer.Subsystems[subsystem].Place };
                     SceneView.RepaintAll();
                     return;
                 }
             if (picked.Renderer == null && !AnyHighlight()) return;
             picked = default;
+            LetGoOfHighlights();
+            SceneView.RepaintAll();
+        }
+
+        private static void LetGoOfHighlights()
+        {
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
             {
                 if (renderer == null) continue;
                 renderer.Highlight(-1);
                 renderer.HighlightSolid(-1);
             }
-            SceneView.RepaintAll();
         }
 
         private static bool AnyHighlight()
         {
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
-                if (renderer != null && (renderer.Highlighted >= 0 || renderer.HighlightedSolid >= 0)) return true;
+                if (renderer != null && (renderer.Highlighted >= 0 || renderer.HighlightedPlace >= 0)) return true;
             return false;
+        }
+
+        // A detector's parts are about to go (a rebuild, a script reload): what was picked in it is numbered
+        // in the build that goes with them. (The selection itself is moved, and put back, by DetectorHierarchy.)
+        // The detector itself, whose object stays, stays picked.
+        private static void Forget(DetectorRenderer renderer)
+        {
+            if (renderer != null && picked.Renderer == renderer && picked.Subsystem >= 0) picked = default;
+        }
+
+        // Whether a part itself is what is picked (not a level within it).
+        private static bool PartPicked(DetectorRenderer renderer, int subsystem) =>
+            picked.Renderer == renderer && picked.Subsystem == subsystem && picked.Solid < 0 &&
+            (picked.Place < 0 || picked.Place == renderer.Subsystems[subsystem].Place);
+
+        // The level picked within a part of a detector, below the part itself — a volume, a solid — while it is
+        // picked out; else -1.
+        private static int LevelPicked(DetectorRenderer renderer)
+        {
+            if (picked.Renderer != renderer || picked.Subsystem < 0 || picked.Subsystem >= renderer.Subsystems.Count) return -1;
+            int place = picked.Place;
+            if (place < 0 || place >= renderer.Tree.Count || place == renderer.Subsystems[picked.Subsystem].Place || renderer.HighlightedPlace != place) return -1;
+            return renderer.Bundle != null && renderer.VolumeOfPlace(place) >= 0 ? place : -1;
         }
 
         // ---- the pointer -------------------------------------------------------------------------
 
+        // What a point is on, or what is picked: a detector (Subsystem -1: the detector itself), a part of it,
+        // and the level within the part — a place of the detector's placement tree (DetectorRenderer.Tree).
         private struct Target
         {
             public DetectorRenderer Renderer;
             public int Subsystem;
-            public int Solid; // -1: the subsystem as a whole
+            public int Solid; // the solid under the pointer, or the one picked; -1: none (a name, a part, a volume)
+            public int Place; // the level: a part's own place, a volume's, a solid's; -1: none (a part's name: the part)
             public float Distance; // from the eye to the point met, world units; 0 for a name
-            public bool Same(Target other) => Renderer == other.Renderer && Subsystem == other.Subsystem && Solid == other.Solid;
+            public bool Same(Target other) => Renderer == other.Renderer && Subsystem == other.Subsystem && Solid == other.Solid && Place == other.Place;
         }
 
         private static readonly int ClickControl = "RootView.DetectorLabels.Click".GetHashCode();
@@ -197,22 +252,39 @@ namespace RootView.EditorTools
         private static bool takesClick;
         private static string unityWouldSelect;
         private static Vector2 lookedAt = new Vector2(float.NaN, float.NaN);
+        private static object lookedOn; // what was under the pointer then: a tower or a jet cone, a part's name, or nothing
         private static int pressedClicks;
         private static bool pressedOnNothing;
         private static Vector2 nothingAt;
 
-        /// <summary>What is picked out, for checking over MCP: "subsystem" or "subsystem / volume", or null.</summary>
+        /// <summary>
+        /// What is picked out, for checking over MCP: "subsystem", or "subsystem / volume" for a volume or a
+        /// solid within it (the volume's name, as the Inspector shows it); the detector's own name when the
+        /// detector itself is; null for nothing.
+        /// </summary>
         public static string Picked
         {
             get
             {
-                if (picked.Renderer == null || picked.Subsystem < 0 || picked.Subsystem >= picked.Renderer.Subsystems.Count) return null;
+                if (picked.Renderer == null) return null;
+                if (picked.Subsystem < 0) return picked.Renderer.name;
+                if (picked.Subsystem >= picked.Renderer.Subsystems.Count) return null;
                 string name = picked.Renderer.Subsystems[picked.Subsystem].Name;
-                if (picked.Solid < 0 || picked.Solid >= picked.Renderer.SolidCount) return name;
                 Geometry.DetectorBundle bundle = picked.Renderer.Bundle;
-                return name + " / " + bundle.Name(bundle.Volumes[picked.Renderer.SolidAt(picked.Solid).Volume].Name);
+                if (picked.Solid >= 0 && picked.Solid < picked.Renderer.SolidCount)
+                    return name + " / " + bundle.Name(bundle.Volumes[picked.Renderer.SolidAt(picked.Solid).Volume].Name);
+                int volume = picked.Place != picked.Renderer.Subsystems[picked.Subsystem].Place ? picked.Renderer.VolumeOfPlace(picked.Place) : -1;
+                return volume >= 0 ? name + " / " + bundle.Name(bundle.Volumes[volume].Name) : name;
             }
         }
+
+        /// <summary>How deep what is picked is, for checking: -1 nothing, 0 the detector itself, 1 a part, 2 what is placed in a part, and so on to a solid.</summary>
+        public static int PickedLevel =>
+            picked.Renderer == null ? -1 : picked.Subsystem < 0 ? 0 : picked.Place >= 0 && picked.Place < picked.Renderer.Tree.Count ? picked.Renderer.Tree.Depth(picked.Place) : 1;
+
+        /// <summary>The names of the placements on the way down to what is picked, its part's first, joined by " / "; null for nothing, or the detector itself.</summary>
+        public static string PickedPath =>
+            picked.Renderer == null || picked.Subsystem < 0 || picked.Place < 0 ? null : string.Join(" / ", picked.Renderer.PlacePath(picked.Place));
 
         // With any other tool a click in the Scene view selects what is under it, and under it here
         // is a generated mesh object: a batch of many solids, of no use selected. So while the
@@ -249,7 +321,7 @@ namespace RootView.EditorTools
 
             // Over something a click picks — a part of the detector, or a name — the pointer is a
             // pointing hand, as over a link.
-            overClickable = !current.alt && GUIUtility.hotControl == 0 && (Hovered != null || OverSelectable || OnLabel(mouse, out _) || OutreachPick.At(sceneView, mouse, out _, out _));
+            overClickable = !current.alt && GUIUtility.hotControl == 0 && (Hovered != null || OverSelectable || OnLabel(mouse, out _) || OutreachAt(sceneView, mouse, out _, out _));
             HandArea(sceneView);
             if (overClickable && current.type == EventType.MouseMove && viewCursor != null)
                 viewCursor.Invoke(null, new object[] { null, Vector2.zero, MouseCursor.Link });
@@ -281,18 +353,19 @@ namespace RootView.EditorTools
             // it), so it is noticed by the event's raw type and left to whoever wants it; if it is
             // released where it was pressed, still on nothing, the part picked out is let go. (It was
             // left to Unity, which unselects on an empty click — but not while the orbit camera holds
-            // the press back to see whether it becomes a drag, and the part stayed picked.)
+            // the press back to see whether it becomes a drag, and the part stayed picked.) A tower or
+            // a jet cone is something, with or without a part drawn behind it.
             if (!current.alt && current.button == 0)
             {
                 if (current.rawType == EventType.MouseDown)
                 {
-                    pressedOnNothing = !TargetAt(sceneView, mouse, out _);
+                    pressedOnNothing = !TargetAt(sceneView, mouse, out _) && !OutreachAt(sceneView, mouse, out _, out _);
                     nothingAt = mouse;
                 }
                 else if (current.rawType == EventType.MouseUp && pressedOnNothing)
                 {
                     pressedOnNothing = false;
-                    if ((mouse - nothingAt).magnitude <= ClickSlop && !TargetAt(sceneView, mouse, out _))
+                    if ((mouse - nothingAt).magnitude <= ClickSlop && !TargetAt(sceneView, mouse, out _) && !OutreachAt(sceneView, mouse, out _, out _))
                     {
                         LetGo();
                         Note($"click on nothing at {mouse} with {Tools.current}: let go");
@@ -432,14 +505,70 @@ namespace RootView.EditorTools
         /// <summary>How many times a double click has flown the view to a part (for checking).</summary>
         public static int FlownTo { get; private set; }
 
-        // The second press of a double click: on the detector the view flies to the part under the
-        // pointer, picked as a whole, which the orbit then turns round; on nothing, the point under
-        // the pointer comes to the middle of the view. (It went up to the whole detector instead,
-        // and a double click on a part was read as "not zooming towards it".)
+        // The second press of a double click: on a tower piece or a jet cone the view flies to it,
+        // kept picked (not to the calorimeter part behind it); on the detector the view flies to the
+        // part under the pointer, picked as a whole; the orbit then turns round what was flown to. On
+        // nothing, the point under the pointer comes to the middle of the view. (It went up to the
+        // whole detector instead, and a double click on a part was read as "not zooming towards it".)
         private static void Twice(SceneView sceneView, Vector2 mouse)
         {
-            if (TargetAt(sceneView, mouse, out Target target)) FlyTo(sceneView, target);
+            if (OutreachAt(sceneView, mouse, out OutreachLayer.TowerRecord tower, out OutreachLayer.ConeRecord cone)) FlyTo(sceneView, tower, cone);
+            else if (TargetAt(sceneView, mouse, out Target target)) FlyTo(sceneView, target);
             else Recentre(sceneView, mouse);
+        }
+
+        /// <summary>How many times a double click has flown the view to a tower piece or a jet cone (for checking).</summary>
+        public static int FlownToPick { get; private set; }
+
+        // A tower piece or a jet cone kept picked, and the view framed on it as on a part, about the point the orbit goes
+        // round: the piece's middle, half way along the cone (OrbitCamera.Centres).
+        private static void FlyTo(SceneView sceneView, OutreachLayer.TowerRecord tower, OutreachLayer.ConeRecord cone)
+        {
+            // once for a double click, by whichever way it is noticed first (see Recentre)
+            if (EditorApplication.timeSinceStartup - recentredAt < 0.4) return;
+            recentredAt = EditorApplication.timeSinceStartup;
+            if (tower != null) cone = null;
+            if (OutreachPick.Tower != tower || OutreachPick.Cone != cone) OutreachPick.Show(tower, cone);
+            OutreachDisplay display = TowersDisplay();
+            if (display == null) return;
+            Transform frame = display.transform; // the outreach layer's own space
+            Vector3 middle, axis, start, end;
+            float across;
+            if (tower != null)
+            {
+                middle = OrbitCamera.Centres.OfTower(tower);
+                axis = tower.Axis;
+                start = tower.Start;
+                end = tower.Start + tower.Axis * tower.Length;
+                across = 0.5f * tower.Width * Mathf.Sqrt(2f); // to a corner of its square end
+            }
+            else
+            {
+                middle = OrbitCamera.Centres.OfCone(cone);
+                axis = cone.Axis;
+                start = cone.Apex;
+                end = cone.Apex + cone.Axis * cone.Length;
+                across = cone.Length * Mathf.Tan(cone.HalfAngle); // its open end's radius
+            }
+            Vector3 u = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized, v = Vector3.Cross(axis.normalized, u);
+            Vector3 centre = frame.TransformPoint(middle);
+            var bounds = new Bounds(centre, Vector3.zero);
+            for (int which = 0; which < 2; which++)
+            {
+                Vector3 at = which == 0 ? start : end;
+                float width = which == 0 && tower == null ? 0f : across; // a cone has no width at its apex
+                for (int k = 0; k < 4; k++)
+                {
+                    float angle = (k + 0.5f) * 0.5f * Mathf.PI; // a tower's corners
+                    bounds.Encapsulate(frame.TransformPoint(at + (Mathf.Cos(angle) * u + Mathf.Sin(angle) * v) * width));
+                }
+            }
+            // as far on either side of the point gone round, so that the view is framed about it
+            bounds = new Bounds(centre, 2f * Vector3.Max(bounds.max - centre, centre - bounds.min));
+            if (bounds.size.sqrMagnitude <= 0f) return;
+            sceneView.Frame(bounds, false);
+            FlownToPick++;
+            Note($"double click: view flown to the {(tower != null ? "tower piece" : "jet cone")}, {bounds.size.magnitude:0.00} m across");
         }
 
         /// <summary>The part picked out as a whole, and the view framed on it, as Unity's Frame Selected does.</summary>
@@ -449,7 +578,9 @@ namespace RootView.EditorTools
             if (EditorApplication.timeSinceStartup - recentredAt < 0.4) return;
             recentredAt = EditorApplication.timeSinceStartup;
             if (target.Renderer == null || target.Subsystem < 0) return;
-            if (picked.Renderer != target.Renderer || picked.Subsystem != target.Subsystem || picked.Solid >= 0) Pick(target.Renderer, target.Subsystem, -1);
+            bool wholePart = picked.Renderer == target.Renderer && picked.Subsystem == target.Subsystem && picked.Solid < 0 &&
+                             (picked.Place < 0 || picked.Place == target.Renderer.Subsystems[target.Subsystem].Place);
+            if (!wholePart) Pick(target.Renderer, target.Subsystem, -1);
             Bounds bounds = target.Renderer.WorldBoundsOf(target.Subsystem);
             if (bounds.size.sqrMagnitude <= 0f) return; // nothing of it is drawn
             sceneView.Frame(bounds, false);
@@ -475,7 +606,7 @@ namespace RootView.EditorTools
             // picks nothing and lets go of nothing.
             if (twice) return;
             // a tower or a cone (drawn over the glass detector) before the detector behind it
-            if (OutreachPick.At(sceneView, mouse, out OutreachLayer.TowerRecord tower, out OutreachLayer.ConeRecord cone))
+            if (OutreachAt(sceneView, mouse, out OutreachLayer.TowerRecord tower, out OutreachLayer.ConeRecord cone))
             {
                 OutreachPick.Show(tower, cone);
                 Note($"click at {mouse}: " + (tower != null ? $"tower of {tower.Energy:G4} GeV" : $"cone of {cone.Jet.Energy:G4} GeV"));
@@ -487,17 +618,86 @@ namespace RootView.EditorTools
                 LetGo();
                 return;
             }
-            // From the whole down: a first click on a part picks the part as a whole (as listed in the
-            // Hierarchy); a further click on the part picked out picks the solid under the pointer
-            // within it. A double click flies the view to the part (see Twice).
-            bool samePart = picked.Renderer == target.Renderer && picked.Subsystem == target.Subsystem;
-            if (!samePart) Pick(target.Renderer, target.Subsystem, -1);
-            else if (target.Solid >= 0 && target.Solid != picked.Solid) Pick(target.Renderer, target.Subsystem, target.Solid);
-            // else: the same solid again (or the part's name again) — nothing deeper to go to
+            // A name says what it names: a part's name picks that part, whatever was picked; the name of
+            // the level picked within a part keeps it.
+            if (target.Solid < 0)
+            {
+                if (target.Place < 0) Pick(target.Renderer, target.Subsystem, -1);
+                else if (picked.Renderer != target.Renderer || picked.Place != target.Place || target.Renderer.HighlightedPlace != target.Place) PickPlace(target.Renderer, target.Place);
+                SceneView.RepaintAll();
+                return;
+            }
+            // On the detector itself: from the whole down, one level a click (see ClickSolid). A double
+            // click flies the view to the part (see Twice).
+            ClickSolid(target.Renderer, target.Solid);
             SceneView.RepaintAll();
         }
 
-        /// <summary>Picks out a solid of a subsystem (solid -1: the whole subsystem), selects it, and shows it in the Inspector.</summary>
+        private static readonly List<int> chainSelected = new List<int>(), chainUnder = new List<int>();
+
+        /// <summary>
+        /// A click on a drawn solid of a detector, as in the Scene view: with nothing of the detector selected
+        /// it selects the detector itself; then its part; each further click the level one deeper on the way
+        /// down to the solid (a volume, picked out whole), then the solid itself, where it stays. Elsewhere in
+        /// the same detector it picks the level just below the deepest it shares with what is picked
+        /// (<see cref="PlacementTree.NextLevel"/>). Returns how deep that is (0 the detector itself, 1 its part, …).
+        /// </summary>
+        public static int ClickSolid(DetectorRenderer renderer, int solid)
+        {
+            if (renderer == null || solid < 0 || solid >= renderer.SolidCount) return -1;
+            PlacementTree tree = renderer.Tree;
+            tree.Chain(tree.PlaceOf(solid), chainUnder);
+            int level = PlacementTree.NextLevel(SelectedChain(renderer), chainUnder);
+            if (level <= 0)
+            {
+                SelectDetector(renderer);
+                return 0;
+            }
+            int place = chainUnder[level - 1];
+            // the same level again (the solid picked, clicked again): nothing deeper to go to
+            if (picked.Renderer == renderer && picked.Place == place && renderer.HighlightedPlace == place && Selection.activeGameObject == renderer.ObjectOf(picked.Subsystem)) return level;
+            PickPlace(renderer, place);
+            return level;
+        }
+
+        // What of a detector is selected, as the places on the way down to it from its part (see PlacementTree.NextLevel):
+        // null when nothing of it is, empty when the detector itself is — its own object, or the holder of its parts.
+        private static List<int> SelectedChain(DetectorRenderer renderer)
+        {
+            int part;
+            Object selected = Selection.activeObject;
+            if (selected is DetectorPartPanel panel)
+            {
+                if (panel.Renderer != renderer) return null;
+                part = panel.Subsystem;
+            }
+            else if (selected is GameObject chosen)
+            {
+                chainSelected.Clear();
+                if (chosen == renderer.gameObject) return chainSelected;
+                part = OrbitCamera.PartOf(renderer, chosen);
+                if (part < 0) return renderer.IsGenerated(chosen) ? chainSelected : null;
+            }
+            else return null;
+            if (part < 0 || part >= renderer.Subsystems.Count) return null;
+            // The level picked in that part, if one is; else the part itself.
+            int place = renderer.HighlightedPlace;
+            if (place < 0 || renderer.SubsystemOfPlace(place) != part) place = renderer.Subsystems[part].Place;
+            renderer.Tree.Chain(place, chainSelected);
+            return chainSelected;
+        }
+
+        /// <summary>The detector itself selected — its own object, the main element — and nothing of it picked out.</summary>
+        public static void SelectDetector(DetectorRenderer renderer)
+        {
+            if (renderer == null) return;
+            LetGoOfHighlights();
+            picked = new Target { Renderer = renderer, Subsystem = -1, Solid = -1, Place = -1 };
+            InspectorAccess.Select(renderer.gameObject);
+            SceneView.RepaintAll();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+
         /// <summary>
         /// A click on nothing of the detector: whatever of it is picked out is let go, and unselected
         /// if it is what is selected — with every tool, the hand included (whose clicks Unity does not
@@ -524,7 +724,42 @@ namespace RootView.EditorTools
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }
 
+        /// <summary>Picks out a solid of a subsystem (solid -1: the whole subsystem), selects the subsystem's object, and shows it in the Inspector.</summary>
         public static void Pick(DetectorRenderer renderer, int subsystem, int solid)
+        {
+            if (renderer == null) return;
+            int place = solid >= 0 && solid < renderer.SolidCount ? renderer.Tree.PlaceOf(solid)
+                      : subsystem >= 0 && subsystem < renderer.Subsystems.Count ? renderer.Subsystems[subsystem].Place : -1;
+            if (place >= 0)
+            {
+                PickPlace(renderer, place);
+                return;
+            }
+            // a part with nothing of it drawn at this level of detail: picked all the same, by its name
+            LetOthersGo(renderer);
+            if (solid >= 0) renderer.HighlightSolid(solid);
+            else renderer.Highlight(subsystem);
+            picked = new Target { Renderer = renderer, Subsystem = subsystem, Solid = solid, Place = -1 };
+            Selected(renderer, subsystem, solid, -1);
+        }
+
+        /// <summary>
+        /// Picks out one level of a detector's placement tree (a place of <see cref="DetectorRenderer.Tree"/>):
+        /// a part, a volume within it with every solid drawn within that, or a single solid. Selects the part's
+        /// own object, and the Inspector shows which level of it is picked.
+        /// </summary>
+        public static void PickPlace(DetectorRenderer renderer, int place)
+        {
+            int subsystem = renderer != null ? renderer.SubsystemOfPlace(place) : -1;
+            if (subsystem < 0) return;
+            LetOthersGo(renderer);
+            renderer.HighlightPlace(place);
+            int solid = renderer.HighlightedSolid;
+            picked = new Target { Renderer = renderer, Subsystem = subsystem, Solid = solid, Place = place };
+            Selected(renderer, subsystem, solid, place);
+        }
+
+        private static void LetOthersGo(DetectorRenderer renderer)
         {
             foreach (DetectorRenderer other in DetectorRenderer.All)
             {
@@ -532,15 +767,16 @@ namespace RootView.EditorTools
                 other.Highlight(-1);
                 other.HighlightSolid(-1);
             }
-            if (solid >= 0) renderer.HighlightSolid(solid);
-            else renderer.Highlight(subsystem);
-            picked = new Target { Renderer = renderer, Subsystem = subsystem, Solid = solid };
-            // What is selected is the part's own object — the one listed under the detector in the
-            // Hierarchy — so that the Inspector shows its component, and the move tool moves it. Only
-            // selected: an Inspector that is open shows it, and no window is opened for it.
+        }
+
+        // What is selected is the part's own object — the one listed under the detector in the Hierarchy — so
+        // that the Inspector shows its component, and the move tool moves it. Only selected: an Inspector that
+        // is open shows it, and no window is opened for it.
+        private static void Selected(DetectorRenderer renderer, int subsystem, int solid, int place)
+        {
             GameObject part = renderer.ObjectOf(subsystem);
             if (part != null) InspectorAccess.Select(part);
-            else DetectorPartPanel.Show(renderer, subsystem, solid, open: false);
+            else DetectorPartPanel.Show(renderer, subsystem, solid, open: false, place: place);
             SceneView.RepaintAll();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews(); // the Inspector: the same object, another element of it
         }
@@ -548,7 +784,8 @@ namespace RootView.EditorTools
         private static bool OnLabel(Vector2 mouse, out Drawn found)
         {
             foreach (Drawn label in lastRects)
-                if (label.Rect.Contains(mouse))
+                // (the name of a part the hand makes unpickable is passed through, as the part is)
+                if (label.Rect.Contains(mouse) && label.Renderer != null && !SceneViewVisibility.PickingOff(PartObject(label.Renderer, label.Index)))
                 {
                     found = label;
                     return true;
@@ -557,21 +794,49 @@ namespace RootView.EditorTools
             return false;
         }
 
-        // What is under a point of the picture: a name first (the whole subsystem), then the detector
-        // itself (one solid of it).
+        // The object a part of a detector stands for in the scene; the detector's own if the part has none drawn.
+        private static GameObject PartObject(DetectorRenderer renderer, int subsystem)
+        {
+            GameObject part = renderer.ObjectOf(subsystem);
+            return part != null ? part : renderer.gameObject;
+        }
+
+        // A tower or a jet cone under the pointer (OutreachPick.At), unless the eye hides the detector they are drawn
+        // on in this view or the hand makes it unpickable: then the click goes on to what is behind. Pointing adds no
+        // display to a detector that has none.
+        private static bool OutreachAt(SceneView sceneView, Vector2 mouse, out OutreachLayer.TowerRecord tower, out OutreachLayer.ConeRecord cone)
+        {
+            tower = null;
+            cone = null;
+            OutreachDisplay display = TowersDisplay();
+            if (display == null || !display.On || !SceneViewVisibility.PickableFrom(sceneView.camera, display.gameObject)) return false;
+            return OutreachPick.At(sceneView, mouse, out tower, out cone);
+        }
+
+        // The display that draws the towers: the first detector's, as OutreachTools.Current finds it, but null
+        // when it has none (OutreachTools.Current would add one).
+        private static OutreachDisplay TowersDisplay()
+        {
+            foreach (DetectorRenderer renderer in DetectorRenderer.All)
+                if (renderer != null) return renderer.GetComponent<OutreachDisplay>();
+            return null;
+        }
+
+        // What is under a point of the picture: a name first (a part, or the level picked within one), then
+        // the detector itself (one solid of it).
         private static bool TargetAt(SceneView sceneView, Vector2 mouse, out Target target)
         {
             target = default;
             if (OnLabel(mouse, out Drawn label))
             {
-                target = new Target { Renderer = label.Renderer, Subsystem = label.Index, Solid = label.Solid };
+                target = new Target { Renderer = label.Renderer, Subsystem = label.Index, Solid = -1, Place = label.Place };
                 return true;
             }
             Ray ray = RayThrough(sceneView, mouse);
-            if (DetectorSceneInput.TryPick(sceneView.camera, ray, out Vector3 met, out DetectorRenderer renderer, out DetectorRenderer.Hit hit) &&
+            if (DetectorSceneInput.TryPickToSelect(sceneView.camera, ray, out Vector3 met, out DetectorRenderer renderer, out DetectorRenderer.Hit hit) &&
                 hit.Subsystem >= 0 && hit.Subsystem < renderer.Subsystems.Count)
             {
-                target = new Target { Renderer = renderer, Subsystem = hit.Subsystem, Solid = hit.Solid, Distance = Vector3.Dot(met - ray.origin, ray.direction) };
+                target = new Target { Renderer = renderer, Subsystem = hit.Subsystem, Solid = hit.Solid, Place = renderer.Tree.PlaceOf(hit.Solid), Distance = Vector3.Dot(met - ray.origin, ray.direction) };
                 return true;
             }
             return false;
@@ -584,23 +849,47 @@ namespace RootView.EditorTools
         // front of it, a cut's gizmo, the user's own objects. So Unity is asked what it would
         // select (the generated meshes are invisible to it), and if that is nearer the eye than
         // the detector's surface the click is left to Unity, which then selects it as it always does.
-        private static bool DetectorIsNearest(SceneView sceneView, Vector2 mouse, out string unityWould)
+        // A tower or a jet cone under the pointer is the detector's too, with a part behind it or not
+        // (the parts hidden by the eye, say): the nearer of the two is what Unity's is compared with.
+        // (What is under the pointer is passed in as Look found it: the part, if any, and the tower or cone.)
+        private static bool DetectorIsNearest(SceneView sceneView, Vector2 mouse, bool onPart, Target target,
+                                              OutreachLayer.TowerRecord tower, OutreachLayer.ConeRecord cone, out string unityWould)
         {
             unityWould = null;
-            if (!TargetAt(sceneView, mouse, out Target target)) return false;
+            bool onPick = tower != null || cone != null;
+            if (!onPart && !onPick) return false;
             GameObject other = HandleUtility.PickGameObject(mouse, false);
             if (other == null) return true;
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
                 if (renderer != null && renderer.IsGenerated(other)) return true; // not expected: they are hidden from picking
             unityWould = other.name;
-            if (target.Solid < 0) return true; // a name is drawn over everything
+            if (onPart && target.Solid < 0) return true; // a name is drawn over everything
             Renderer[] bodies = other.GetComponentsInChildren<Renderer>();
             if (bodies.Length == 0) return false; // an icon or a gizmo: drawn over everything too
             Ray ray = RayThrough(sceneView, mouse);
             float nearest = float.MaxValue;
             foreach (Renderer body in bodies)
                 if (body.bounds.IntersectRay(ray, out float distance)) nearest = Mathf.Min(nearest, Mathf.Max(0f, distance));
-            return nearest > target.Distance;
+            float ours = onPart ? target.Distance : float.MaxValue;
+            if (onPick) ours = Mathf.Min(ours, AlongRay(ray, tower, cone));
+            return nearest > ours;
+        }
+
+        // How far along a ray (its direction of unit length) a tower piece or a jet cone lies: to the point of its axis
+        // nearest the ray.
+        private static float AlongRay(Ray ray, OutreachLayer.TowerRecord tower, OutreachLayer.ConeRecord cone)
+        {
+            OutreachDisplay display = TowersDisplay(); // (it draws the one just found under the pointer)
+            if (display == null || (tower == null && cone == null)) return float.MaxValue;
+            Transform frame = display.transform;
+            Vector3 a = frame.TransformPoint(tower != null ? tower.Start : cone.Apex);
+            Vector3 b = frame.TransformPoint(tower != null ? tower.Start + tower.Axis * tower.Length : cone.Apex + cone.Axis * cone.Length);
+            // the closest approach of the ray and the segment a-b: a + e t, t within 0..1
+            Vector3 d = ray.direction, e = b - a, w = ray.origin - a;
+            float de = Vector3.Dot(d, e), ee = Vector3.Dot(e, e), dw = Vector3.Dot(d, w), ew = Vector3.Dot(e, w);
+            float across = ee - de * de; // nothing when the ray runs along the axis
+            float t = ee > 1e-12f && across > 1e-9f * ee ? Mathf.Clamp01((ew - de * dw) / across) : 0f;
+            return Mathf.Max(0f, Vector3.Dot(a + e * t - ray.origin, d));
         }
 
         private static bool Under(SceneView sceneView, Vector2 mouse, out DetectorRenderer renderer, out int index)
@@ -632,11 +921,20 @@ namespace RootView.EditorTools
             Camera eye = sceneView.camera;
             bool inPicture = mouse.x >= 0 && mouse.y >= 0 &&
                              mouse.x <= eye.pixelWidth / EditorGUIUtility.pixelsPerPoint && mouse.y <= eye.pixelHeight / EditorGUIUtility.pixelsPerPoint;
-            string found = inPicture && Under(sceneView, mouse, out DetectorRenderer renderer, out int index) ? renderer.Subsystems[index].Name : null;
-            if (askUnity) takesClick = found != null && DetectorIsNearest(sceneView, mouse, out unityWouldSelect);
-            // Not asked: as it was for the same part, and the detector's until a pointer event says otherwise.
-            else takesClick = found != null && (found != Hovered || takesClick);
-            if (found == null) unityWouldSelect = null;
+            Target target = default;
+            OutreachLayer.TowerRecord tower = null;
+            OutreachLayer.ConeRecord cone = null;
+            bool onPart = inPicture && TargetAt(sceneView, mouse, out target);
+            bool onPick = inPicture && OutreachAt(sceneView, mouse, out tower, out cone);
+            string found = onPart ? target.Renderer.Subsystems[target.Subsystem].Name : null;
+            // What a click there takes: a tower or a jet cone first (as Click), else the part; a tower is taken
+            // with no part behind it too (the parts hidden by the eye, or made unpickable by the hand).
+            object on = onPick ? (tower != null ? (object)tower : cone) : found;
+            if (askUnity) takesClick = on != null && DetectorIsNearest(sceneView, mouse, onPart, target, tower, cone, out unityWouldSelect);
+            // Not asked: as it was for the same thing, and the detector's until a pointer event says otherwise.
+            else takesClick = on != null && (!Equals(on, lookedOn) || takesClick);
+            lookedOn = on;
+            if (on == null) unityWouldSelect = null;
             // Beside the detector's parts, the things of the scene a click selects through Unity: the
             // figure, an object carrying a cut. Unity is asked (a picking pass) only when the pointer
             // is within such a thing's box.
@@ -698,6 +996,7 @@ namespace RootView.EditorTools
             LastBehind = 0;
             if (!Enabled) return;
             double deadline = EditorApplication.timeSinceStartup + AnchorBudget;
+            // (each part's name follows that part's eye: one shown inside a hidden detector, as isolation leaves it, is named)
             foreach (DetectorRenderer renderer in DetectorRenderer.All)
                 if (renderer != null) Draw(sceneView, renderer, deadline);
             // Anchors still to find: come back for them, a few at a time.
@@ -781,6 +1080,7 @@ namespace RootView.EditorTools
                 int index = (n + roundRobin) % parts.Count;
                 DetectorRenderer.Subsystem part = parts[index];
                 if (part.Solids == 0 || string.IsNullOrEmpty(part.Name)) continue;
+                if (SceneViewVisibility.HiddenFrom(camera, PartObject(renderer, index))) continue; // the eye hides it here
                 // The part's box on screen, where the exploded view put it.
                 float left = float.MaxValue, right = float.MinValue, top = float.MaxValue, bottom = float.MinValue, nearest = float.MaxValue;
                 bool behind = false;
@@ -797,7 +1097,7 @@ namespace RootView.EditorTools
                     nearest = Mathf.Min(nearest, Mathf.Max(depth, 0f));
                 }
                 bool hovered = part.Name == Hovered;
-                bool picked = renderer.Highlighted == index || (DetectorLabels.picked.Renderer == renderer && DetectorLabels.picked.Subsystem == index && DetectorLabels.picked.Solid < 0);
+                bool picked = renderer.Highlighted == index || PartPicked(renderer, index);
                 if (!hovered && !picked && (behind || Mathf.Max(right - left, bottom - top) < SmallestPartPixels)) continue;
                 // Only what can be on screen is looked at.
                 var box = Rect.MinMaxRect(Mathf.Max(left, 0f), Mathf.Max(top, 0f),
@@ -840,7 +1140,7 @@ namespace RootView.EditorTools
                 if (!camera.orthographic && Vector3.Dot(at - camera.transform.position, camera.transform.forward) <= camera.nearClipPlane) continue;
                 candidates.Add(new Candidate
                 {
-                    Name = part.Name, Index = index, Solid = -1, Anchor = HandleUtility.WorldToGUIPoint(at), Behind = anchor.Behind,
+                    Name = part.Name, Index = index, Place = -1, Anchor = HandleUtility.WorldToGUIPoint(at), Behind = anchor.Behind,
                     Distance = nearest,
                     // The hovered and the picked part go first, so their names are placed whatever else
                     // is dropped; then the names that are on screen already; then the rest.
@@ -848,16 +1148,17 @@ namespace RootView.EditorTools
                 });
             }
             roundRobin++;
-            // A single solid that is picked: named for itself, at its own centre, before all the rest.
-            if (DetectorLabels.picked.Renderer == renderer && DetectorLabels.picked.Solid >= 0 && DetectorLabels.picked.Solid < renderer.SolidCount)
+            // The level picked within a part — a volume of it, or a single solid: named for itself (its
+            // volume's name), at its own centre, before all the rest.
+            int level = LevelPicked(renderer);
+            if (level >= 0 && !SceneViewVisibility.HiddenFrom(camera, PartObject(renderer, renderer.SubsystemOfPlace(level))))
             {
-                Bounds bounds = renderer.WorldBoundsOfSolid(DetectorLabels.picked.Solid);
+                Bounds bounds = renderer.WorldBoundsOfPlace(level);
                 if (camera.orthographic || Vector3.Dot(bounds.center - camera.transform.position, camera.transform.forward) > camera.nearClipPlane)
                 {
-                    DetectorRenderer.Solid solid = renderer.SolidAt(DetectorLabels.picked.Solid);
                     candidates.Add(new Candidate
                     {
-                        Name = renderer.Bundle.Name(renderer.Bundle.Volumes[solid.Volume].Name), Index = solid.Subsystem, Solid = DetectorLabels.picked.Solid,
+                        Name = renderer.Bundle.Name(renderer.Bundle.Volumes[renderer.VolumeOfPlace(level)].Name), Index = renderer.SubsystemOfPlace(level), Place = level,
                         Anchor = HandleUtility.WorldToGUIPoint(bounds.center), Distance = 0f, Priority = 0,
                     });
                 }
@@ -887,8 +1188,7 @@ namespace RootView.EditorTools
             Handles.BeginGUI();
             foreach (Candidate candidate in candidates)
             {
-                bool solid = candidate.Solid >= 0 || candidate.Name == Hovered || renderer.Highlighted == candidate.Index ||
-                             (DetectorLabels.picked.Renderer == renderer && DetectorLabels.picked.Subsystem == candidate.Index && DetectorLabels.picked.Solid < 0);
+                bool solid = candidate.Place >= 0 || candidate.Name == Hovered || renderer.Highlighted == candidate.Index || PartPicked(renderer, candidate.Index);
                 Vector2 size = style.CalcSize(new GUIContent(candidate.Name));
                 const float Lift = 18f; // the name sits this far above its point
                 var rect = new Rect(candidate.Anchor.x - 0.5f * size.x, candidate.Anchor.y - size.y - Lift, size.x, size.y);
@@ -939,7 +1239,7 @@ namespace RootView.EditorTools
                 GUI.color = before;
                 lastDrawn.Add(candidate.Name);
                 if (candidate.Behind) LastBehind++;
-                lastRects.Add(new Drawn { Rect = rect, Renderer = renderer, Index = candidate.Index, Solid = candidate.Solid, Name = candidate.Name });
+                lastRects.Add(new Drawn { Rect = rect, Renderer = renderer, Index = candidate.Index, Place = candidate.Place, Name = candidate.Name });
             }
             Handles.EndGUI();
         }

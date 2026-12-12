@@ -896,8 +896,9 @@ namespace RootView.Rendering
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
             if (detector == null) return;
-            // Before anything reads this camera's matrices.
-            if (camera.cameraType == CameraType.SceneView) IncludeWholeDetector(camera, detector);
+            // Before anything reads this camera's matrices. Not in a Scene view where the Hierarchy's eye hides every part
+            // of the detector: its camera is then left as Unity sets it.
+            if (camera.cameraType == CameraType.SceneView && camera.orthographic && AnyDrawnFor(camera)) IncludeWholeDetector(camera, detector);
             lastCameraDetector = CameraInDetector(camera);
             sawCamera = true;
             Shader.SetGlobalMatrix(WorldToDetectorId, WorldToDetector);
@@ -921,7 +922,9 @@ namespace RootView.Rendering
             if (drawingBothFaces != cuts.Any) SetCulling(cuts.Any);
             bool outline = cuts.Any && outlineRemoved && ghostMaterial != null;
             Shader.SetGlobalVector(GhostId, new Vector4(outline ? 1f : 0f, outlineDash, outlineOpacity, outlineInner ? 1f : 0f));
-            bool glass = detector.Glass; // for every camera that draws it: its glass reads this image
+            // For every camera that draws it: its glass reads this image, and so does whatever stands behind the glass (the
+            // scale figure), also in a Scene view where the eye hides every part (the image then holds nothing in front).
+            bool glass = detector.Glass;
             if (!cuts.Any && !glass) return;
             if (insideImages == null) insideImages = new CommandBuffer { name = "RootView cut faces" };
             insideImages.Clear();
@@ -932,10 +935,18 @@ namespace RootView.Rendering
                 cuts.CameraCut.y += eye.Back;
                 Shader.SetGlobalVector(CameraCutId, cuts.CameraCut);
             }
-            if (cuts.Any) DrawInsideImages(insideImages, eye, cuts);
-            else DescribeEye(insideImages, eye, cuts);
-            if (outline) DrawGhostImage(insideImages, eye);
-            if (glass) DrawGlassNearest(insideImages, eye);
+            try
+            {
+                drawingFor = camera; // the parts the eye hides there are left out of the images too
+                if (cuts.Any) DrawInsideImages(insideImages, eye, cuts);
+                else DescribeEye(insideImages, eye, cuts);
+                if (outline) DrawGhostImage(insideImages, eye);
+                if (glass) DrawGlassNearest(insideImages, eye);
+            }
+            finally
+            {
+                drawingFor = null;
+            }
             context.ExecuteCommandBuffer(insideImages);
             insideImagesHeld = true;
             insideDrawn = cuts.Any;
@@ -1002,7 +1013,7 @@ namespace RootView.Rendering
                     Mesh mesh = detector.Meshes[i];
                     Material material = detector.MeshMaterials[i];
                     if (mesh == null || material == null || detector.MeshTransforms[i] == null) continue;
-                    if (!detector.MeshTransforms[i].gameObject.activeInHierarchy) continue; // a hidden subsystem has no inside to show
+                    if (!Drawn(detector.MeshTransforms[i])) continue; // a hidden subsystem has no inside to show
                     int pass = material.FindPass(InsidePass);
                     if (pass < 0) continue; // the fallback shader has no such pass; its solids stay hollow
                     cmd.DrawMesh(mesh, detector.MeshTransforms[i].localToWorldMatrix, material, 0, pass);
@@ -1025,7 +1036,7 @@ namespace RootView.Rendering
                 Mesh mesh = detector.Meshes[i];
                 Material material = detector.MeshMaterials[i];
                 if (mesh == null || material == null || detector.MeshTransforms[i] == null) continue;
-                if (!detector.MeshTransforms[i].gameObject.activeInHierarchy) continue;
+                if (!Drawn(detector.MeshTransforms[i])) continue;
                 int pass = material.FindPass(GhostPass);
                 if (pass < 0) continue;
                 cmd.DrawMesh(mesh, detector.MeshTransforms[i].localToWorldMatrix, material, 0, pass);
@@ -1057,7 +1068,7 @@ namespace RootView.Rendering
             for (int i = 0; i < detector.Meshes.Count; i++)
             {
                 Mesh mesh = detector.Meshes[i];
-                if (mesh == null || detector.MeshTransforms[i] == null || !detector.MeshTransforms[i].gameObject.activeInHierarchy) continue;
+                if (mesh == null || detector.MeshTransforms[i] == null || !Drawn(detector.MeshTransforms[i])) continue;
                 cmd.DrawMesh(mesh, detector.MeshTransforms[i].localToWorldMatrix, partsMaterial, 0, 0);
             }
             for (int k = 0; k < PartsImageIds.Length; k++) cmd.SetGlobalTexture(PartsImageIds[k], PartsImageIds[k]);
@@ -1078,6 +1089,27 @@ namespace RootView.Rendering
         private static readonly int GlassNearestId = Shader.PropertyToID("_RVGlassNearest");
         private bool glassHeld, insideDrawn;
 
+        // The camera the images are being drawn for, while they are: a Scene view's leaves out the parts the eye hides there.
+        private Camera drawingFor;
+
+        // Whether a mesh of the detector is drawn by the camera the images are for: its part shown, and not hidden from it.
+        private bool Drawn(Transform mesh) =>
+            mesh.gameObject.activeInHierarchy && (drawingFor == null || !SceneViewVisibility.HiddenFrom(drawingFor, mesh.gameObject));
+
+        // Whether anything of the detector is drawn by a camera: a mesh of a part shown and not hidden from it (in a Scene
+        // view the eye may hide every part, or only some: a part shown inside a hidden detector is drawn).
+        private bool AnyDrawnFor(Camera camera)
+        {
+            IReadOnlyList<Transform> meshes = detector.MeshTransforms;
+            bool anyHidden = SceneViewVisibility.AnyHidden;
+            for (int i = 0; i < meshes.Count; i++)
+            {
+                Transform mesh = meshes[i];
+                if (mesh != null && mesh.gameObject.activeInHierarchy && (!anyHidden || !SceneViewVisibility.HiddenFrom(camera, mesh.gameObject))) return true;
+            }
+            return false;
+        }
+
         private void DrawGlassNearest(CommandBuffer cmd, in Eye eye)
         {
             RenderTextureFormat format = SystemInfo.SupportsBlendingOnRenderTextureFormat(RenderTextureFormat.RFloat) ? RenderTextureFormat.RFloat : InsideFormat;
@@ -1089,7 +1121,7 @@ namespace RootView.Rendering
                 Mesh mesh = detector.Meshes[i];
                 Material material = detector.MeshMaterials[i];
                 if (mesh == null || material == null || detector.MeshTransforms[i] == null) continue;
-                if (!detector.MeshTransforms[i].gameObject.activeInHierarchy) continue;
+                if (!Drawn(detector.MeshTransforms[i])) continue;
                 int pass = material.FindPass("RVGlassNearest");
                 if (pass < 0) continue;
                 cmd.DrawMesh(mesh, detector.MeshTransforms[i].localToWorldMatrix, material, 0, pass);
