@@ -62,7 +62,7 @@ namespace RootView.Tests
         {
             if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
             string name = "ROOTVIEW_TEST_ENV_" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
-            Dictionary<string, string> made = Toolchain.SetUpEnvironment("export " + name + "=\"two\nlines\"; export PATH=\"/a set-up/bin:$PATH\"");
+            Dictionary<string, string> made = Toolchain.SetUpEnvironment("export " + name + "=\"two\nlines\"; export PATH=\"/a set-up/bin:$PATH\"; export LD_LIBRARY_PATH=/a-set-up/lib");
             Assert.That(made, Is.Not.Null, "the login shell answered");
             Assert.That(made[name], Is.EqualTo("two\nlines"), "a value's own new line kept");
             Assert.That(made["PATH"], Does.StartWith("/a set-up/bin:"));
@@ -72,6 +72,8 @@ namespace RootView.Tests
             var tool = new Tool { Key = "root", Path = "/an env/bin/root-config", Environment = made };
             Dictionary<string, string> runs = Toolchain.RunEnvironment(tool);
             Assert.That(runs[name], Is.EqualTo("two\nlines"));
+            Assert.That(made.ContainsKey("LD_LIBRARY_PATH"), Is.True);
+            Assert.That(runs.ContainsKey("LD_LIBRARY_PATH"), Is.False, "the set-up's library folders are its own programs'");
             Assert.That(runs["PATH"], Does.StartWith("/an env/bin:/a set-up/bin:"), "its folder first, then the set-up's PATH");
 
             tool.Environment = null;

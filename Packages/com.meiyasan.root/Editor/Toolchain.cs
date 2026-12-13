@@ -898,16 +898,28 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
+        /// The library folders an environment's set-up gives its own programs, never what a tool's program runs with: ROOT
+        /// loads the dictionaries it finds in them, and another build's of the same classes (eic-shell's edm4eic beside conda's)
+        /// left the bridge hanging as it read an EICrecon file. What RootView builds finds its libraries by their rpaths.
+        /// </summary>
+        public static readonly IReadOnlyCollection<string> LibraryPaths = new HashSet<string>
+        {
+            "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+        };
+
+        /// <summary>
         /// The variables a program of a tool runs with, over the editor's: the tool's own environment (<see cref="Tool.Environment"/>)
-        /// and, first on PATH, the folder it was found in, where an environment such as conda's keeps the compiler ROOT's
-        /// interpreter asks for the standard library's headers. Empty for a tool not found.
+        /// but its library folders (<see cref="LibraryPaths"/>), and, first on PATH, the folder it was found in, where an
+        /// environment such as conda's keeps the compiler ROOT's interpreter asks for the standard library's headers. Empty
+        /// for a tool not found.
         /// </summary>
         public static Dictionary<string, string> RunEnvironment(Tool tool)
         {
             var variables = new Dictionary<string, string>();
             if (tool == null || !tool.Found) return variables;
             if (tool.Environment != null)
-                foreach (KeyValuePair<string, string> pair in tool.Environment) variables[pair.Key] = pair.Value;
+                foreach (KeyValuePair<string, string> pair in tool.Environment)
+                    if (!LibraryPaths.Contains(pair.Key)) variables[pair.Key] = pair.Value;
             string path = variables.TryGetValue("PATH", out string theirs) ? theirs : Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin";
             string folder = System.IO.Path.GetDirectoryName(tool.Path);
             variables["PATH"] = string.Join(":", new[] { folder }.Concat(path.Split(':')).Where(part => part.Length > 0).Distinct());
