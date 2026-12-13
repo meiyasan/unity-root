@@ -723,7 +723,13 @@ namespace RootView.Physics
             if (index < 0 || index >= events.Count) return;
             events.RemoveAt(index);
             Version++;
-            if (index < Index) Index--;
+            if (index != Index && FrameOverlay.IsOverlay(EventQueue.Current))
+            {
+                // a frame overlay shown is made of the events kept: made again without the one forgotten
+                if (index < Index) Index--;
+                Show(Index, KeepTime);
+            }
+            else if (index < Index) Index--;
             else if (index == Index)
             {
                 if (events.Count == 0)
@@ -756,7 +762,12 @@ namespace RootView.Physics
                 Playing = false;
                 EventQueue.Clear();
             }
-            else if (shown != null && !those.Contains(shown)) Index = events.IndexOf(shown);
+            else if (shown != null && !those.Contains(shown))
+            {
+                Index = events.IndexOf(shown);
+                // a frame overlay shown is made of the events kept: made again without those forgotten
+                if (FrameOverlay.IsOverlay(EventQueue.Current)) Show(Index, KeepTime);
+            }
             else Show(Math.Min(Math.Max(at, 0), events.Count - 1), KeepTime);
         }
 

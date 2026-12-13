@@ -431,6 +431,36 @@ namespace RootView.Tests
             }
         }
 
+        [Test]
+        public void ForgettingCandidatesTakesThemOutOfTheOverlayShown()
+        {
+            using (new Scene())
+            {
+                Event a0 = Candidate(12, 0), a1 = Candidate(12, 1), a2 = Candidate(12, 2), b0 = Candidate(13, 0);
+                Scene.Keep(a0, a1, a2, b0);
+                FrameOverlay.On = true;
+                Assert.IsTrue(EventPlayer.Show(1));
+                Assert.AreEqual(3, FrameOverlay.Of(EventQueue.Current).Candidates.Count);
+
+                // one of the frame, not the row shown: the overlay made again without it
+                EventPlayer.Remove(2);
+                FrameOverlay overlay = FrameOverlay.Of(EventQueue.Current);
+                Assert.IsNotNull(overlay, "still an overlay: two candidates left");
+                CollectionAssert.AreEqual(new[] { a0, a1 }, overlay.Candidates);
+                Assert.AreEqual(1, EventPlayer.Index);
+
+                // several, the row shown kept: the frame's one candidate left is shown as itself
+                EventPlayer.Remove(new HashSet<Event> { a0 });
+                Assert.AreSame(a1, EventQueue.Current, "alone in its frame: no overlay");
+                Assert.AreEqual(0, EventPlayer.Index);
+
+                // all forgotten: nothing shown
+                EventPlayer.Remove(new HashSet<Event> { a1, b0 });
+                Assert.AreEqual(0, EventPlayer.Events.Count);
+                Assert.IsTrue(EventQueue.Current.IsEmpty, "nothing left drawn");
+            }
+        }
+
         // A host for the layers, showing every hit whatever the clock says; destroyed with the test.
         private static GameObject Layers(out HitLayer hits, out TrackLayer tracks)
         {

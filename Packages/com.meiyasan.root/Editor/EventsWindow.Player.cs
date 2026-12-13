@@ -413,11 +413,13 @@ namespace RootView.EditorTools
                 bool replace = GUILayout.Toggle(ofTheGun ? replaceOnFire : replaceOnRead, new GUIContent("Replace", "On: the events of the next " + (ofTheGun ? "Fire" : "Read") + " take the place of this list's. Off: they are added after them."), GUILayout.ExpandWidth(false));
                 if (ofTheGun) replaceOnFire = replace;
                 else replaceOnRead = replace;
-                using (new EditorGUI.DisabledScope(rows.Count == 0))
-                    if (PanelStyle.RowButton("Forget all", "Forget every event of this list."))
+                using (new EditorGUI.DisabledScope(rows.Count == 0 && hidden == 0))
+                    if (PanelStyle.RowButton("Forget all", "Forget every event of this list" + (hidden > 0 ? ", the rejected candidates hidden too." : ".")))
                     {
+                        // every event of the list, those Hide rejected leaves out of its rows too
                         var those = new HashSet<Physics.Event>();
-                        foreach (int i in rows) those.Add(kept[i]);
+                        for (int i = 0; i < kept.Count; i++)
+                            if (FireRun.OfTheGun(kept[i]) == ofTheGun) those.Add(kept[i]);
                         EventPlayer.Remove(those);
                         (ofTheGun ? gunList : fileList).Picked.Clear();
                         Shown();
