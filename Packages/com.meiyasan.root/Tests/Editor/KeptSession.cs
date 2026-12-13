@@ -59,6 +59,8 @@ namespace RootView.Tests
         // folder of its own) gives them back even if it is dropped half way; a test sets its own, none is reset here.
         private readonly Func<string, (string RunIn, string SetUp)> runnerOf = Pipeline.RunnerOf;
         private readonly Func<string, bool> runningNow = Pipeline.RunningNow;
+        // The steps' run that ended last, whose failed step the Pipeline block opens on its log: a test's run is not the user's last.
+        private readonly PipelineRunner.Chain lastChain = PipelineRunner.Last;
         // The user may have tracks or hits switched off: a test's layers draw both.
         private readonly bool showTracks = EventDrawing.ShowTracks, showHits = EventDrawing.ShowHits;
         // The user's plots hear every event the queue publishes: a test's would be added into their
@@ -153,6 +155,8 @@ namespace RootView.Tests
             }
             else EventQueue.Clear();
             if (playing) EventPlayer.Play();
+            // last: it throws if the runner's PutBackLast moved (said, not passed over), once everything else is back
+            PipelineRunnerTests.PutBackLast(lastChain);
         }
 
         /// <summary>

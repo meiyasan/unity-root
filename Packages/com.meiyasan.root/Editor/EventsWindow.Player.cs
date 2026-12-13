@@ -441,7 +441,7 @@ namespace RootView.EditorTools
                     }
                 if (display != null)
                     using (new EditorGUI.DisabledScope(cannotReconstruct != null))
-                        if (GUILayout.Button(new GUIContent("Reconstruct", cannotReconstruct ?? "With the experiment's command (" + Where.ViewerExperiment + "), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n" + PodioWriter.NamesNote), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        if (GUILayout.Button(new GUIContent("Reconstruct", cannotReconstruct ?? ReconstructSaid(display, those[0])), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                         {
                             EventDisplayRun.Reconstruct(display, those[0]);
                             TopLine.Clear();
@@ -471,6 +471,16 @@ namespace RootView.EditorTools
             if (display != null && EventDisplayRun.OfAnEvent && !EventDisplayRun.Running && !EventDisplayRun.LastFailed && !string.IsNullOrEmpty(EventDisplayRun.Status))
                 PanelStyle.Note(EventDisplayRun.Status, string.IsNullOrEmpty(EventDisplayRun.StatusMore) ? null : EventDisplayRun.StatusMore);
         }
+
+        // What Reconstruct does with the event picked, in its tooltip: with a step that simulates, the experiment's steps from
+        // its generation (EventDisplayRun.ReconstructSays); else its steps or its command on the event written as an EDM4hep
+        // file, which keeps RootView's part names.
+        private static string ReconstructSaid(EventDisplay display, Physics.Event one) =>
+            display.Simulator != null
+                ? EventDisplayRun.ReconstructSays(display, one)
+                : display.Steps != null
+                    ? $"With the experiment's steps ({PipelineRunner.PipelineWhere}), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n{PodioWriter.NamesNote}"
+                    : $"With the experiment's command ({Where.ViewerExperiment} > Expand > Command), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n{PodioWriter.NamesNote}";
 
         private static bool SameEvents(List<Physics.Event> a, List<Physics.Event> b)
         {

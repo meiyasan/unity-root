@@ -17,7 +17,7 @@ namespace RootView.EditorTools
     ///   reconstruction  what an experiment's algorithms conclude from the simulation's hits — never made
     ///                   by Fire: the event file's own, and only beside the file's own simulation, which it
     ///                   was made from. Beside a simulation run here it would describe another event. The
-    ///                   Player's Reconstruct makes it afterwards, on the event shown, by the experiment's
+    ///                   Reconstruct of a fired event (EventDisplayRun.EventReconstructWhere) makes it afterwards, on the event shown, by the experiment's
     ///                   own programs: for an experiment that declares its pipeline, its simulation of the
     ///                   event's generation, then its reconstruction, into the event's row.
     ///
@@ -95,7 +95,7 @@ namespace RootView.EditorTools
             {
                 RootView.Rendering.EventDisplay display = RootView.Rendering.EventDisplay.OfActiveScene();
                 return display != null && display.Steps != null
-                    ? "Not made yet: the Player's Reconstruct runs the experiment's pipeline on the event shown or picked."
+                    ? "Not made yet: " + EventDisplayRun.EventReconstructWhere + " runs the experiment's pipeline on it."
                     : "Not made: reconstruction is an experiment's own algorithms, read with its event files and not run here.";
             }
         }

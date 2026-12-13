@@ -55,10 +55,10 @@ namespace RootView.EditorTools
         /// <summary>The environment variable that conventionally points at its installation ("ROOTSYS"), and the folder under it that holds the executable ("bin"); null: none.</summary>
         public string EnvironmentHint, EnvironmentSubdir;
 
-        /// <summary>What it is needed for, shown when it is missing. A tool registered without one says who registered it ("registered by the EIC").</summary>
+        /// <summary>What it is needed for, shown when it is missing. A tool registered without one says who registered it ("registered by the experiment X").</summary>
         public string Purpose;
 
-        /// <summary>Who registered it, as the report names it ("EIC": "Registered by the EIC"); null: RootView's own, or, for a tool registered, the project's.</summary>
+        /// <summary>Who registered it, as the report names it ("X": "Registered by X"); null: RootView's own, or, for a tool registered, the project's.</summary>
         public string Owner;
 
         /// <summary>What it is asked to print its version, its install prefix and its features; null: not asked.</summary>
@@ -800,7 +800,7 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// A plain-text account of what was found, for the console and the MCP tool: the package's own tools and the
-        /// bridge, then the tools registered, under who registered them ("Registered by the EIC").
+        /// bridge, then the tools registered, under who registered them ("Registered by X").
         /// </summary>
         public static string Report()
         {
@@ -836,7 +836,7 @@ namespace RootView.EditorTools
 
         private static string OwnerOf(ToolSpec spec) => spec.Owner?.Trim() ?? string.Empty;
 
-        // Who registered a tool, as said: "the EIC"; "the project" when it said nothing of itself.
+        // Who registered a tool, as said: "X" (an experiment's name); "the project" when it said nothing of itself.
         private static string Registrant(string owner) => owner.Length == 0 ? "the project" : "the " + owner;
 
         // A tool's line in the report: which and where it was found, or what it is for while it is not.
@@ -1057,7 +1057,7 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// What runs each experiment's steps on this computer, by experiment ("EIC"): kept for the user here, never in
+        /// What runs each experiment's steps on this computer, by experiment (its name): kept for the user here, never in
         /// a setup or a scene (<see cref="Toolchain.Runner"/>).
         /// </summary>
         [JsonProperty("runners")]

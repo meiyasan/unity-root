@@ -207,13 +207,15 @@ namespace RootView.EditorTools
                 Put("set -eo pipefail");
                 Variables();
                 Steps();
+                // read before the files are set: --only gives its step its own files, even a step that is off
+                Options(helpEnd);
                 Made();
                 Texts();
                 Data();
                 Record();
                 SetUp();
                 Functions();
-                Running(helpEnd);
+                Running();
                 return text.ToString();
             }
 
@@ -348,7 +350,7 @@ namespace RootView.EditorTools
             private void Steps()
             {
                 Put();
-                Put(Rule("the steps: which are on, and the files they make"));
+                Put(Rule("the steps: which are on"));
                 Put($"rootview_steps=\"{string.Join(" ", ids)}\"");
                 var off = new List<string>();
                 foreach (PlannedStep step in plan.Steps)
@@ -389,11 +391,40 @@ namespace RootView.EditorTools
                 return $"rootview_set \"${row.Name}\"";
             }
 
+            // ---- the options: read before the files are set ----
+
+            // --from, --only, --show, --list, --help: read before the files are set, so that the step --only names writes its own
+            // files where it would make them, even when it is off (never over the file it passes on, nor one chosen). --list
+            // lists once they are set, as it says their values.
+            private void Options(int helpEnd)
+            {
+                Put();
+                Put(Rule("the options: read before the files are set, so that --only gives its step its own files"));
+                Put("rootview_step() { case \" $rootview_steps \" in *\" $1 \"*) return 0;; esac; echo \"No step $1: the steps are $rootview_steps.\" >&2; return 1; }");
+                Put("rootview_show() { sed -n \"/^step_$1() {\\$/,/^}\\$/p\" \"${BASH_SOURCE[0]}\"; }");
+                Put("rootview_from=\"\"; rootview_only=\"\"; rootview_listing=\"\"");
+                Put("while [ $# -gt 0 ]; do");
+                Put("  case $1 in");
+                Put("    --from|--only|--show)");
+                Put("      if [ $# -lt 2 ]; then echo \"$1 needs a step: $rootview_steps.\" >&2; exit 2; fi");
+                Put("      rootview_step \"$2\" || exit 2");
+                Put("      case $1 in --from) rootview_from=$2;; --only) rootview_only=$2;; *) rootview_show \"$2\"; exit 0;; esac");
+                Put("      shift 2;;");
+                Put("    --list) rootview_listing=yes; shift;;");
+                Put($"    -h|--help) sed -n '2,{helpEnd.ToString(CultureInfo.InvariantCulture)}p' \"${{BASH_SOURCE[0]}}\" | sed 's/^# \\{{0,1\\}}//'; exit 0;;");
+                Put("    *) echo \"Unknown: $1 (--help says what this takes).\" >&2; exit 2;;");
+                Put("  esac");
+                Put("done");
+            }
+
             // ---- the files made ----
 
             private void Made()
             {
-                Put("# the files made: where their step writes them while it is on; else what it passes on, or as RootView has it");
+                Put();
+                Put(Rule("the files the steps make"));
+                Put("# where their step writes them while it is on, or run by --only; else what it passes on, or as RootView has it.");
+                Put("# A step that is off, run by --only, writes its own where it would make them, never over the file it passes on.");
                 foreach (PlannedStep step in plan.Steps)
                     foreach (KeyValuePair<string, (PlannedStep Step, string Ending, bool Own)> file in made)
                     {
@@ -420,7 +451,8 @@ namespace RootView.EditorTools
                             string declared = plan.Declared(variable);
                             offValue = declared.Length == 0 || SamePath(declared, madePath) ? madeForm : Literal(declared);
                         }
-                        if (on != offValue) Put($"if rootview_on {step.Step.Id}; then [ -n \"${variable}\" ] || {variable}={on}; fi");
+                        if (on != offValue)
+                            Put($"if rootview_on {step.Step.Id} || [ \"$rootview_only\" = {step.Step.Id} ]; then [ -n \"${variable}\" ] || {variable}={on}; fi");
                         Aligned(new List<(string Code, string Comment)> { ($"[ -n \"${variable}\" ] || {variable}={offValue}", Said(row)) });
                     }
                 var paths = new List<string>();
@@ -593,7 +625,7 @@ namespace RootView.EditorTools
 
             // ---- running ----
 
-            private void Running(int helpEnd)
+            private void Running()
             {
                 Put();
                 Put(Rule("running"));
@@ -657,8 +689,6 @@ namespace RootView.EditorTools
                 Put("trap 'rootview_stopped 130' INT");
                 Put("trap 'rootview_stopped 143' TERM");
                 Put();
-                Put("rootview_step() { case \" $rootview_steps \" in *\" $1 \"*) return 0;; esac; echo \"No step $1: the steps are $rootview_steps.\" >&2; return 1; }");
-                Put("rootview_show() { sed -n \"/^step_$1() {\\$/,/^}\\$/p\" \"${BASH_SOURCE[0]}\"; }");
                 Put("rootview_list() {");
                 Put("  local rootview_s");
                 Put("  for rootview_s in $rootview_steps; do");
@@ -672,20 +702,8 @@ namespace RootView.EditorTools
                     else Put($"  echo \"{row.Name}=${row.Name}\"");
                 }
                 Put("}");
+                Put("if [ -n \"$rootview_listing\" ]; then rootview_list; exit 0; fi");
                 Put();
-                Put("rootview_from=\"\"; rootview_only=\"\"");
-                Put("while [ $# -gt 0 ]; do");
-                Put("  case $1 in");
-                Put("    --from|--only|--show)");
-                Put("      if [ $# -lt 2 ]; then echo \"$1 needs a step: $rootview_steps.\" >&2; exit 2; fi");
-                Put("      rootview_step \"$2\" || exit 2");
-                Put("      case $1 in --from) rootview_from=$2;; --only) rootview_only=$2;; *) rootview_show \"$2\"; exit 0;; esac");
-                Put("      shift 2;;");
-                Put("    --list) rootview_list; exit 0;;");
-                Put($"    -h|--help) sed -n '2,{helpEnd.ToString(CultureInfo.InvariantCulture)}p' \"${{BASH_SOURCE[0]}}\" | sed 's/^# \\{{0,1\\}}//'; exit 0;;");
-                Put("    *) echo \"Unknown: $1 (--help says what this takes).\" >&2; exit 2;;");
-                Put("  esac");
-                Put("done");
                 Put("rootview_todo=\"\"");
                 Put("if [ -n \"$rootview_only\" ]; then rootview_todo=\" $rootview_only\"");
                 Put("else");

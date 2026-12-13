@@ -250,6 +250,50 @@ namespace RootView.Tests
             }
         }
 
+        [Test]
+        public void ASettingAddedSinceASetupWasSavedIsNoChangeWhileItHoldsWhatItIsMadeWith()
+        {
+            // the simulation's settings, saved before "withoutHidden" was one of them: it holds what it is made with, true
+            JObject fresh = JObject.FromObject(new ToolchainSettings.SavedGeant4());
+            var before = (JObject)fresh.DeepClone();
+            before.Remove("withoutHidden");
+            var saved = new JObject { ["simulation"] = before };
+            var now = new JObject { ["simulation"] = (JObject)fresh.DeepClone() };
+            Assert.That(EventDisplaySetup.Differs(saved, now, null, null), Is.False, "true, as it is made: nothing set");
+            now["simulation"]["withoutHidden"] = false;
+            Assert.That(EventDisplaySetup.Differs(saved, now, null, null), Is.True, "not what it is made with: to save");
+            now["simulation"]["withoutHidden"] = true;
+            now["simulation"]["physicsList"] = "QGSP_BERT";
+            Assert.That(EventDisplaySetup.Differs(saved, now, null, null), Is.True, "a setting saved, changed");
+
+            // the defaults given, by part; a part without them: a setting added since is no change while it holds nothing
+            var generationSaved = new JObject { ["generation"] = JObject.Parse("{\"Pdg\": 211, \"Count\": 1}") };
+            var generationNow = new JObject { ["generation"] = JObject.Parse("{\"Pdg\": 211, \"Count\": 1, \"ScoreSurfaces\": true}") };
+            var defaults = new JObject { ["generation"] = JObject.Parse("{\"Pdg\": 211, \"Count\": 1, \"ScoreSurfaces\": true}") };
+            Assert.That(EventDisplaySetup.Differs(generationSaved, generationNow, null, null, defaults: defaults), Is.False);
+            Assert.That(EventDisplaySetup.Differs(generationSaved, generationNow, null, null, defaults: new JObject()), Is.True, "none given: true is a value set");
+            generationNow["generation"]["ScoreSurfaces"] = false;
+            Assert.That(EventDisplaySetup.Differs(generationSaved, generationNow, null, null, defaults: new JObject()), Is.False, "none given: false holds nothing");
+            Assert.That(EventDisplaySetup.Differs(generationSaved, generationNow, null, null, defaults: defaults), Is.True, "not what it is made with: to save");
+        }
+
+        [Test]
+        public void ASetupSavedBeforeTheScoringSurfacesWereAChoiceIsNotChangedByTheirDefault()
+        {
+            // the generation as Current() writes it (Unity's engine): a new FireSetup scores its surfaces
+            JObject defaults = EventDisplaySetup.Defaults();
+            Assert.That(defaults["generation"]?[nameof(EventTools.FireSetup.ScoreSurfaces)]?.Value<bool>(), Is.True);
+            JObject now = JObject.Parse(JsonUtility.ToJson(new EventTools.FireSetup()));
+            var before = (JObject)now.DeepClone();
+            before.Remove(nameof(EventTools.FireSetup.ScoreSurfaces));
+            Assert.That(EventDisplaySetup.Differs(new JObject { ["generation"] = before }, new JObject { ["generation"] = now }, null, null), Is.False);
+            now[nameof(EventTools.FireSetup.ScoreSurfaces)] = false;
+            Assert.That(EventDisplaySetup.Differs(new JObject { ["generation"] = before }, new JObject { ["generation"] = now }, null, null), Is.True, "switched off since: to save");
+            now[nameof(EventTools.FireSetup.ScoreSurfaces)] = true;
+            now[nameof(EventTools.FireSetup.Count)] = 5;
+            Assert.That(EventDisplaySetup.Differs(new JObject { ["generation"] = before }, new JObject { ["generation"] = now }, null, null), Is.True, "a setting saved, changed");
+        }
+
         // ---- the command's variables ---------------------------------------------------------------
 
         private const string Output = "/data/My Output/pions.reconstructed.root";
@@ -887,7 +931,7 @@ namespace RootView.Tests
                 display.Simulation = System.IO.Path.Combine(folder, "pions.edm4hep.root");
                 System.IO.File.WriteAllText(display.Simulation, "the events\n");
                 Assert.That(display.Steps, Is.Null, "it declares none");
-                Assert.That(display.StepsInUse, Has.Count.EqualTo(1));
+                Assert.That(display.StepsInUse.Count, Is.EqualTo(1));
                 PipelineStep one = display.StepsInUse[0];
                 Assert.That((one.Id, one.Title, one.Line, one.LineHint), Is.EqualTo((Pipeline.CommandId, "Reconstruct", (string)null, display.NoReconstruction)),
                     "no command: its one step has no line, and says why");

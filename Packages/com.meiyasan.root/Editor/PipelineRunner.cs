@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using RootView.Rendering;
 
@@ -30,6 +31,21 @@ namespace RootView.EditorTools
 
         /// <summary>Where Run in and Set up are set, for what is said.</summary>
         public const string PipelineWhere = Where.ViewerExperiment + " > Expand > Pipeline";
+
+        /// <summary>
+        /// What brings back what the lines of the event file's steps make when they were run elsewhere, as said after "run them
+        /// where it is, " (<see cref="Chain.Then"/>).
+        /// </summary>
+        public const string ThenReadResult = "then press Read result";
+
+        /// <summary>
+        /// Why a step was stopped when the scripts were reloaded, as its record keeps it (<see cref="StepRecord.Why"/>:
+        /// why=reload). A Stop of the user's keeps no why.
+        /// </summary>
+        public const string StoppedByReload = StepRecord.WhyReload;
+
+        /// <summary>Why a step was stopped when the editor closed, as its record keeps it (<see cref="StepRecord.Why"/>: why=quit).</summary>
+        public const string StoppedByQuit = StepRecord.WhyQuit;
 
         // What a step's wait gives back when its time ran out.
         private const int TimedOut = -1000;
@@ -126,7 +142,7 @@ namespace RootView.EditorTools
         {
             public PlannedStep Step;      // null: a display's whole command (no record)
             public string Title;          // "Merge"; "the command"
-            public string Program;        // what the line runs first ("timeframe_builder"); null: not known
+            public string Program;        // what the line runs first ("mixer"); null: not known
             public string Line;           // the line as filled in, as a terminal runs it
             public string Runs;           // what the shell is given: Set up, the cd, the line, within Run in
             public string Folder;         // where it runs: made before it starts
@@ -223,6 +239,17 @@ namespace RootView.EditorTools
 
             /// <summary>Told on the main thread once the chain is over, whichever way it ended (not when the scripts are reloaded).</summary>
             public Action<Chain> Ended;
+
+            /// <summary>
+            /// What brings back what its lines make once they were run elsewhere (copied into a terminal where the programs
+            /// are), as said when they cannot run here: <see cref="ThenReadResult"/> for the event file's steps, "then press Read
+            /// back into Collision 13 (…)" for a fired event's; null: nothing brings it back, and copying them is not offered.
+            /// </summary>
+            public string Then = ThenReadResult;
+
+            /// <summary>Whether its steps are those of a plan of the same run as <paramref name="plan"/>: the same records folder.</summary>
+            public bool IsOf(Pipeline plan) =>
+                Plan != null && plan != null && !string.IsNullOrEmpty(Plan.Records) && !string.IsNullOrEmpty(plan.Records) && SamePath(Plan.Records, plan.Records);
 
             /// <summary>Run in, as the steps run within it; empty: the login shell alone.</summary>
             public string RunIn { get; } = string.Empty;
@@ -386,6 +413,8 @@ namespace RootView.EditorTools
         private static DateTime startedUtc;
         // read by the step's waiting thread: once stopped, what its shell left behind is not waited for
         private static volatile bool stopping;
+        // set by it: the shell had ended, but a program its line left in the background still held the output open
+        private static volatile bool leftGoing;
         private static long flushedAt;
 
         /// <summary>Whether a chain runs.</summary>
@@ -396,6 +425,15 @@ namespace RootView.EditorTools
 
         /// <summary>The chain that ran last, once over; null: none yet (this session of scripts).</summary>
         public static Chain Last { get; private set; }
+
+        /// <summary>
+        /// Puts back the chain that ran last as a test found it, once its own runs are over (not while one runs): a test's run
+        /// is not the user's last, whose failed step the Pipeline block opens on its log.
+        /// </summary>
+        internal static void PutBackLast(Chain last)
+        {
+            if (running == null) Last = last;
+        }
 
         /// <summary>The step running now; null when none runs, or a display's whole command runs.</summary>
         public static PlannedStep Step => running != null ? turn?.Step : null;
@@ -416,7 +454,7 @@ namespace RootView.EditorTools
             }
         }
 
-        /// <summary>What runs now, in a few words: "Reconstruct (2 of 2) · eicrecon · 0:41"; empty when nothing runs.</summary>
+        /// <summary>What runs now, in a few words: "Reconstruct (2 of 2) · reco · 0:41"; empty when nothing runs.</summary>
         public static string NowSaid
         {
             get
@@ -543,13 +581,14 @@ namespace RootView.EditorTools
             problem = null;
             turn = running.Turns[running.At];
             stopping = false;
+            leftGoing = false;
             lock (tail) tail.Clear();
             string shell = Shell();
             if (shell == null)
             {
                 problem = running.OfACommand
                     ? "No shell to run the line in (bash, zsh). Copy the line above, run it in a terminal, then press Read result."
-                    : "No shell to run the lines in (bash, zsh). Copy the lines (Copy all), run them in a terminal, then press Read result.";
+                    : "No shell to run the lines in (bash, zsh)." + (running.Then != null ? $" Copy the lines (Copy all), run them in a terminal, {running.Then}." : string.Empty);
                 return false;
             }
             startedUtc = DateTime.UtcNow;
@@ -587,12 +626,19 @@ namespace RootView.EditorTools
             string path = Toolchain.TerminalPath;
             if (!string.IsNullOrEmpty(path)) start.EnvironmentVariables["PATH"] = path;
             var run = new Process { StartInfo = start };
-            DataReceivedEventHandler keep = (_, e) =>
+            // each stream says when it has ended (no more to read): what the step wrote has then all been kept
+            var outEnded = new ManualResetEventSlim(false);
+            var errorEnded = new ManualResetEventSlim(false);
+            run.OutputDataReceived += (_, e) =>
             {
                 if (e.Data != null) Keep(e.Data);
+                else outEnded.Set();
             };
-            run.OutputDataReceived += keep;
-            run.ErrorDataReceived += keep;
+            run.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data != null) Keep(e.Data);
+                else errorEnded.Set();
+            };
             try
             {
                 run.Start();
@@ -613,17 +659,36 @@ namespace RootView.EditorTools
             int timeout = Math.Max(10, turn.Timeout) * 1000;
             waiting = Task.Run(() =>
             {
+                var clock = Stopwatch.StartNew();
                 if (!run.WaitForExit(timeout))
                 {
                     Kill(run);
                     return TimedOut;
                 }
-                // what it wrote, read to its end; once stopped, a program its shell left behind may hold the streams open
-                if (!stopping) run.WaitForExit();
+                // What it wrote, read to its end. A program its line left in the background holds the streams open after the
+                // shell has ended, for as long as it lives: once the step is stopped or out of time, what is left is waited
+                // for a moment more, then no longer (the program is said to be still running).
+                long givingUpFrom = -1;
+                while (!outEnded.IsSet || !errorEnded.IsSet)
+                {
+                    (outEnded.IsSet ? errorEnded : outEnded).Wait(100);
+                    if (outEnded.IsSet && errorEnded.IsSet) break;
+                    if (!stopping && clock.ElapsedMilliseconds < timeout) continue;
+                    if (givingUpFrom < 0) givingUpFrom = clock.ElapsedMilliseconds;
+                    if (clock.ElapsedMilliseconds - givingUpFrom < StreamsGrace) continue;
+                    leftGoing = true;
+                    // no longer heard: what the program left going writes later is not this step's, nor the next one's
+                    try { run.CancelOutputRead(); } catch (InvalidOperationException) { }
+                    try { run.CancelErrorRead(); } catch (InvalidOperationException) { }
+                    return stopping ? run.ExitCode : TimedOut;
+                }
                 return run.ExitCode;
             });
             return true;
         }
+
+        // How long what is left of a step's output is waited for once it is stopped or out of time, its shell ended (ms).
+        private const int StreamsGrace = 2000;
 
         // A line the step wrote: kept to be shown, and in its log.
         private static void Keep(string line)
@@ -658,13 +723,15 @@ namespace RootView.EditorTools
             }
         }
 
-        // The record of the step at the chain's place, as it stands now.
-        private static void WriteRecord(string state, int? exit)
+        // The record of the step at the chain's place, as it stands now; why the editor stopped it, when it did (why=reload).
+        private static void WriteRecord(string state, int? exit, string why = null)
         {
             if (turn?.Step == null || string.IsNullOrEmpty(turn.RecordFile)) return;
             try
             {
-                StepRecord.Of(turn.Step, state, startedUtc, state == StepRecord.Running ? 0 : turn.Seconds, exit, running?.Project ?? string.Empty).Write(turn.RecordFile);
+                StepRecord record = StepRecord.Of(turn.Step, state, startedUtc, state == StepRecord.Running ? 0 : turn.Seconds, exit, running?.Project ?? string.Empty);
+                record.Why = string.IsNullOrEmpty(why) ? null : why;
+                record.Write(turn.RecordFile);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
             {
@@ -732,19 +799,21 @@ namespace RootView.EditorTools
             string took = Took(turn.Seconds);
             string last = LastLine(log);
             bool viaRunIn = !string.IsNullOrWhiteSpace(chain.RunIn);
+            // a program the line left in the background, still holding the output open when the wait for it was given up
+            string left = leftGoing ? " A program the line left in the background is still running." : string.Empty;
             if (stopping)
             {
                 turn.State = StepRecord.Stopped;
                 chain.Stopped = chain.Failed = true;
-                chain.Said = chain.OfACommand ? "Stopped."
-                    : $"Stopped at {turn.Title} after {took}: the events shown stay as they are." + (viaRunIn ? " What Run in started may still be going (a container: docker ps)." : string.Empty);
+                chain.Said = (chain.OfACommand ? "Stopped."
+                    : $"Stopped at {turn.Title} after {took}: the events shown stay as they are." + (viaRunIn ? " What Run in started may still be going (a container: docker ps)." : string.Empty)) + left;
                 return;
             }
             if (code == TimedOut)
             {
                 turn.State = StepRecord.Stopped;
                 chain.Stopped = chain.Failed = true;
-                chain.Said = chain.OfACommand ? $"Stopped after {turn.Seconds:F0} s: it took too long." : $"Stopped at {turn.Title} after {took}: it took too long.";
+                chain.Said = (chain.OfACommand ? $"Stopped after {turn.Seconds:F0} s: it took too long." : $"Stopped at {turn.Title} after {took}: it took too long.") + left;
                 return;
             }
             turn.Exit = code;
@@ -752,7 +821,16 @@ namespace RootView.EditorTools
             {
                 turn.State = StepRecord.Failed;
                 chain.Failed = true;
-                chain.Said = chain.OfACommand ? NotFoundSaid(log) : NotFoundSaid(log, turn.Program, chain.Note, chain.RunIn);
+                if (chain.OfACommand)
+                {
+                    chain.Said = NotFoundSaid(log);
+                    return;
+                }
+                // what the experiment knows of it, when it says something, in place of its note on its programs in general
+                string known = chain.SaidOfFailure?.Invoke(turn.Step, code, log);
+                chain.Said = string.IsNullOrWhiteSpace(known)
+                    ? NotFoundSaid(log, turn.Program, chain.Note, chain.RunIn, chain.Then)
+                    : NotFoundSaid(log, turn.Program, null, chain.RunIn, chain.Then) + " " + known.Trim();
                 return;
             }
             if (code != 0)
@@ -824,10 +902,11 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// Stops the chain at once and forgets it, its step's record said stopped: before the scripts are reloaded or the
-        /// editor quits, when nobody would hear how it ends. Nothing is told.
+        /// Stops the chain at once and forgets it, its step's record said stopped with why (<see cref="StepRecord.Why"/>:
+        /// <see cref="StoppedByReload"/>, <see cref="StoppedByQuit"/>): before the scripts are reloaded or the editor quits,
+        /// when nobody would hear how it ends. Nothing is told.
         /// </summary>
-        public static void StopNow()
+        public static void StopNow(string why = StoppedByReload)
         {
             if (running == null) return;
             if (process != null)
@@ -849,10 +928,11 @@ namespace RootView.EditorTools
                 turn.Seconds = stepClock.Elapsed.TotalSeconds;
                 turn.State = StepRecord.Stopped;
                 CloseLog();
-                WriteRecord(StepRecord.Stopped, null);
+                WriteRecord(StepRecord.Stopped, null, why);
             }
             running.Failed = running.Stopped = true;
-            running.Said = turn != null ? $"Stopped at {Named(turn)}: the scripts were reloaded." : "Stopped: the scripts were reloaded.";
+            string because = why == StoppedByQuit ? "the editor closed." : "the scripts were reloaded.";
+            running.Said = turn != null ? $"Stopped at {Named(turn)}: {because}" : "Stopped: " + because;
             Last = running;
             running = null;
             turn = null;
@@ -946,19 +1026,28 @@ namespace RootView.EditorTools
         // ---- what is said ------------------------------------------------------------------------------
 
         // What shells say of a program they did not find: zsh "command not found: name"; bash "name: command not found";
-        // sh "name: not found".
+        // sh "name: not found". Of one given by a path that is not there: bash and sh "bash: /path: No such file or
+        // directory" (at times "bash: line 1: …"), zsh "no such file or directory: /path".
         private static readonly Regex NotFoundZsh = new Regex(@"command not found: (\S+)", RegexOptions.CultureInvariant);
         private static readonly Regex NotFoundOthers = new Regex(@"([^\s:]+): (?:command )?not found", RegexOptions.CultureInvariant);
+        private static readonly Regex NoSuchZsh = new Regex(@"no such file or directory: (.+)$", RegexOptions.CultureInvariant);
+        private static readonly Regex NoSuchOthers = new Regex(@"^(?:\S*/)?(?:ba|da|k)?sh(?:: line \d+)?: (.+?): No such file or directory$", RegexOptions.CultureInvariant);
 
-        /// <summary>The program a shell said it did not find, from what it wrote (its last such line); null: none said.</summary>
+        /// <summary>
+        /// The program a shell said it did not find, from what it wrote (its last such line): its name, or its path when it
+        /// was given by one that is not there; null: none said.
+        /// </summary>
         public static string ProgramNotFound(string written)
         {
             string[] lines = (written ?? string.Empty).Split('\n');
             for (int i = lines.Length - 1; i >= 0; i--)
             {
-                Match match = NotFoundZsh.Match(lines[i]);
-                if (!match.Success) match = NotFoundOthers.Match(lines[i]);
-                if (match.Success) return match.Groups[1].Value;
+                string line = lines[i].TrimEnd('\r', ' ');
+                Match match = NotFoundZsh.Match(line);
+                if (!match.Success) match = NotFoundOthers.Match(line);
+                if (!match.Success) match = NoSuchZsh.Match(line);
+                if (!match.Success) match = NoSuchOthers.Match(line);
+                if (match.Success) return match.Groups[1].Value.Trim();
             }
             return null;
         }
@@ -973,25 +1062,46 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// What to say when a step's program was not found (code 127): the program the shell named in what it wrote, else the
-        /// step's own; where it was looked for (the login shell, or where Run in runs the line); what to do (set Run in, or run the
-        /// lines where it is); then what the experiment says of its programs (<paramref name="note"/>).
+        /// step's own; where it was looked for (the login shell, or where Run in runs the line; Run in's own program, named
+        /// by its name or its path); what to do (set Run in, or run the lines where it is and then <paramref name="then"/>,
+        /// what brings back what they make: <see cref="ThenReadResult"/>; null: that is not offered); then what the
+        /// experiment says of its programs (<paramref name="note"/>).
         /// </summary>
-        public static string NotFoundSaid(string written, string program, string note, string runIn = null)
+        public static string NotFoundSaid(string written, string program, string note, string runIn = null, string then = ThenReadResult)
         {
             string named = ProgramNotFound(written) ?? (string.IsNullOrWhiteSpace(program) ? null : program.Trim());
             bool through = !string.IsNullOrWhiteSpace(runIn);
-            string runner = through ? Pipeline.ProgramOf(runIn) : null;
+            string Elsewhere(string where) => then != null ? $"; or copy the lines (Copy all), run them where {where}, {then}." : ".";
             string said;
-            if (through && named != null && string.Equals(named, runner, StringComparison.Ordinal))
-                said = $"{named}, which Run in starts, was not found by your login shell (exit code {NotFound}). Install it, or change Run in ({PipelineWhere}); or copy the lines (Copy all), run them where the programs are, then press Read result.";
+            if (through && named != null && IsRunInsOwn(named, runIn))
+                said = $"{named}, which Run in starts, was not found by your login shell (exit code {NotFound}). Install it, or change Run in ({PipelineWhere})" + Elsewhere("the programs are");
             else if (through)
                 said = (named != null ? $"{named} was not found where Run in runs the line (exit code {NotFound})." : $"A program of the line was not found where Run in runs it (exit code {NotFound}).")
-                    + $" Change Run in ({PipelineWhere}) so that it reaches {named ?? "it"}; or copy the lines (Copy all), run them where {named ?? "it"} is, then press Read result.";
+                    + $" Change Run in ({PipelineWhere}) so that it reaches {named ?? "it"}" + Elsewhere($"{named ?? "it"} is");
             else
                 said = (named != null ? $"{named} was not found by your login shell (exit code {NotFound})." : $"A program of the line was not found by your login shell (exit code {NotFound}).")
-                    + $" Set Run in ({PipelineWhere}) to reach it, such as a container you have; or copy the lines (Copy all), run them where {named ?? "it"} is, then press Read result.";
+                    + $" Set Run in ({PipelineWhere}) to reach it, such as a container you have" + Elsewhere($"{named ?? "it"} is");
             if (!string.IsNullOrWhiteSpace(note)) said += " " + note.Trim();
             return said;
+        }
+
+        private static readonly Regex Assignment = new Regex(@"^[A-Za-z_][A-Za-z0-9_]*=", RegexOptions.CultureInvariant);
+
+        // Whether a program a shell did not find is the one Run in starts: its first word (after any NAME=value), as it is
+        // written there (a path), or by its name (the shell named it by its name, or Run in's path holds a variable, such as
+        // {project}, that the shell named filled in).
+        private static bool IsRunInsOwn(string named, string runIn)
+        {
+            foreach (string word in CommandTemplate.Words(runIn))
+            {
+                if (word == "\n") break;
+                if (Assignment.IsMatch(word)) continue;
+                string first = word.Trim('"', '\'');
+                if (first.Length == 0) return false;
+                return string.Equals(named, first, StringComparison.Ordinal)
+                       || ((named.IndexOf('/') < 0 || first.IndexOf('{') >= 0) && string.Equals(Path.GetFileName(named), Path.GetFileName(first), StringComparison.Ordinal));
+            }
+            return false;
         }
 
         /// <summary>The last thing a log says that says something, cut at 300 characters.</summary>
@@ -1039,7 +1149,7 @@ namespace RootView.EditorTools
         /// <paramref name="fired"/>'s (run, number, entry, process, time), with the numbers <paramref name="read"/>'s file keeps
         /// and in them the generator statuses of <paramref name="fired"/> put back on the particles paired with its own (the
         /// writer wrote 1, 2 or 4); its source <paramref name="fired"/>'s up to its first " + ", then the simulator and
-        /// <see cref="ReconstructedHere"/> ("Collision from majestic.edm4hep.root + npsim + reconstruction"). When
+        /// <see cref="ReconstructedHere"/> ("Collision from gun.edm4hep.root + sim + reconstruction"). When
         /// <paramref name="read"/> holds no generation, the row keeps <paramref name="fired"/>'s and takes the rest of
         /// <paramref name="read"/>'s, as <see cref="EventDisplayRun.WithReconstruction"/> does.
         /// </summary>

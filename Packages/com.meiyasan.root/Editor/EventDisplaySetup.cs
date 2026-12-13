@@ -131,25 +131,56 @@ namespace RootView.EditorTools
         /// the settings in use make it, or one of before, <paramref name="formerCommands"/>) but for its layout is the experiment's.
         /// A setup saved before steps were kept has the experiment's steps; what is kept of a step that keeps nothing
         /// (not switched off, and no line or the step's own of <paramref name="steps"/>, but for its layout) is not a change.
-        /// Nor is a setting added since the setup was saved, while it holds nothing (an empty file or text, 0, false, an
-        /// empty list): the setup says nothing of it, and nothing is set; given a value, it is a change, to save.
+        /// Nor is a setting added since the setup was saved, while it holds what it is made with (<paramref name="defaults"/>,
+        /// by part; null: <see cref="Defaults"/>) or, where that is not known, nothing (an empty file or text, 0, false, an
+        /// empty list): the setup says nothing of it, and nothing is set; given another value, it is a change, to save.
         /// </summary>
-        public static bool Differs(JObject saved, JObject now, Type sceneType, Type displayType, string defaultCommand = null, IEnumerable<string> formerCommands = null, IReadOnlyList<PipelineStep> steps = null)
+        public static bool Differs(JObject saved, JObject now, Type sceneType, Type displayType, string defaultCommand = null, IEnumerable<string> formerCommands = null, IReadOnlyList<PipelineStep> steps = null, JObject defaults = null)
         {
             saved = Compared((JObject)saved.DeepClone(), sceneType, displayType, defaultCommand, formerCommands, steps);
             now = Compared((JObject)now.DeepClone(), sceneType, displayType, defaultCommand, formerCommands, steps);
+            defaults = defaults ?? Defaults();
             foreach (JProperty part in now.Properties())
                 if (part.Value is JObject inUse && saved[part.Name] is JObject said)
                 {
                     // taken away since
                     foreach (JProperty setting in new List<JProperty>(said.Properties()))
                         if (inUse[setting.Name] == null) setting.Remove();
-                    // added since, and holding nothing
+                    // added since, holding what it is made with (else, where that is not known, nothing)
+                    JObject fresh = defaults[part.Name] as JObject;
                     foreach (JProperty setting in new List<JProperty>(inUse.Properties()))
-                        if (said[setting.Name] == null && HoldsNothing(setting.Value)) setting.Remove();
+                    {
+                        if (said[setting.Name] != null) continue;
+                        JToken made = fresh?[setting.Name];
+                        if (made != null ? JToken.DeepEquals(made, setting.Value) : HoldsNothing(setting.Value)) setting.Remove();
+                    }
                 }
             return !JToken.DeepEquals(saved, now);
         }
+
+        /// <summary>
+        /// The settings of the generation and the simulation as they are made fresh, as <see cref="Current"/> writes them (a
+        /// new <see cref="EventTools.FireSetup"/>, a new <see cref="ToolchainSettings.SavedGeant4"/>): what a setting added
+        /// since a setup was saved holds until it is set, which is no change of the setup (<see cref="Differs"/>). A part that
+        /// cannot be made here is left out (the generation needs Unity's engine).
+        /// </summary>
+        public static JObject Defaults()
+        {
+            var made = new JObject();
+            try
+            {
+                made["generation"] = FreshGeneration();
+            }
+            catch (Exception)
+            {
+                // outside Unity's engine: JsonUtility cannot run
+            }
+            made["simulation"] = JObject.FromObject(new ToolchainSettings.SavedGeant4());
+            return made;
+        }
+
+        // A new FireSetup as Current() writes it (on its own, so that a JsonUtility that cannot run fails within the try).
+        private static JObject FreshGeneration() => JObject.Parse(JsonUtility.ToJson(new EventTools.FireSetup()));
 
         // Whether a setting's value holds nothing: null, an empty text, 0, false, an empty list or object.
         private static bool HoldsNothing(JToken value)
@@ -392,12 +423,12 @@ namespace RootView.EditorTools
             }
             if (all["generation"] is JObject gunSaid)
             {
-                JsonUtility.FromJsonOverwrite(gunSaid.ToString(), EventTools.FireSettings);
+                TakeIn(gunSaid, EventTools.FireSettings);
                 EventTools.SaveSession();
             }
             if (all["simulation"] is JObject geant4Said)
             {
-                JsonConvert.PopulateObject(geant4Said.ToString(), Geant4Tools.Settings);
+                TakeIn(geant4Said, Geant4Tools.Settings);
                 Geant4Tools.KeepSettings();
             }
             // what the scene's files say is shown: its geometry if it is another, its field, its events' time window
@@ -407,6 +438,29 @@ namespace RootView.EditorTools
             comparedAt = -10;
             RootViewWindow.RepaintAll();
             return true;
+        }
+
+        /// <summary>
+        /// A setup's generation taken into the gun's settings as <see cref="Choose"/> takes it: from the settings as made fresh,
+        /// then the file's, so that a setting the file does not hold (one added since it was saved) takes its default, as
+        /// <see cref="Differs"/> reads it, not what the settings held before (a setup of the user's chosen first). The seed
+        /// and where a Read has got to stay the session's, as <see cref="Current"/> leaves them out.
+        /// </summary>
+        public static void TakeIn(JObject generation, EventTools.FireSetup gun)
+        {
+            int seed = gun.Seed;
+            long entry = gun.GenerationEntry;
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(new EventTools.FireSetup()), gun);
+            gun.Seed = seed;
+            gun.GenerationEntry = entry;
+            JsonUtility.FromJsonOverwrite(generation.ToString(), gun);
+        }
+
+        /// <summary>A setup's simulation taken into Geant4's settings, as <see cref="TakeIn(JObject, EventTools.FireSetup)"/> does the generation: the seed stays the session's.</summary>
+        public static void TakeIn(JObject simulation, ToolchainSettings.SavedGeant4 geant4)
+        {
+            JsonConvert.PopulateObject(JsonConvert.SerializeObject(new ToolchainSettings.SavedGeant4 { Seed = geant4.Seed }), geant4);
+            JsonConvert.PopulateObject(simulation.ToString(), geant4);
         }
 
         private static bool Done(string what)

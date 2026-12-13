@@ -202,6 +202,8 @@ namespace RootView.EditorTools
                             string typed = EditorGUILayout.TextField(name.stringValue, PanelStyle.CodeField, GUILayout.Width(PanelStyle.NameWidth));
                             if (EditorGUI.EndChangeCheck()) name.stringValue = typed;
                             EditorGUILayout.PropertyField(kept.FindPropertyRelative(nameof(EventDisplay.Variable.Value)), GUIContent.none, GUILayout.MinWidth(0));
+                            // where the steps run, in the value's tooltip: a relative path written in it is read from there
+                            if (plan != null) GUI.Label(GUILayoutUtility.GetLastRect(), new GUIContent(string.Empty, plan.WorkingFolderSaid + " A relative path written here is read from there."));
                             if (PanelStyle.IconButton("Toolbar Minus", "−", one.Name.Length > 0 ? $"Takes {{{one.Name}}} away." : "Takes this variable away.")) removed = own;
                             if (plan != null) UsedByCell(plan, one);
                         }

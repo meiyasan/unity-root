@@ -280,6 +280,72 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void OnlyRunsAStepThatIsOffWhereItWouldMakeItsFileNeverOverTheOneChosen()
+        {
+            // Mix switched off in RootView, the simulation chosen: --only runs it all the same
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            declared.Chosen = new[] { "input", "noise" };
+            declared.Kept = new[] { new StepKept { Id = "mix", Off = true } };
+            Pipeline plan = Pipeline.Plan(declared);
+            string script = WriteScript(plan);
+            string input = PipelineStandIn.Input(project), made = Path.Combine(plan.Folder, "events.mixed.root");
+            var ran = Run(script, null, "--only", "mix");
+            Assert.That(ran.Exit, Is.EqualTo(0), ran.Error);
+            Assert.That(File.ReadAllText(input), Is.EqualTo("the events\n"), "the simulation chosen, as it was");
+            Assert.That(File.ReadAllText(made), Is.EqualTo("made by beta\n"));
+            string[] beta = Calls(log).Single();
+            Assert.That(beta[Array.IndexOf(beta, "--signal") + 1], Is.EqualTo(input));
+            Assert.That(beta[Array.IndexOf(beta, "-o") + 1], Is.EqualTo(made), "where RootView's line of the step writes it");
+            Assert.That(plan["mix"].Writes["mixed"], Is.EqualTo(made));
+            Assert.That(ran.Out, Does.Contain("mix wrote {mixed}: var/data/reconstruction/events.mixed.root"));
+            StepRecord record = StepRecord.Read(plan["mix"].RecordFile);
+            Assert.That(record.Files, Is.EquivalentTo(StepRecord.Of(plan["mix"], StepRecord.Done, DateTime.UtcNow, 0, 0, project).Files), "as RootView would keep it");
+
+            // run whole, Mix stays off: Reconstruct reads the simulation
+            File.Delete(log);
+            ran = Run(script, null);
+            Assert.That(ran.Exit, Is.EqualTo(0), ran.Error);
+            Assert.That(Programs(), Is.EqualTo(new[] { "gamma" }));
+            Assert.That(Calls(log)[0].Last(), Is.EqualTo(input));
+
+            // off for want of what it needs, set so from outside: the same
+            declared = PipelineStandIn.Declaration(project);
+            declared.Chosen = new[] { "input", "noise" };
+            PipelineStep mix = declared.Steps[1];
+            mix.Line = CommandTemplate.Continued("beta", new[] { "-n {events}", "--signal {input}", "--noise {noise}", "--noise-events {noise_events}", "-o {mixed}" });
+            mix.OnlyWith.Add("noise_events");
+            declared.Variables = new List<CommandVariable>(declared.Variables)
+            {
+                new CommandVariable { Name = "noise_events", Value = "4", Kind = CommandVariableKind.Setting, Type = VariableType.Count, Label = "Noise events" },
+            };
+            script = WriteScript(Pipeline.Plan(declared));
+            var none = new Dictionary<string, string> { ["noise_events"] = "0" };
+            Assert.That(Run(script, none, "--list").Out, Does.Contain("off  mix").And.Contain("mixed=" + input), "what Reconstruct reads, as it is off");
+            File.Delete(made);
+            File.Delete(log);
+            ran = Run(script, none, "--only", "mix");
+            Assert.That(ran.Exit, Is.EqualTo(0), ran.Error);
+            Assert.That(File.ReadAllText(input), Is.EqualTo("the events\n"));
+            Assert.That(File.ReadAllText(made), Is.EqualTo("made by beta\n"));
+            Assert.That(Calls(log).Single(), Does.Contain("0"));
+
+            // Simulate switched off, generated events chosen: it writes beside the others, never over the simulation chosen
+            declared = PipelineStandIn.Declaration(project);
+            PipelineStandIn.Set(declared, "generation", PipelineStandIn.Generation(project));
+            declared.Chosen = new[] { "input", "noise", "generation" };
+            declared.Kept = new[] { new StepKept { Id = "simulate", Off = true } };
+            plan = Pipeline.Plan(declared);
+            string simulated = Path.Combine(plan.Folder, "events.simulated.root");
+            File.Delete(log);
+            ran = Run(WriteScript(plan), null, "--only", "simulate");
+            Assert.That(ran.Exit, Is.EqualTo(0), ran.Error);
+            Assert.That(File.ReadAllText(input), Is.EqualTo("the events\n"));
+            Assert.That(File.ReadAllText(simulated), Is.EqualTo("made by alpha\n"));
+            Assert.That(plan["simulate"].Writes["input"], Is.EqualTo(simulated), "where RootView says it writes it");
+            Assert.That(Programs(), Is.EqualTo(new[] { "alpha" }));
+        }
+
+        [Test]
         public void AVariableTheScriptCannotTakeIsRefused()
         {
             PipelineDeclaration declared = PipelineStandIn.Declaration(project);

@@ -187,12 +187,14 @@ namespace RootView.EditorTools
             return string.Join(", ", head) + " and " + words[words.Count - 1];
         }
 
-        // A step's row's tooltip: what it does, how it stands, and its line as it runs (or what its line must do).
+        // A step's row's tooltip: what it does, how it stands, what is said of it (a file outside the project, a relative
+        // path: shown under it once open), and its line as it runs (or what its line must do).
         private static string RowTip(Pipeline plan, PlannedStep step, string said)
         {
             var tip = new List<string>();
             if (!string.IsNullOrEmpty(step.Step.Does)) tip.Add(step.Step.Does);
             if (!string.IsNullOrEmpty(said)) tip.Add(said);
+            if (!string.IsNullOrWhiteSpace(step.Warning)) tip.Add(step.Warning.Trim());
             string runs = step.Command?.Line != null ? PipelineRunner.AsItRuns(plan, step, out _) : null;
             if (!string.IsNullOrEmpty(runs)) tip.Add(runs);
             else if (string.IsNullOrWhiteSpace(step.Template) && !string.IsNullOrEmpty(step.Step.LineHint)) tip.Add(step.Step.LineHint);
@@ -204,8 +206,8 @@ namespace RootView.EditorTools
         /// <summary>
         /// The experiment's steps under the three moves, a row each: its mark (✓ done, ✗ failed, … running, – off or not run,
         /// · idle, → elsewhere), its number, title and program, how it stands, and ▸ to run it alone (■ to stop it), or Read on a
-        /// step run elsewhere; then what Read result reads, and a program your login shell did not find. Nothing for a display
-        /// without steps.
+        /// step run elsewhere; then what Read result reads, and the programs your login shell did not find. A title pressed opens
+        /// its step in the Pipeline block (in the Viewer, its section expanded). Nothing for a display without steps.
         /// </summary>
         internal static void DrawStepList(EventDisplay display)
         {
@@ -216,17 +218,23 @@ namespace RootView.EditorTools
         private static void DrawStepList(EventDisplay display, Pipeline plan)
         {
             EditorGUILayout.Space(2);
+            // where a step opens: the Pipeline block, drawn here too (the Inspector, the Viewer's Experiment expanded) or not
+            bool blockShown = RootViewWindow.More || RootViewWindow.ExpandedNow;
             foreach (PlannedStep step in plan.Steps)
             {
                 StepState state = StateOf(step);
                 string said = RowSaid(display, step, StateSaidOf(step, state));
                 string tip = RowTip(plan, step, said);
                 bool notRun = PipelineRunner.NotRunSaid(step) != null;
+                bool open = blockShown && !firedView && openStep == step.Step.Id;
+                string press = !blockShown ? $"Press its title for its files, line and log ({PipelineRunner.PipelineWhere})."
+                    : open ? "Press its title to close it in the Pipeline block."
+                    : "Press its title for its files, line and log, in the Pipeline block.";
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     PanelStyle.StepMarkCell(MarkOf(step, state), tip, notRun);
-                    if (PanelStyle.StepRow(step.Number, step.Step.Title, openStep == step.Step.Id, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), tip))
-                        Open(step.Step.Id);
+                    if (PanelStyle.StepRow(step.Number, step.Step.Title, open, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), string.IsNullOrEmpty(tip) ? press : tip + "\n\n" + press))
+                        OpenFromList(step.Step.Id, open, blockShown);
                     StepButtons(display, step, false);
                 }
             }
@@ -248,26 +256,49 @@ namespace RootView.EditorTools
             NotFoundNotes(plan);
         }
 
-        // With no Run in, a note for each program of a step that runs here that your login shell did not find (as the tools
-        // were last looked for: nothing is looked for while drawing, and nothing is kept from running on its word).
+        // With no Run in, one note for the programs of the steps that run here that your login shell did not find (as the tools
+        // were last looked for: nothing is looked for while drawing, and nothing is kept from running on its word), saying
+        // where Run in is; what each is for in its tooltip.
         private static void NotFoundNotes(Pipeline plan)
         {
             if (plan.RunIn.Length > 0) return;
-            var said = new HashSet<string>(StringComparer.Ordinal);
+            var missing = new List<string>();
+            var purposes = new List<string>();
             foreach (PlannedStep step in plan.Running)
             {
                 string program = step.Step.Program;
-                if (string.IsNullOrEmpty(program) || !said.Add(program)) continue;
+                if (string.IsNullOrEmpty(program) || missing.Contains(program)) continue;
                 Tool tool = Toolchain.Peek(program);
-                if (tool != null && !tool.Found)
-                    PanelStyle.Note($"{program}: not found by your login shell. Run in can reach it, or run the lines where it is.", tool.Purpose);
+                if (tool == null || tool.Found) continue;
+                missing.Add(program);
+                if (!string.IsNullOrWhiteSpace(tool.Purpose)) purposes.Add(program + ": " + tool.Purpose.Trim());
             }
+            if (missing.Count == 0) return;
+            PanelStyle.Note($"{And(missing)}: not found by your login shell. Set Run in ({PipelineRunner.PipelineWhere}), or run the lines where {(missing.Count == 1 ? "it is" : "they are")}.",
+                string.Join("\n", purposes));
         }
 
         // A step's title pressed: it is shown open in the Pipeline block (More), or closed.
         private static void Open(string id)
         {
             openStep = openStep == id ? null : id;
+            stepLogOpen = false;
+            GUI.FocusControl(null);
+            GUIUtility.ExitGUI(); // what follows the row is drawn anew
+        }
+
+        // A step's title pressed in the everyday rows, the event file's steps: shown open in the Pipeline block, with the event
+        // file's steps, or closed there. Where the block is not drawn (the Viewer's everyday rows), shown open there, its
+        // section expanded.
+        private static void OpenFromList(string id, bool open, bool blockShown)
+        {
+            if (blockShown && open) openStep = null;
+            else
+            {
+                openStep = id;
+                firedView = false;
+                if (!blockShown) RootWindow.Open(RootWindow.Section.Experiment, expand: true);
+            }
             stepLogOpen = false;
             GUI.FocusControl(null);
             GUIUtility.ExitGUI(); // what follows the row is drawn anew
@@ -334,7 +365,7 @@ namespace RootView.EditorTools
                 DrawCommandBox(display, serialized, output);
                 return;
             }
-            OpenTheFailedStep();
+            OpenTheFailedStep(display);
             Physics.Event shown = ShownEvent();
             Physics.Event fired = shown != null && FireRun.OfTheGun(shown) ? shown : null;
             string problem;
@@ -351,9 +382,9 @@ namespace RootView.EditorTools
             }
             if (firedView)
             {
-                if (display.Simulator == null) PanelStyle.Note("No step simulates (none with a line, or it is switched off): the Player's Reconstruct then reconstructs an event from the simulation made here.");
-                else if (fired != null) PanelStyle.Note($"The steps of {EventDisplayRun.Named(fired)}: an event's steps run from the Player's Reconstruct.");
-                else PanelStyle.Note($"An example ({EventDisplayRun.ExampleName}): the event shown was not fired. An event's steps run from the Player's Reconstruct.");
+                if (display.Simulator == null) PanelStyle.Note($"No step simulates (none with a line, or it is switched off): {EventDisplayRun.EventReconstructWhere} then reconstructs an event from the simulation made here.");
+                else if (fired != null) PanelStyle.Note($"The steps of {EventDisplayRun.Named(fired)}: an event's steps run from {EventDisplayRun.EventReconstructWhere}.");
+                else PanelStyle.Note($"An example ({EventDisplayRun.ExampleName}): the event shown was not fired. An event's steps run from {EventDisplayRun.EventReconstructWhere}.");
             }
             EditorGUILayout.Space(2);
             foreach (PlannedStep step in plan.Steps) DrawStep(display, serialized, plan, step, firedView);
@@ -361,18 +392,23 @@ namespace RootView.EditorTools
             if (firedView && fired != null) ReadBackButton(display, fired);
         }
 
-        // After a run of steps that failed, its step shown open on its log, once (in the view of the run it was).
-        private static void OpenTheFailedStep()
+        // After a run of steps that failed, its step shown open on its log, once (in the view of the run it was): a run of this
+        // display's, its event file's steps (the same records) or a fired event's (in the fired events' folder), never another's
+        // (a test's, say).
+        private static void OpenTheFailedStep(EventDisplay display)
         {
             PipelineRunner.Chain last = PipelineRunner.Last;
             if (ReferenceEquals(last, seenLast)) return;
             seenLast = last;
-            if (last == null || !last.Failed || last.Stopped || last.OfACommand) return;
+            if (last == null || !last.Failed || last.Stopped || last.OfACommand || last.Plan == null) return;
             PlannedStep failed = last.StepAt(last.At);
             if (failed == null) return;
+            bool ofTheFile = last.IsOf(PlanOf(display, out _));
+            bool ofAFired = !ofTheFile && SameFolder(last.Plan.Folder, EventDisplayRun.FiredFolder);
+            if (!ofTheFile && !ofAFired) return;
             openStep = failed.Step.Id;
             stepLogOpen = true;
-            firedView = last.Plan != null && SameFolder(last.Plan.Folder, EventDisplayRun.FiredFolder);
+            firedView = ofAFired;
         }
 
         private static bool SameFolder(string a, string b)
@@ -448,17 +484,17 @@ namespace RootView.EditorTools
             EditorWindow.focusedWindow?.ShowNotification(new GUIContent("Lines copied"), 1.0);
         }
 
-        // For: the event file's steps (what Reconstruct runs), or a fired event's (what the Player's Reconstruct runs).
+        // For: the event file's steps (what Reconstruct runs), or a fired event's (what Reconstruct in the Viewer's Events runs).
         private static void DrawFor()
         {
-            PanelStyle.Pills(new GUIContent("For", "Whose steps are shown: the event file's, which Reconstruct runs, or those of an event fired in the Player, which its Reconstruct runs."), new[]
+            PanelStyle.Pills(new GUIContent("For", $"Whose steps are shown: the event file's, which Reconstruct runs, or those of an event fired with Fire, which {EventDisplayRun.EventReconstructWhere} runs."), new[]
             {
                 PanelStyle.Pill.Switch("Event file", "The steps of the event file: what Reconstruct runs.", !firedView, () =>
                 {
                     firedView = false;
                     GUIUtility.ExitGUI();
                 }),
-                PanelStyle.Pill.Switch("Fired event", "The steps of an event fired in the Player (the one shown, if it was fired): the simulation first, from the event's generation; here only.", firedView, () =>
+                PanelStyle.Pill.Switch("Fired event", "The steps of an event fired with Fire (the one shown, if it was fired): the simulation first, from the event's generation; here only.", firedView, () =>
                 {
                     firedView = true;
                     GUIUtility.ExitGUI();
@@ -470,7 +506,7 @@ namespace RootView.EditorTools
         /// Where the experiment's steps run on this computer: Run in, a line around each step's line ({line} where it goes;
         /// empty: your login shell), and Set up, lines run before each step's line in the same shell; both kept for you, never
         /// in a setup, and saved when the field is left. Run in's ▾ offers your login shell, the experiment's suggestions and
-        /// your own. Greyed while a step runs.
+        /// your own; a suggestion chosen is named under them, what more it says in the tooltip. Greyed while a step runs.
         /// </summary>
         internal static void DrawRunIn(EventDisplay display)
         {
@@ -518,9 +554,13 @@ namespace RootView.EditorTools
             }
             if (runIn.Length > 0 && !CommandTemplate.Used(runIn).Exists(one => string.Equals(one, Pipeline.LineName, StringComparison.OrdinalIgnoreCase)))
                 PanelStyle.Warning("Run in needs {line}: where each step's line goes.");
+            // the suggestion chosen, by its name in a line; what more it says, in its tooltip
             foreach (RunnerSuggestion one in display.SuggestedRunners ?? Array.Empty<RunnerSuggestion>())
                 if (one != null && !string.IsNullOrWhiteSpace(one.RunIn) && SameLine(one.RunIn, runIn) && !string.IsNullOrEmpty(one.Note))
-                    PanelStyle.Note(one.Note);
+                {
+                    if (string.IsNullOrWhiteSpace(one.Name)) PanelStyle.Note(one.Note);
+                    else PanelStyle.Note(one.Name.Trim(), one.Note);
+                }
         }
 
         private static GUIStyle placeholder;
@@ -576,7 +616,7 @@ namespace RootView.EditorTools
         private static bool SameLine(string a, string b) => CommandTemplate.SameWords((a ?? string.Empty).Trim(), (b ?? string.Empty).Trim());
 
         // One step of the block: its switch (its mark while it runs), number, title, program, how it stands and its buttons
-        // (none in a fired event's view, where the Player runs them), ⋯; open, what is shown of it under its row.
+        // (none in a fired event's view, whose steps the Viewer's Events run), ⋯; open, what is shown of it under its row.
         private static void DrawStep(EventDisplay display, SerializedObject serialized, Pipeline plan, PlannedStep step, bool fired)
         {
             string id = step.Step.Id;
@@ -686,13 +726,14 @@ namespace RootView.EditorTools
             string id = step.Step.Id;
             if (!fired)
             {
-                if (EventDisplayRun.CannotRunStep(display, step, false) == null)
+                string cannot = EventDisplayRun.CannotRunStep(display, step, false);
+                if (cannot == null)
                     menu.AddItem(new GUIContent("Run from here"), false, () =>
                     {
                         TopLine.Clear();
                         EventDisplayRun.RunFrom(display, id);
                     });
-                else menu.AddDisabledItem(new GUIContent("Run from here"));
+                else menu.AddDisabledItem(new GUIContent(MenuText("Run from here: " + cannot))); // a menu item has no tooltip: why, in its text
                 menu.AddSeparator(string.Empty);
             }
             string line = step.Command?.Line;
@@ -702,12 +743,22 @@ namespace RootView.EditorTools
             string written = null;
             foreach (string path in step.Writes.Values)
                 if (written == null && !string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path))) written = path;
-            Item(menu, "Reveal what it writes", written != null, () => EditorUtility.RevealInFinder(written));
+            // greyed with why while nothing it writes is there (a step that is off names the file it would make)
+            Item(menu, written != null ? "Reveal what it writes" : step.Writes.Count == 0 ? "Reveal what it writes: no file" : "Reveal what it writes: not made yet",
+                written != null, () => EditorUtility.RevealInFinder(written));
             string log = step.LogFile;
             Item(menu, "Open its log", !string.IsNullOrEmpty(log) && File.Exists(log), () => EditorUtility.OpenWithDefaultApp(log));
             string record = step.RecordFile;
             Item(menu, "Forget its run", !string.IsNullOrEmpty(record) && File.Exists(record) && !PipelineRunner.IsRunning(step), () => Forget(display, step));
             menu.ShowAsContext();
+        }
+
+        // A menu item's text from a sentence: one line, no slash (it would open a submenu), cut at a menu's width.
+        private static string MenuText(string text)
+        {
+            const int Most = 110;
+            string line = (text ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ').Replace('/', '∕').Trim();
+            return line.Length <= Most ? line : line.Substring(0, Most - 1).TrimEnd() + "…";
         }
 
         private static void Item(GenericMenu menu, string text, bool enabled, GenericMenu.MenuFunction pressed)
@@ -790,7 +841,7 @@ namespace RootView.EditorTools
 
                     // how its last run went, and its log
                     StepRecord record = RecordOf(step);
-                    string ran = said + (state == StepState.Done && record?.Exit != null ? " · exit " + record.Exit.Value : string.Empty);
+                    string ran = state == StepState.Done && record?.Exit != null ? (said ?? string.Empty).TrimEnd('.') + " · exit " + record.Exit.Value : said;
                     bool hasLog = !string.IsNullOrEmpty(step.LogFile) && File.Exists(step.LogFile);
                     using (new EditorGUILayout.HorizontalScope())
                     {
@@ -928,7 +979,7 @@ namespace RootView.EditorTools
             {
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(busy != null))
-                    if (GUILayout.Button(new GUIContent("Read back into " + EventDisplayRun.Named(fired), busy ?? "Takes what the lines wrote, run where the programs are, into the event's row, as the Player's Reconstruct would."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                    if (GUILayout.Button(new GUIContent("Read back into " + EventDisplayRun.Named(fired), busy ?? "Takes what the lines wrote, run where the programs are, into the event's row, as Reconstruct in " + Where.ViewerEvents + " would."), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                     {
                         TopLine.Clear();
                         EventDisplayRun.ReadBack(display, fired);
@@ -994,19 +1045,18 @@ namespace RootView.EditorTools
         private static string UsedByOf(Pipeline plan, CommandVariable one, out string tip)
         {
             var parts = new List<string>();
-            var users = new List<string>();
             var offUsers = new List<PlannedStep>();
-            bool anyOn = false;
+            // the steps that use it, as the cell names them (the one that makes it left out), for the plan to say it
+            var used = new CommandVariable { Name = one.Name, Type = one.Type, Kind = one.Kind };
             if (string.Equals(one.Name, "output", StringComparison.OrdinalIgnoreCase)) parts.Add("Read result");
             if (one.UsedBy != null)
                 foreach (string id in one.UsedBy)
                 {
                     if (id == one.MadeBy) continue; // the step that makes it writes it: it does not use it
+                    used.UsedBy.Add(id);
                     PlannedStep user = plan[id];
                     string title = user?.Step.Title ?? id;
                     bool on = user == null || user.On;
-                    anyOn |= on;
-                    users.Add(title);
                     parts.Add(on ? title : title + " (off)");
                     if (!on) offUsers.Add(user);
                 }
@@ -1021,22 +1071,29 @@ namespace RootView.EditorTools
             }
             if (text.Length == 0) text = "—";
 
+            // as the plan says it (Pipeline.UsedSaid): the steps on that use it, or those that wait for it to be on, or none;
+            // with one step off, not for want of it, why. Then the step that makes it, and while it is not on, what it waits
+            // for (its switch, its line, a value it needs).
             var said = new List<string>();
-            if (users.Count > 0)
+            string usedSaid = plan.UsedSaid(used);
+            if (!string.IsNullOrEmpty(usedSaid))
             {
-                if (anyOn) said.Add($"Used by {string.Join(", ", users)}.");
-                else
-                {
-                    string why = offUsers.Count == 1 ? offUsers[0]?.Off : null;
-                    said.Add($"Not used: {And(users)} {(users.Count == 1 ? "is" : "are")} off." + (string.IsNullOrEmpty(why) ? string.Empty : " " + why));
-                }
+                bool anyOn = offUsers.Count < used.UsedBy.Count;
+                bool waitsForIt = offUsers.Exists(user => user != null && user.Waits && user.Step.OnlyWith.Exists(name => string.Equals(name, one.Name, StringComparison.OrdinalIgnoreCase)));
+                string why = !anyOn && !waitsForIt && offUsers.Count == 1 ? offUsers[0]?.Off?.Trim() : null;
+                said.Add(usedSaid + (string.IsNullOrEmpty(why) ? string.Empty : " " + why));
             }
             if (runIn) said.Add("Run in uses it.");
             if (parts.Count > 0 && parts[0] == "Read result") said.Add("Read result reads it.");
             if (maker != null)
             {
                 string who = maker.Step.Title + (string.IsNullOrEmpty(maker.Step.Program) ? string.Empty : " (" + maker.Step.Program + ")");
-                said.Add(maker.On ? $"Made by {who}" + (maker.Step.Place == StepPlace.Elsewhere ? $", {maker.Step.Elsewhere ?? "elsewhere"}." : ".") : $"Made by {who} while it is on: it is off now.");
+                string hint = maker.Step.LineHint?.Trim();
+                string off = maker.Off?.Trim();
+                if (maker.On) said.Add($"Made by {who}" + (maker.Step.Place == StepPlace.Elsewhere ? $", {maker.Step.Elsewhere ?? "elsewhere"}." : "."));
+                else if (maker.SwitchedOff) said.Add($"Made by {who} once it is switched on again.");
+                else if (string.IsNullOrWhiteSpace(maker.Template)) said.Add($"Made by {who} once it has a line" + (string.IsNullOrEmpty(hint) ? "." : ": " + hint));
+                else said.Add($"Made by {who} once it is on" + (string.IsNullOrEmpty(off) ? "." : ": " + off));
             }
             tip = said.Count > 0 ? string.Join(" ", said) : "No step uses it.";
             return text;

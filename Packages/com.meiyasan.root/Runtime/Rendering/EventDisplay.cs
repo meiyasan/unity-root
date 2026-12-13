@@ -532,7 +532,7 @@ namespace RootView.Rendering
     /// <summary>
     /// An experiment's event display: the contract every experiment adapts. The package draws events of
     /// any experiment — generated, simulated, reconstructed — and knows none; a class of the project
-    /// (Assets/EIC/, Assets/ATLAS/…) says, for its experiment, which files are to be provided and the
+    /// (Assets/&lt;Experiment&gt;/…) says, for its experiment, which files are to be provided and the
     /// command line of its own reconstruction, which the user sees, changes and can run in a terminal of
     /// their own. Put beside the scene's <see cref="ExperimentScene"/>, which always
     /// gives the geometry and the field; its Inspector lists what is to be loaded, shows the file and runs the reconstruction.
@@ -542,7 +542,7 @@ namespace RootView.Rendering
     [ExecuteAlways]
     public abstract class EventDisplay : MonoBehaviour
     {
-        /// <summary>The experiment's name ("EIC").</summary>
+        /// <summary>The experiment's name, as its scene says it.</summary>
         public abstract string Experiment { get; }
 
         /// <summary>The display's name, as its Inspector heads it.</summary>

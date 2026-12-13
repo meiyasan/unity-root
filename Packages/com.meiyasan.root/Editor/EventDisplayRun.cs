@@ -40,7 +40,7 @@ namespace RootView.EditorTools
         /// <summary>The experiment's step running now; null when none runs, or a display's whole command runs.</summary>
         public static PlannedStep RunningStep => PipelineRunner.Step;
 
-        /// <summary>What runs now, in a few words: "Reconstruct (2 of 2) · eicrecon · 0:41"; empty when nothing runs.</summary>
+        /// <summary>What runs now, in a few words: "Reconstruct (2 of 2) · reco · 0:41"; empty when nothing runs.</summary>
         public static string RunningSaid => PipelineRunner.NowSaid;
 
         private static int progress = -1;
@@ -57,9 +57,9 @@ namespace RootView.EditorTools
             Pipeline.RunnerOf = PipelineRunner.UsersRunner;
             Pipeline.RunningNow = PipelineRunner.IsRunning;
             EditorApplication.update += Poll;
-            // A reload forgets the run: the program is not left going on with nobody waiting for it, and its record says so.
-            AssemblyReloadEvents.beforeAssemblyReload += StopForGood;
-            EditorApplication.quitting += StopForGood;
+            // A reload forgets the run: the program is not left going on with nobody waiting for it, and its record says so, and why.
+            AssemblyReloadEvents.beforeAssemblyReload += StopForReload;
+            EditorApplication.quitting += StopForQuit;
         }
 
         /// <summary>
@@ -269,7 +269,8 @@ namespace RootView.EditorTools
             {
                 Pipeline plan = PlanOf(display, one, false, true);
                 if (plan.Cannot != null) return Fail(plan.Cannot);
-                chain = new PipelineRunner.Chain(plan, plan.Running);
+                // its output comes back only through this run: run elsewhere, nothing reads it into the row
+                chain = new PipelineRunner.Chain(plan, plan.Running) { Then = null };
             }
             chain.Says = $"Reconstructing the gun's event #{one.Header.Entry}…";
             replacing = one;
@@ -284,7 +285,12 @@ namespace RootView.EditorTools
             if (WriteGeneration(one, out string problem) == null) return Fail(problem);
             Pipeline plan = PlanOf(display, one, true, true);
             if (plan.Cannot != null) return Fail(plan.Cannot);
-            var chain = new PipelineRunner.Chain(plan, plan.Running) { Says = $"Reconstructing {Named(one)} through the pipeline…" };
+            var chain = new PipelineRunner.Chain(plan, plan.Running)
+            {
+                Says = $"Reconstructing {Named(one)} through the pipeline…",
+                // run elsewhere, its lines' output comes back through Read back, not Read result (the event file's)
+                Then = $"then press Read back into {Named(one)} ({PipelineRunner.PipelineWhere}, For: Fired event, with it shown)",
+            };
             replacing = one;
             if (Run(display, chain, ended => TakeChain(one, plan, simulator, ended))) return true;
             replacing = null;
@@ -470,10 +476,14 @@ namespace RootView.EditorTools
         /// <summary>Stops what runs: the step running (what its shell started, then the shell); the steps after it are not run.</summary>
         public static void Stop() => PipelineRunner.Stop();
 
-        // Before the scripts reload or the editor quits: what runs is stopped at once, its record said stopped.
-        private static void StopForGood()
+        // Before the scripts reload or the editor quits: what runs is stopped at once, its record said stopped, and why.
+        private static void StopForReload() => StopForGood(PipelineRunner.StoppedByReload);
+
+        private static void StopForQuit() => StopForGood(PipelineRunner.StoppedByQuit);
+
+        private static void StopForGood(string why)
         {
-            PipelineRunner.StopNow();
+            PipelineRunner.StopNow(why);
             if (progress < 0) return;
             Progress.Finish(progress, Progress.Status.Canceled);
             progress = -1;
@@ -645,7 +655,7 @@ namespace RootView.EditorTools
         /// What a fired event's steps made, as its row (<see cref="PipelineRunner.WithExperimentsChain"/>): every stage of
         /// <paramref name="read"/>, so that the links between them hold; the header of <paramref name="fired"/> with its
         /// generator statuses put back on the particles paired with its own; its source naming the simulator ("Collision from
-        /// majestic.edm4hep.root + npsim + reconstruction").
+        /// gun.edm4hep.root + sim + reconstruction").
         /// </summary>
         public static Physics.Event WithExperimentsChain(Physics.Event fired, Physics.Event read, string simulator) =>
             PipelineRunner.WithExperimentsChain(fired, read, simulator);
@@ -701,17 +711,25 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// What the Player's Reconstruct does with an event, in a sentence: through the experiment's pipeline ("Simulate (npsim)
-        /// from its generation, Merge, Reconstruct; the result takes its place in its row."), or, without a step that
-        /// simulates, what the writer says of the file it writes (<see cref="PodioWriter.NamesNote"/>).
+        /// Where a fired event is reconstructed (<see cref="Reconstruct(EventDisplay, Physics.Event)"/>), as the Viewer shows
+        /// it: the Reconstruct of its Events, under the fired events' list, for the one picked or shown.
         /// </summary>
-        public static string ReconstructSays(EventDisplay display)
+        internal const string EventReconstructWhere = "Reconstruct in " + Where.ViewerEvents + " (under FIRED, one event picked or shown)";
+
+        /// <summary>
+        /// What the Reconstruct of a fired event (<see cref="EventReconstructWhere"/>) does with it, in a sentence: through the
+        /// experiment's pipeline ("Simulate (sim) from its generation, Merge, Reconstruct; the result takes its place in its
+        /// row."), or, without a step that simulates, what the writer says of the file it writes (<see cref="PodioWriter.NamesNote"/>).
+        /// <paramref name="one"/>: the event picked, whose plan is the one kept a second for what is drawn (the Player asks
+        /// whether it can be reconstructed at each repaint).
+        /// </summary>
+        public static string ReconstructSays(EventDisplay display, Physics.Event one = null)
         {
             PipelineStep simulator = display != null ? display.Simulator : null;
             if (simulator == null) return PodioWriter.NamesNote;
             var said = new List<string>();
             // the steps a fired event's plan runs: the one that simulates first
-            foreach (PlannedStep step in PlanOf(display, null, true).Running)
+            foreach (PlannedStep step in PlanOf(display, one, true).Running)
                 said.Add(step.Step.Id == simulator.Id ? SimulatesSaid(step.Step) : step.Step.Title);
             if (said.Count == 0)
                 // not planned: the steps declared that run here and are not switched off, from the one that simulates
@@ -724,7 +742,7 @@ namespace RootView.EditorTools
             return "Through the experiment's pipeline: " + string.Join(", ", said) + "; the result takes its place in its row.";
         }
 
-        // "Simulate (npsim) from its generation"
+        // "Simulate (sim) from its generation"
         private static string SimulatesSaid(PipelineStep step) => $"{step.Title} ({step.Program ?? "its program"}) from its generation";
 
         // ---- one step, or the steps from one on ---------------------------------------------------------

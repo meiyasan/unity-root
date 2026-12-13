@@ -313,16 +313,198 @@ namespace RootView.Tests
             // a name in a shell text is used by the line that uses the text
             Assert.That(PipelineStandIn.Row(plan, "tag").UsedBy, Is.EqualTo(new[] { "reconstruct" }));
 
-            // only steps that are off use it: not used
+            // what turns a step that is off on: used, and said so
             CommandVariable generation = PipelineStandIn.Row(plan, "generation");
-            Assert.That(generation.Used, Is.False);
-            Assert.That(plan.UsedSaid(generation), Is.EqualTo("Not used: Simulate is off."));
+            Assert.That(generation.Used, Is.True);
+            Assert.That(plan.UsedSaid(generation), Is.EqualTo("Used by Simulate, which is off until it is set."));
             Assert.That(PipelineStandIn.Row(plan, "frame").Used, Is.True);
+            // only steps that are off use it, and it turns none on: not used
             PipelineStandIn.Set(declared, "noise", string.Empty);
             plan = Pipeline.Plan(declared);
             Assert.That(PipelineStandIn.Row(plan, "frame").Used, Is.False);
             Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "frame")), Is.EqualTo("Not used: Mix is off."));
             Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "segmented")), Is.EqualTo("Made by Segment."));
+        }
+
+        [Test]
+        public void WhatTurnsAStepOnStaysUsedWhileTheStepWaitsForIt()
+        {
+            // as an experiment's count of noise events: 0, no noise, and the step that lays it over is off
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            PipelineStep mix = declared.Steps[1];
+            mix.Line = CommandTemplate.Continued("beta", new[] { "-n {events}", "-d {frame}", "--signal {input}", "--noise {noise}", "--noise-events {noise_events}", "-o {mixed}" });
+            mix.OnlyWith.Add("noise_events");
+            var count = new CommandVariable { Name = "noise_events", Value = "0", Kind = CommandVariableKind.Setting, Type = VariableType.Count, Label = "Noise events" };
+            declared.Variables = new List<CommandVariable>(declared.Variables) { count };
+            Pipeline plan = Pipeline.Plan(declared);
+            Assert.That(plan["mix"].On, Is.False);
+            Assert.That(plan["mix"].Waits, Is.True, "off only for want of what it needs");
+            CommandVariable events = PipelineStandIn.Row(plan, "noise_events");
+            Assert.That(events.Used, Is.True, "what turns Mix on stays one to set: a setting greyed at 0 could never be set again");
+            Assert.That(plan.UsedSaid(events), Is.EqualTo("Used by Mix, which is off until it is above 0."));
+            Assert.That(PipelineStandIn.Row(plan, "noise").Used, Is.True, "the file it needs too");
+            Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "noise")), Is.EqualTo("Used by Mix, which is off until {noise_events} is above 0."));
+            Assert.That(PipelineStandIn.Row(plan, "frame").Used, Is.False, "only Mix uses it, and it does not turn Mix on");
+            Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "frame")), Is.EqualTo("Not used: Mix is off."));
+
+            // above 0: Mix is on
+            PipelineStandIn.Set(declared, "noise_events", "4");
+            plan = Pipeline.Plan(declared);
+            Assert.That((plan["mix"].On, plan["mix"].Waits), Is.EqualTo((true, false)));
+            Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "noise_events")), Is.EqualTo("Used by Mix."));
+
+            // switched off by the user: it no longer turns Mix on, so nothing of Mix's is used
+            PipelineStandIn.Set(declared, "noise_events", "0");
+            declared.Kept = new[] { new StepKept { Id = "mix", Off = true } };
+            plan = Pipeline.Plan(declared);
+            Assert.That(plan["mix"].Waits, Is.False);
+            Assert.That(PipelineStandIn.Row(plan, "noise_events").Used, Is.False);
+            Assert.That(plan.UsedSaid(PipelineStandIn.Row(plan, "noise_events")), Is.EqualTo("Not used: Mix is off."));
+        }
+
+        [Test]
+        public void AStepThatIsOffWritesWhereItWouldMakeItsFileNeverOverTheOneItPassesOn()
+        {
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            declared.Chosen = new[] { "input", "noise" };
+            declared.Kept = new[] { new StepKept { Id = "mix", Off = true } };
+            Pipeline plan = Pipeline.Plan(declared);
+            string input = PipelineStandIn.Input(project), made = Path.Combine(plan.Folder, "events.mixed.root");
+            PlannedStep mix = plan["mix"];
+            Assert.That(plan.Value("mixed"), Is.EqualTo(input), "the steps after it read the simulation");
+            Assert.That(plan["reconstruct"].Reads["mixed"], Is.EqualTo(input));
+            Assert.That(plan["reconstruct"].Command.Line, Does.EndWith(" " + CommandTemplate.Quote(input)));
+            Assert.That(mix.Writes["mixed"], Is.EqualTo(made), "its own line makes its file where it would make it");
+            Assert.That(mix.Command.Output, Is.EqualTo(made));
+            Assert.That(mix.Command.Line, Does.Contain("--signal " + CommandTemplate.Quote(input)).And.EndWith("-o " + CommandTemplate.Quote(made)));
+            Assert.That(mix.AsItRuns, Does.EndWith("-o " + CommandTemplate.Quote(made)));
+            Assert.That(PipelineStandIn.Row(plan, "mixed").Value, Is.EqualTo(input), "the table keeps what the steps after it read");
+
+            // copied as it runs and run all the same: the simulation chosen stays as it was
+            if (File.Exists("/bin/sh"))
+            {
+                string bin = PipelineStandIn.Programs(project, PipelineStandIn.Program, "beta");
+                Directory.CreateDirectory(plan.WorkingFolder);
+                var ran = PipelineStandIn.Run("/bin/sh", project, bin, null, "-c", mix.AsItRuns);
+                Assert.That(ran.Exit, Is.EqualTo(0), ran.Error);
+                Assert.That(File.ReadAllText(input), Is.EqualTo("the events\n"));
+                Assert.That(File.ReadAllText(made), Is.EqualTo("made by beta\n"));
+            }
+
+            // Simulate switched off, a file of generated events chosen: its line writes beside the others, never over the
+            // simulation chosen, which the steps after it read
+            PipelineStandIn.Set(declared, "generation", PipelineStandIn.Generation(project));
+            declared.Chosen = new[] { "input", "noise", "generation" };
+            declared.Kept = new[] { new StepKept { Id = "simulate", Off = true } };
+            plan = Pipeline.Plan(declared);
+            string simulated = Path.Combine(plan.Folder, plan.Name + ".simulated.root");
+            Assert.That(plan.Value("input"), Is.EqualTo(input));
+            Assert.That(plan["simulate"].Writes["input"], Is.EqualTo(simulated));
+            Assert.That(plan["simulate"].Command.Line, Does.Contain("-o " + CommandTemplate.Quote(simulated)).And.Not.Contain(CommandTemplate.Quote(input)));
+            Assert.That(plan["mix"].Reads["input"], Is.EqualTo(input), "Mix reads the simulation chosen");
+
+            // off for want of what it needs (no noise): the same
+            PipelineStandIn.Set(declared, "noise", string.Empty);
+            declared.Kept = null;
+            plan = Pipeline.Plan(declared);
+            Assert.That(plan["mix"].Waits, Is.True);
+            Assert.That(plan["mix"].Writes["mixed"], Is.EqualTo(Path.Combine(plan.Folder, plan.Name + ".mixed.root")));
+            Assert.That(plan.Value("mixed"), Is.EqualTo(plan.Value("input")));
+        }
+
+        [Test]
+        public void AFileNothingAfterReadsIsSaid()
+        {
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            Assert.That(Pipeline.Plan(declared)["mix"].Warning, Is.Null, "Reconstruct reads {mixed}");
+
+            // Reconstruct's line reading the simulation itself: Mix runs for nothing, and that is said
+            declared.Kept = new[] { new StepKept { Id = "reconstruct", Line = "gamma -n {events} -o {output} {input}" } };
+            Pipeline plan = Pipeline.Plan(declared);
+            Assert.That(plan["mix"].Here, Is.True);
+            Assert.That(plan["reconstruct"].Step.Reads, Is.EqualTo(new[] { "mixed" }), "what it declares it reads");
+            Assert.That(plan["reconstruct"].Reads.Keys, Is.Empty, "what its line reads of it");
+            Assert.That(plan["mix"].Warning, Is.EqualTo("Mix writes {mixed}, which nothing after it reads."));
+            Assert.That(plan.Cannot, Is.Null, "said, never in the way");
+
+            // read through a shell text of the line: read
+            declared.Kept = new[] { new StepKept { Id = "reconstruct", Line = "gamma {options} -o {output} {input}" } };
+            PipelineStandIn.Set(declared, "options", "--also {mixed}");
+            Assert.That(Pipeline.Plan(declared)["mix"].Warning, Is.Null);
+        }
+
+        [Test]
+        public void AFileNotThereIsNamedAsTheLineReadsIt()
+        {
+            // no noise: Mix is off and passes the simulation on, which Reconstruct's line reads as {input}
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            PipelineStandIn.Set(declared, "noise", string.Empty);
+            File.Delete(PipelineStandIn.Input(project));
+            Pipeline plan = Pipeline.Plan(declared);
+            Assert.That(plan["reconstruct"].Template, Does.EndWith("{input}"));
+            Assert.That(plan["reconstruct"].Cannot, Is.EqualTo("Reconstruct needs {input}: var/data/sim/events.root is not there."));
+            Assert.That(plan.Cannot, Is.EqualTo(plan["reconstruct"].Cannot));
+        }
+
+        [Test]
+        public void ARelativePathOfTheProjectInALineIsSaidToBeReadWhereTheStepRuns()
+        {
+            PipelineDeclaration declared = PipelineStandIn.Declaration(project);
+            File.WriteAllText(Path.Combine(project, "a.xml"), "<a/>\n");
+            Directory.CreateDirectory(Path.Combine(project, "config"));
+            File.WriteAllText(Path.Combine(project, "config", "b.xml"), "<b/>\n");
+            PipelineStandIn.Set(declared, "options", "-Pxml_files=a.xml -x 1");
+            Pipeline plan = Pipeline.Plan(declared);
+            Assert.That(plan.WorkingFolder, Is.EqualTo(plan.Records));
+            Assert.That(plan["reconstruct"].Warning,
+                Is.EqualTo("a.xml is read from var/data/reconstruction/events.pipeline, where the step runs, not from the project's folder: write {project}/a.xml."));
+            Assert.That(plan.Cannot, Is.Null, "said, never in the way");
+
+            // a word of its own, in quotes, after ./
+            PipelineStandIn.Set(declared, "options", "--geometry './config/b.xml'");
+            Assert.That(Pipeline.Plan(declared)["reconstruct"].Warning, Does.StartWith("config/b.xml is read from ").And.EndWith(": write {project}/config/b.xml."));
+
+            // written from {project}: whole, nothing said; a path that is not the project's, or is there too, nothing either
+            PipelineStandIn.Set(declared, "options", "-Pxml_files={project}/a.xml -x 1.5 --name run.v2");
+            Assert.That(Pipeline.Plan(declared)["reconstruct"].Warning, Is.Null);
+            PipelineStandIn.Set(declared, "options", "-Pxml_files=a.xml");
+            Directory.CreateDirectory(plan.WorkingFolder);
+            File.WriteAllText(Path.Combine(plan.WorkingFolder, "a.xml"), "<a/>\n");
+            Assert.That(Pipeline.Plan(declared)["reconstruct"].Warning, Is.Null);
+
+            // the rows say where a relative path is read from
+            Assert.That(PipelineStandIn.Row(plan, "options").From,
+                Does.EndWith("A relative path in it is read from var/data/reconstruction/events.pipeline, where the steps run: write {project}/… for a file of the project."));
+            Assert.That(PipelineStandIn.Row(plan, "project").From, Does.StartWith("The project's folder. Each step runs in var/data/reconstruction/events.pipeline:"));
+            Assert.That(PipelineStandIn.Row(plan, "events").From, Does.Not.Contain("relative"));
+        }
+
+        [Test]
+        public void AStepTheEditorStoppedSaysWhy()
+        {
+            Pipeline plan = Pipeline.Plan(PipelineStandIn.Declaration(project));
+            PlannedStep mix = plan["mix"];
+            var started = DateTime.UtcNow.AddMinutes(-1);
+            StepRecord stopped = StepRecord.Of(mix, StepRecord.Stopped, started, 2, null, project);
+            stopped.Why = StepRecord.WhyReload;
+            stopped.Write(mix.RecordFile);
+            Assert.That(File.ReadAllLines(mix.RecordFile), Does.Contain("why=reload"));
+            StepRecord read = StepRecord.Read(mix.RecordFile);
+            Assert.That(read.Why, Is.EqualTo(StepRecord.WhyReload));
+            PlannedStep now = Pipeline.Plan(PipelineStandIn.Declaration(project))["mix"];
+            Assert.That(now.State, Is.EqualTo(StepState.Stopped));
+            Assert.That(now.StateSaid, Does.StartWith("Stopped by a script reload after 2 s at ").And.EndWith(" (here)."));
+
+            stopped.Why = StepRecord.WhyQuit;
+            stopped.Write(mix.RecordFile);
+            Assert.That(Pipeline.Plan(PipelineStandIn.Declaration(project))["mix"].StateSaid, Does.StartWith("Stopped as the editor closed after 2 s at "));
+
+            // a Stop of the user's says no why, and reads as before
+            stopped.Why = null;
+            stopped.Write(mix.RecordFile);
+            Assert.That(File.ReadAllText(mix.RecordFile), Does.Not.Contain("why="));
+            Assert.That(StepRecord.Read(mix.RecordFile).Why, Is.Null);
+            Assert.That(Pipeline.Plan(PipelineStandIn.Declaration(project))["mix"].StateSaid, Does.StartWith("Stopped after 2 s at ").And.EndWith(" (here)."));
         }
 
         [Test]

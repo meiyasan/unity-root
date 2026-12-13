@@ -229,6 +229,7 @@ namespace RootView.Tests
             System.Func<string, bool> noise = RecoQuality.NoiseIn;
             VerdictLayout layout = Verdict.Layout;
             EventDisplayRun.Said said = EventDisplayRun.Now;
+            PipelineRunner.Chain last = PipelineRunner.Last;
             System.Func<string, (string RunIn, string SetUp)> runner = PipelineRunner.RunnerOf;
             FireRun.State reconstruction = FireRun.Reconstruction.State;
             double reconstructionSeconds = FireRun.Reconstruction.Seconds;
@@ -251,6 +252,7 @@ namespace RootView.Tests
             using (KeptSession.Beside(OursGoesOn, () => { if (OursGoesOn()) EventDisplayRun.Stop(); }, () =>
                    {
                        EventDisplayRun.PutBack(said); // what the user's last run said, theirs again
+                       PipelineRunnerTests.PutBackLast(last); // and their last run: a test's failed step is not opened in their Pipeline block
                        foreach (string file in made) if (File.Exists(file)) File.Delete(file);
                        Object.DestroyImmediate(holder);
                        RecoQuality.NoiseIn = noise;
@@ -547,6 +549,29 @@ namespace RootView.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator AFiredEventWhoseProgramIsNotFoundSaysHowItComesBack()
+        {
+            Writable();
+            KeptSession.NoRunOfTheUsers();
+            using (new KeptSession())
+            {
+                Event one = GunEvent(9);
+                EventPlayer.Add(one);
+                string folder = FiredFolderOfTheTest();
+                var ended = new Ended();
+                // its simulation's program not found: run where it is, what its lines write comes back through Read back
+                // (Read result reads the event file's reconstruction)
+                yield return Fired("rootview_no_such_program {generation} {input}", "cp {input} {output}", one, ended, folder, null);
+                ended.AssertRan();
+                Assert.That(ended.Failed, Is.True);
+                Assert.That(ended.Status, Does.Contain("was not found by your login shell (exit code 127)."));
+                Assert.That(ended.Status, Does.Contain("or copy the lines (Copy all), run them where ").And.Contain($" is, then press Read back into the gun's event #9 ({PipelineRunner.PipelineWhere}, For: Fired event, with it shown)."));
+                Assert.That(ended.Status, Does.Not.Contain("Read result"));
+                Assert.That(ended.Shown, Is.SameAs(one), "the row is left as it was");
+            }
+        }
+
         [Test]
         public void AReadBackEventWithoutTheFiredParticlesIsSaid()
         {
@@ -638,7 +663,7 @@ namespace RootView.Tests
                 Header = new EventHeader
                 {
                     Run = 5, Number = 13, Entry = 13, Process = "ncdisq10", Timestamp = 1700000013, TimeOrigin = 2.5,
-                    Source = Collisions.SourcePrefix + "majestic.edm4hep.root + Geant4 11.4.3 FTFP_BERT",
+                    Source = Collisions.SourcePrefix + "gun.edm4hep.root + Geant4 11.4.3 FTFP_BERT",
                     Values = Statuses(new long[] { 0, 1, 2, 3 }, new double[] { 10004, 10001, 20001, 30001 }),
                 },
             };
@@ -708,7 +733,7 @@ namespace RootView.Tests
         {
             Event fired = FiredCollision(), read = MadeOf(true, true);
             Assert.That(PipelineRunner.HoldsFired(fired, read), Is.True);
-            Event row = PipelineRunner.WithExperimentsChain(fired, read, "npsim");
+            Event row = PipelineRunner.WithExperimentsChain(fired, read, "sim");
 
             // the fired event's header, its source naming the simulator and the reconstruction made here
             Assert.That(row.Header.Run, Is.EqualTo(5));
@@ -717,7 +742,7 @@ namespace RootView.Tests
             Assert.That(row.Header.Process, Is.EqualTo("ncdisq10"));
             Assert.That(row.Header.Timestamp, Is.EqualTo(1700000013));
             Assert.That(row.Header.TimeOrigin, Is.EqualTo(2.5));
-            Assert.That(row.Header.Source, Is.EqualTo(Collisions.SourcePrefix + "majestic.edm4hep.root + npsim" + PipelineRunner.ReconstructedHere));
+            Assert.That(row.Header.Source, Is.EqualTo(Collisions.SourcePrefix + "gun.edm4hep.root + sim" + PipelineRunner.ReconstructedHere));
 
             // every stage of what was read, item for item, so that its links hold; the simulation made here is gone
             foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
@@ -734,20 +759,20 @@ namespace RootView.Tests
             Assert.That(row.Header.Values.Find("Scores").Values, Is.EqualTo(new[] { 0.5, 0.25 }), "the other numbers its file keeps");
 
             // paired by code and momentum when the order is not the fired event's, never with a particle of the noise
-            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, false), "npsim")), Is.EqualTo(new double[] { 10004, 30001, 10001, 20001, 1001, 0 }));
+            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, false), "sim")), Is.EqualTo(new double[] { 10004, 30001, 10001, 20001, 1001, 0 }));
 
             // what holds the fired event: each particle of its final state has its pair
             Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, false)), Is.True);
             Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, true, withKaon: false)), Is.False, "the kaon did not come back (its twin of the noise is not it)");
             Assert.That(PipelineRunner.HoldsFired(fired, MadeOf(true, true, 1.01)), Is.False, "a kaon of another momentum is another");
-            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, true, 1.01), "npsim")), Is.EqualTo(new double[] { 10004, 10001, 20001, 1, 1001, 0 }), "a particle without its pair keeps what the writer wrote");
+            Assert.That(StatusesOf(PipelineRunner.WithExperimentsChain(fired, MadeOf(true, true, 1.01), "sim")), Is.EqualTo(new double[] { 10004, 10001, 20001, 1, 1001, 0 }), "a particle without its pair keeps what the writer wrote");
 
             // reconstructed again: the source names the simulator once
-            Assert.That(PipelineRunner.WithExperimentsChain(row, read, "npsim").Header.Source, Is.EqualTo(row.Header.Source));
+            Assert.That(PipelineRunner.WithExperimentsChain(row, read, "sim").Header.Source, Is.EqualTo(row.Header.Source));
 
             // what came back holds no generation: the row keeps the fired event's, and takes the simulation and reconstruction
             Event without = MadeOf(false, true);
-            Event kept = PipelineRunner.WithExperimentsChain(fired, without, "npsim");
+            Event kept = PipelineRunner.WithExperimentsChain(fired, without, "sim");
             Assert.That(kept.Count(ItemKind.Particle, Stage.Generator), Is.EqualTo(fired.Count(ItemKind.Particle, Stage.Generator)));
             Assert.That(kept.Count(ItemKind.Hit, Stage.Simulation), Is.EqualTo(without.Count(ItemKind.Hit, Stage.Simulation)), "the simulation that came back, not the one made here");
             Assert.That(kept.Count(ItemKind.Track, Stage.Reconstruction), Is.EqualTo(1));

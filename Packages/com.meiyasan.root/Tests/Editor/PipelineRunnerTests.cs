@@ -17,7 +17,7 @@ namespace RootView.Tests
     public sealed class PipelineRunnerTests
     {
         // A program of an experiment's, standing in: it notes how it was called (ARGV_LOG), fails when its name is in
-        // STUB_FAIL, writes "made by <name>" to the file after -o and to -Ppodio:output_file=, and says where it ran.
+        // STUB_FAIL, writes "made by <name>" to the file after -o and to --out=, and says where it ran.
         private const string StandIn = @"#!/bin/bash
 name=$(basename ""$0"")
 { printf '%s' ""$name""; for a in ""$@""; do printf '|%s' ""$a""; done; printf '\n'; } >> ""${ARGV_LOG:-/dev/null}""
@@ -25,7 +25,7 @@ case "" $STUB_FAIL "" in *"" $name ""*) echo ""$name: failing on purpose"" >&2; 
 prev=""""
 for a in ""$@""; do
   case ""$prev"" in -o|--outputFile) echo ""made by $name"" > ""$a"";; esac
-  case ""$a"" in -Ppodio:output_file=*) echo ""made by $name"" > ""${a#-Ppodio:output_file=}"";; esac
+  case ""$a"" in --out=*) echo ""made by $name"" > ""${a#--out=}"";; esac
   prev=$a
 done
 echo ""$name ran in $PWD""
@@ -37,12 +37,14 @@ echo ""$name ran in $PWD""
         private bool ours;
         private Func<string, (string RunIn, string SetUp)> runnerWas;
         private Func<string, bool> runningNowWas;
+        private PipelineRunner.Chain lastWas;
 
         [SetUp]
         public void SetUp()
         {
             runnerWas = PipelineRunner.RunnerOf;
             runningNowWas = Pipeline.RunningNow;
+            lastWas = PipelineRunner.Last;
             ours = false;
             if (PipelineRunner.Running) Assert.Inconclusive("A run of the user's is going on: the runner runs one at a time.");
             Assume.That(PipelineRunner.Shell(), Is.Not.Null, "a shell to run the lines in");
@@ -73,6 +75,8 @@ echo ""$name ran in $PWD""
             }
             PipelineRunner.RunnerOf = runnerWas;
             Pipeline.RunningNow = runningNowWas;
+            // the user's last run, theirs again: a test's failed run would open its step in their Pipeline block
+            PutBackLast(lastWas);
             if (project == null || !Directory.Exists(project)) return;
             try
             {
@@ -81,6 +85,28 @@ echo ""$name ran in $PWD""
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
             }
+        }
+
+        /// <summary>
+        /// Puts back the runner's last chain as a test found it (the runner's internal PutBackLast, reached as KeptSession
+        /// reaches the Viewer's top line): a test's run is not the user's last.
+        /// </summary>
+        internal static void PutBackLast(PipelineRunner.Chain last)
+        {
+            System.Reflection.MethodInfo putBack = typeof(PipelineRunner).GetMethod("PutBackLast", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            if (putBack == null) throw new MissingMethodException(nameof(PipelineRunner), "PutBackLast"); // moved or renamed: said, not passed over
+            putBack.Invoke(null, new object[] { last });
+        }
+
+        // A program left going, found by its whole line (pkill -f), ended.
+        private static void Ended(string line)
+        {
+            const string Pkill = "/usr/bin/pkill";
+            if (!File.Exists(Pkill)) return;
+            var start = new ProcessStartInfo(Pkill) { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("-f");
+            start.ArgumentList.Add(line);
+            using (Process ending = Process.Start(start)) ending?.WaitForExit(5000);
         }
 
         private string Input => Path.Combine(project, "data", "events.edm4hep.root");
@@ -107,7 +133,7 @@ echo ""$name ran in $PWD""
             Step("merge", "Merge", line ?? Program("merge") + " -n {events} -o {merged} {input}", "input", "merged", ".merged.edm4hep.root");
 
         private PipelineStep Reconstruct(string line = null) =>
-            Step("reconstruct", "Reconstruct", line ?? Program("reconstruct") + " -Ppodio:output_file={output} {merged}", "merged", "output", ".reconstructed.root");
+            Step("reconstruct", "Reconstruct", line ?? Program("reconstruct") + " --out={output} {merged}", "merged", "output", ".reconstructed.root");
 
         // What an experiment's display declares, its Run in and Set up taken as a display takes them (RunnerOf).
         private PipelineDeclaration Declared(params PipelineStep[] steps)
@@ -135,10 +161,11 @@ echo ""$name ran in $PWD""
             };
         }
 
-        // Steps of a plan run to their end (a minute at most), polled as the editor polls them.
-        private PipelineRunner.Chain Ran(Pipeline plan, IReadOnlyList<PlannedStep> steps, string note = null)
+        // Steps of a plan run to their end (a minute at most), polled as the editor polls them: with the experiment's note on
+        // its programs, its word on a failure (the test's own when none is given), and what brings back what they make.
+        private PipelineRunner.Chain Ran(Pipeline plan, IReadOnlyList<PlannedStep> steps, string note = null, Func<PlannedStep, int, string, string> said = null, string then = PipelineRunner.ThenReadResult)
         {
-            var chain = new PipelineRunner.Chain(plan, steps) { Note = note, SaidOfFailure = (step, exit, end) => "The test's word on it." };
+            var chain = new PipelineRunner.Chain(plan, steps) { Note = note, SaidOfFailure = said ?? ((step, exit, end) => "The test's word on it."), Then = then };
             Assert.That(PipelineRunner.Start(chain, out string problem), Is.True, problem);
             ours = true;
             Assert.That(PipelineRunner.Wait(60), Is.True, "the stand-in steps took more than a minute");
@@ -187,9 +214,17 @@ echo ""$name ran in $PWD""
             Assert.That(File.ReadAllText(merged).Trim(), Is.EqualTo("made by merge"));
             Assert.That(File.ReadAllText(output).Trim(), Is.EqualTo("made by reconstruct"));
             Assert.That(chain.FileOf("output"), Is.EqualTo(output));
-            Assert.That(Calls(), Is.EqualTo(new[] { "merge|-n|2|-o|" + merged + "|" + Input, "reconstruct|-Ppodio:output_file=" + output + "|" + merged }), "in order, each with its words");
+            Assert.That(Calls(), Is.EqualTo(new[] { "merge|-n|2|-o|" + merged + "|" + Input, "reconstruct|--out=" + output + "|" + merged }), "in order, each with its words");
             Assert.That(chain.Took, Does.Contain(": Merge ").And.Contain(", Reconstruct "));
             Assert.That(PipelineRunner.Last, Is.SameAs(chain));
+            // the steps of this run, not of another's: the same records
+            Assert.That(chain.IsOf(Pipeline.Plan(Declared(Merge(), Reconstruct()))), Is.True);
+            PipelineDeclaration elsewhere = Declared(Merge(), Reconstruct());
+            elsewhere.Project = Path.Combine(project, "another");
+            Assert.That(chain.IsOf(Pipeline.Plan(elsewhere)), Is.False, "another project's run");
+            // put back as the test found it, as each test does at its end: a test's run is not the user's last
+            PutBackLast(null);
+            Assert.That(PipelineRunner.Last, Is.Null);
 
             // the first that fails ends the run: the steps after it are not run, and say why
             File.Delete(log);
@@ -243,15 +278,28 @@ echo ""$name ran in $PWD""
         public void AProgramNotFoundSaysToSetRunInOrRunItElsewhere()
         {
             const string Note = "The test's programs are in its own folder.";
+            Func<PlannedStep, int, string, string> nothingKnown = (step, exit, end) => null;
             Runner(string.Empty);
             PipelineStep missing = Merge("rootview_no_such_program -n {events} -o {merged} {input}");
             Pipeline plan = Pipeline.Plan(Declared(missing, Reconstruct()));
-            PipelineRunner.Chain chain = Ran(plan, plan.Running, Note);
+            PipelineRunner.Chain chain = Ran(plan, plan.Running, Note, nothingKnown);
             Assert.That(chain.Failed, Is.True);
             Assert.That(chain.ExitAt(0), Is.EqualTo(PipelineRunner.NotFound));
             Assert.That(chain.StateAt(1), Is.Null);
             Assert.That(chain.Said, Does.StartWith("rootview_no_such_program was not found by your login shell (exit code 127). Set Run in (" + Where.ViewerExperiment));
             Assert.That(chain.Said, Does.Contain("copy the lines (Copy all), run them where rootview_no_such_program is, then press Read result.").And.EndWith(Note));
+
+            // what the experiment knows of the failure is said, in place of its note on its programs
+            chain = Ran(plan, plan.Running, Note);
+            Assert.That(chain.Said, Does.StartWith("rootview_no_such_program was not found by your login shell (exit code 127).").And.EndWith(" The test's word on it."));
+            Assert.That(chain.Said, Does.Not.Contain(Note));
+
+            // what brings back what the lines make, run elsewhere, is the run's own (a fired event's: Read back); where
+            // nothing does, copying them is not offered
+            chain = Ran(plan, plan.Running, Note, nothingKnown, "then Read back into Collision 13 (where it is)");
+            Assert.That(chain.Said, Does.Contain("run them where rootview_no_such_program is, then Read back into Collision 13 (where it is).").And.Not.Contain("Read result"));
+            chain = Ran(plan, plan.Running, Note, nothingKnown, null);
+            Assert.That(chain.Said, Does.Not.Contain("copy the lines").And.Contain("such as a container you have. " + Note));
 
             // through Run in: it was looked for where Run in runs the line
             Runner("sh -c {line}");
@@ -267,10 +315,26 @@ echo ""$name ran in $PWD""
             Assert.That(chain.ExitAt(0), Is.EqualTo(PipelineRunner.NotFound));
             Assert.That(chain.Said, Does.StartWith("rootview_no_such_runner, which Run in starts, was not found by your login shell (exit code 127)."));
 
+            // Run in's own program given by a path that is not there: the shell names its path, which Run in starts
+            string runner = Path.Combine(project, "no such", "runner");
+            Runner(CommandTemplate.Quote(runner) + " {line}");
+            plan = Pipeline.Plan(Declared(Merge(), Reconstruct()));
+            chain = Ran(plan, plan.Running, Note);
+            Assert.That(chain.ExitAt(0), Is.EqualTo(PipelineRunner.NotFound));
+            Assert.That(chain.Said, Does.StartWith(runner + ", which Run in starts, was not found by your login shell (exit code 127)."), chain.Log);
+            Assert.That(PipelineRunner.ProgramNotFound("/bin/bash: /opt/a b/runner: No such file or directory\n"), Is.EqualTo("/opt/a b/runner"));
+            Assert.That(PipelineRunner.ProgramNotFound("bash: line 1: /opt/runner: No such file or directory\r\n"), Is.EqualTo("/opt/runner"));
+            Assert.That(PipelineRunner.ProgramNotFound("(eval):1: no such file or directory: /opt/a b/runner\n"), Is.EqualTo("/opt/a b/runner"));
+            Assert.That(PipelineRunner.ProgramNotFound("reco: /data/in.root: No such file or directory\n"), Is.Null, "a program's own word on a file it reads is not the shell's");
+            Assert.That(PipelineRunner.NotFoundSaid("/bin/sh: /opt/bin/runner: No such file or directory\n", "merge", null, "/opt/bin/runner run {line}"), Does.StartWith("/opt/bin/runner, which Run in starts, was not found by your login shell"));
+            Assert.That(PipelineRunner.NotFoundSaid("/bin/sh: /opt/bin/merge: No such file or directory\n", "merge", null, "runner {line}"), Does.StartWith("/opt/bin/merge was not found where Run in runs the line"));
+            Assert.That(PipelineRunner.NotFoundSaid("/bin/bash: /work/tools/runner: No such file or directory\n", "merge", null, "{project}/tools/runner {line}"), Does.StartWith("/work/tools/runner, which Run in starts,"), "its path filled in");
+            Assert.That(PipelineRunner.NotFoundSaid("/bin/bash: /work/runner: No such file or directory\n", "merge", null, "/opt/runner {line}"), Does.StartWith("/work/runner was not found where Run in runs the line"), "another of that name");
+
             // what a display's whole command says, as before steps
             Assert.That(PipelineRunner.NotFoundSaid("zsh:1: command not found: reconstruct\n"), Does.StartWith("reconstruct was not found (exit code 127): it is not on this shell's PATH."));
             Assert.That(PipelineRunner.NotFoundSaid("bash: line 1: merge: command not found\n", "merge", Note), Does.StartWith("merge was not found by your login shell").And.EndWith(Note));
-            Assert.That(PipelineRunner.NotFoundSaid(string.Empty, "npsim", null), Does.StartWith("npsim was not found by your login shell (exit code 127)."), "the step's own program, when the shell names none");
+            Assert.That(PipelineRunner.NotFoundSaid(string.Empty, "sim", null), Does.StartWith("sim was not found by your login shell (exit code 127)."), "the step's own program, when the shell names none");
         }
 
         [Test]
@@ -295,6 +359,8 @@ echo ""$name ran in $PWD""
             Assert.That(chain.Said, Does.StartWith("Stopped at Merge after ").And.EndWith(": the events shown stay as they are."));
             Assert.That(chain.StateAt(1), Is.Null);
             Assert.That(StepRecord.Read(plan["merge"].RecordFile).State, Is.EqualTo(StepRecord.Stopped));
+            Assert.That(StepRecord.Read(plan["merge"].RecordFile).Why, Is.Null, "stopped by the user: its record says no why");
+            Assert.That(Array.Exists(File.ReadAllLines(plan["merge"].RecordFile), line => line.StartsWith("why=", StringComparison.Ordinal)), Is.False);
             Assert.That(PipelineRunner.NotRunSaid(plan["reconstruct"]), Is.EqualTo("Not run: Merge was stopped."));
 
             // through Run in: what it started is stopped too, and what may be left is said
@@ -307,6 +373,58 @@ echo ""$name ran in $PWD""
             ours = false;
             Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(10), "what Run in started holds nothing open");
             Assert.That(chain.Said, Does.StartWith("Stopped at Merge after ").And.EndWith("What Run in started may still be going (a container: docker ps)."));
+        }
+
+        [Test]
+        public void StopAndTheTimeEndAStepWhoseLineLeftAProgramGoing()
+        {
+            Runner(string.Empty);
+            // its line ends at once, but leaves a program in the background that holds what it writes open for half a minute
+            const string Left = "sleep 29.37", LeftLonger = "sleep 29.38";
+            string marker = Path.Combine(project, "left");
+            try
+            {
+                Pipeline plan = Pipeline.Plan(Declared(Merge(Program("merge") + " -n {events} -o {merged} {input} ; " + Left + " & touch " + CommandTemplate.Quote(marker)), Reconstruct()));
+                var chain = new PipelineRunner.Chain(plan, plan.Running);
+                Assert.That(PipelineRunner.Start(chain, out string problem), Is.True, problem);
+                ours = true;
+                // stopped once its shell has ended, the program it left going
+                var clock = Stopwatch.StartNew();
+                double endedAt = -1;
+                while (PipelineRunner.Running && clock.Elapsed.TotalSeconds < 20 && (endedAt < 0 || clock.Elapsed.TotalSeconds < endedAt + 1.0))
+                {
+                    PipelineRunner.Poll();
+                    if (endedAt < 0 && File.Exists(marker)) endedAt = clock.Elapsed.TotalSeconds;
+                    System.Threading.Thread.Sleep(20);
+                }
+                Assert.That(endedAt, Is.GreaterThanOrEqualTo(0), "the line ran: " + chain.Said + "\n" + chain.Log);
+                Assert.That(PipelineRunner.Running, Is.True, "the step waits for what it writes, held open: " + chain.Said);
+                clock.Restart();
+                PipelineRunner.Stop();
+                Assert.That(PipelineRunner.Wait(20), Is.True, "stopped, not waited for until the program left ends");
+                ours = false;
+                Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(10));
+                Assert.That(chain.Stopped, Is.True);
+                Assert.That(chain.StateAt(1), Is.Null);
+                Assert.That(chain.Said, Does.StartWith("Stopped at Merge after ").And.EndWith(": the events shown stay as they are. A program the line left in the background is still running."));
+                Assert.That(StepRecord.Read(plan["merge"].RecordFile).State, Is.EqualTo(StepRecord.Stopped));
+
+                // its time running out ends it alike (10 s at the least)
+                PipelineStep merge = Merge(Program("merge") + " -n {events} -o {merged} {input} ; " + LeftLonger + " &");
+                merge.TimeoutSeconds = 1;
+                plan = Pipeline.Plan(Declared(merge, Reconstruct()));
+                clock.Restart();
+                chain = Ran(plan, plan.Running);
+                Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(25), "out of time, not waited for until the program left ends");
+                Assert.That(chain.Stopped, Is.True);
+                Assert.That(chain.StateAt(0), Is.EqualTo(StepRecord.Stopped));
+                Assert.That(chain.StateAt(1), Is.Null);
+                Assert.That(chain.Said, Does.StartWith("Stopped at Merge after ").And.EndWith(": it took too long. A program the line left in the background is still running."));
+            }
+            finally
+            {
+                foreach (string left in new[] { Left, LeftLonger }) Ended(left);
+            }
         }
 
         [Test]
@@ -399,7 +517,7 @@ echo ""$name ran in $PWD""
             Assert.That(again.State, Is.EqualTo(StepState.Stopped));
             Assert.That(again.StateSaid, Does.StartWith("Stopped"));
 
-            // a run stopped at once (as before a reload) says so in its record
+            // a run stopped at once (as before a reload) says so in its record, and why
             plan = Pipeline.Plan(Declared(Merge("sleep 30 && " + Program("merge") + " -n {events} -o {merged} {input}"), Reconstruct()));
             PipelineRunner.Chain chain = Started(plan, 0.5);
             PipelineRunner.StopNow();
@@ -407,8 +525,22 @@ echo ""$name ran in $PWD""
             Assert.That(PipelineRunner.Running, Is.False);
             Assert.That(PipelineRunner.Last, Is.SameAs(chain));
             Assert.That(chain.Stopped, Is.True);
+            Assert.That(chain.Said, Is.EqualTo("Stopped at Merge: the scripts were reloaded."));
             Assert.That(StepRecord.Read(plan["merge"].RecordFile).State, Is.EqualTo(StepRecord.Stopped));
+            Assert.That(StepRecord.Read(plan["merge"].RecordFile).Why, Is.EqualTo(StepRecord.WhyReload));
+            Assert.That(File.ReadAllLines(plan["merge"].RecordFile), Has.Member("why=reload"), "as the record keeps it");
             Assert.That(Pipeline.Plan(Declared(Merge(), Reconstruct()))["merge"].State, Is.EqualTo(StepState.Stopped));
+
+            // as the editor closes
+            chain = Started(plan, 0.5);
+            PipelineRunner.StopNow(PipelineRunner.StoppedByQuit);
+            ours = false;
+            Assert.That(chain.Said, Is.EqualTo("Stopped at Merge: the editor closed."));
+            string[] record = File.ReadAllLines(plan["merge"].RecordFile);
+            Assert.That(record, Has.Member("why=quit"));
+            Assert.That(record, Has.No.Member("why=reload"), "one why: the last run's");
+            Assert.That(StepRecord.Read(plan["merge"].RecordFile).State, Is.EqualTo(StepRecord.Stopped), "a record with its why is read as before");
+            Assert.That(StepRecord.Read(plan["merge"].RecordFile).Why, Is.EqualTo(StepRecord.WhyQuit));
         }
 
         [Test]

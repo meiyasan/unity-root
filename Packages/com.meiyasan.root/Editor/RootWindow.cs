@@ -212,9 +212,14 @@ namespace RootView.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EventsWindow.StatusLine(TopLine.Problem, true, TopLine.Problem + (string.IsNullOrEmpty(TopLine.More) ? "" : "\n\n" + TopLine.More) + "\n\nSaid until the next Read, Fire, Simulate or Reconstruct" + (TopLine.OfAWrite ? ", a write that goes well," : ",") + " or until the scripts are reloaded (after a compile, say).");
-                    if (PanelStyle.RowButton("Log", TopLine.OfAWrite ? "How the write went: " + Where.WriterEvents + "." : "The last run's steps and their logs: " + Where.ViewerEvents + ", behind its Expand."))
+                    string where = TopLine.OfAWrite ? "How the write went: " + Where.WriterEvents + "."
+                        : TopLine.OfAStep ? "The failed step's log: " + PipelineRunner.PipelineWhere + "."
+                        : TopLine.OfAReconstruction ? "How the reconstruction went, and its log: " + Where.ViewerExperiment + ", behind its Expand."
+                        : "The last run's steps and their logs: " + Where.ViewerEvents + ", behind its Expand.";
+                    if (PanelStyle.RowButton("Log", where))
                     {
                         if (TopLine.OfAWrite) WriterWindow.Open(WriterWindow.Section.Events);
+                        else if (TopLine.OfAReconstruction) Open(Section.Experiment, expand: true); // a failed step open on its log there
                         else Open(Section.Events, expand: true);
                         GUIUtility.ExitGUI();
                     }
@@ -720,6 +725,10 @@ namespace RootView.EditorTools
         internal static string More { get; private set; }
         /// <summary>Whether it was a write's (whose account is the Writer's).</summary>
         internal static bool OfAWrite { get; private set; }
+        /// <summary>Whether it was a reconstruction's (whose account and log are the Experiment section's, behind its Expand).</summary>
+        internal static bool OfAReconstruction { get; private set; }
+        /// <summary>Whether a step of the experiment's failed in that reconstruction: the Pipeline block shows it open on its log.</summary>
+        internal static bool OfAStep { get; private set; }
 
         // The kinds of run, in the order of Counts; the runs of each kind already looked at.
         private const int Fires = 0, Reads = 1, Simulations = 2, Reconstructions = 3, Writes = 4;
@@ -751,7 +760,14 @@ namespace RootView.EditorTools
             if (!PodioTools.Reading && Unseen(Reads, PodioTools.Reads) && PodioTools.LastFailed)
                 Say(FirstLine(PodioTools.Status), PodioTools.Status, false);
             if (!EventDisplayRun.Running && Unseen(Reconstructions, EventDisplayRun.Runs) && EventDisplayRun.LastFailed)
+            {
+                // a step of the experiment's failed: the run that ended last is the one said (not one kept from starting)
+                PipelineRunner.Chain last = PipelineRunner.Last;
+                bool ofAStep = last != null && last.Failed && !last.Stopped && !last.OfACommand && last.Said == EventDisplayRun.Status;
                 Say("The reconstruction failed: " + FirstLine(EventDisplayRun.Status), EventDisplayRun.StatusMore, false);
+                OfAReconstruction = true;
+                OfAStep = ofAStep;
+            }
             if (!PodioWriter.Writing && Unseen(Writes, PodioWriter.Writes))
             {
                 if (PodioWriter.LastFailed) Say("The write failed: " + FirstLine(PodioWriter.Status), PodioWriter.Status, true);
@@ -787,6 +803,8 @@ namespace RootView.EditorTools
             Problem = problem;
             More = more;
             OfAWrite = ofAWrite;
+            OfAReconstruction = false;
+            OfAStep = false;
             RootViewWindow.RepaintAll();
         }
 
@@ -807,6 +825,8 @@ namespace RootView.EditorTools
             Problem = null;
             More = null;
             OfAWrite = false;
+            OfAReconstruction = false;
+            OfAStep = false;
         }
     }
 
