@@ -799,7 +799,15 @@ namespace RootView.EditorTools
             return Run(display, chain, ReadWhatWasMade);
         }
 
-        /// <summary>Why the file a step run elsewhere writes cannot be read (its Read), in a line; null when it can.</summary>
+        /// <summary>
+        /// Whether a step run here has a Read of its own: it makes a reconstruction into a file of its own, which a run does
+        /// not read (a run reads {output}): the GNN's segmentation beside EICrecon's reconstruction, say.
+        /// </summary>
+        public static bool MakesItsOwnReading(PlannedStep step) =>
+            step != null && step.Step.Place == StepPlace.Here && step.Step.Makes == Physics.Stage.Reconstruction
+            && step.Step.Writes.First is string first && !string.Equals(first, "output", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Why the file a step writes cannot be read (its Read: a step run elsewhere, or <see cref="MakesItsOwnReading"/>), in a line; null when it can.</summary>
         public static string CannotReadStepFile(EventDisplay display, PlannedStep step)
         {
             if (display == null || step == null) return "No step.";
@@ -807,7 +815,10 @@ namespace RootView.EditorTools
             if (busy != null) return busy;
             string file = StepFile(display, step);
             if (file == null) return $"{step.Step.Title} writes no file.";
-            return File.Exists(file) ? null : $"Choose the {Label(display, step)} file when it is back from {BackFrom(step)}.";
+            if (File.Exists(file)) return null;
+            return step.Step.Place == StepPlace.Elsewhere
+                ? $"Choose the {Label(display, step)} file when it is back from {BackFrom(step)}."
+                : $"No {Label(display, step)} file yet: run {step.Step.Title} (▸), or choose one.";
         }
 
         // Where a step run elsewhere runs, as what its file comes back from: "on the cluster" gives "the cluster".
@@ -829,15 +840,18 @@ namespace RootView.EditorTools
             return Read(display, StepFile(display, step));
         }
 
-        // The file a step writes first, as the run has it (a file of the display's chosen for it), else as the step makes it.
+        // The file a step writes first. Run elsewhere: a file of the display's chosen for it, else as the step makes it. Run
+        // here, it never writes a file chosen (Pipeline.Made): the one it made, once there, else the one chosen.
         private static string StepFile(EventDisplay display, PlannedStep step)
         {
             string variable = step.Step.Writes.First;
             if (variable == null) return null;
+            string made = step.Writes.TryGetValue(variable, out string path) && !string.IsNullOrEmpty(path) ? path : null;
+            if (step.Step.Place == StepPlace.Here && made != null && File.Exists(made)) return made;
             foreach (EventDisplay.InputFile input in display.Inputs())
                 if (input.Set && string.Equals(input.Is.Placeholder, variable, StringComparison.OrdinalIgnoreCase) && input.There)
                     return input.Full;
-            return step.Writes.TryGetValue(variable, out string made) && !string.IsNullOrEmpty(made) ? made : null;
+            return made;
         }
 
         // What the display calls the file a step writes ("Segmented"); else the variable's name.

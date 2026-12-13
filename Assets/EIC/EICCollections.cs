@@ -22,6 +22,10 @@ namespace EIC
             "EcalBarrelScFiNNpeHits", "EcalBarrelScFiPNpeHits",
             // The imaging layers' simulated hits processed before they are digitised, made from EcalBarrelImagingHits.
             "EcalBarrelImagingProcessedHits",
+            // Why the event builder's trigger fired, for each candidate: the fast hits of the coincidence that fired,
+            // its tracklets (numbers in an event header) and the clusters summed into its calorimeter energy, copied
+            // from the frame's hits and clusters.
+            "TriggerFastHits", "TriggerCaloClusters", "TriggerTracklets",
         };
 
         // Particle flow's clusters on its way, for each calorimeter it runs on (EcalEndcapN, HcalEndcapN, EcalBarrel,
@@ -29,7 +33,15 @@ namespace EIC
         // them, what is left of them once the tracks' share is taken away, and the share expected of the tracks; all
         // made from <calorimeter>Clusters, the tracks' matches and their projections. Told by their ending: particle
         // flow alone ends a collection's name so.
-        private static readonly string[] StepEndings = { "SplitMergeClusters", "RemnantClusters", "ExpectedClusters" };
+        // The event builder's own steps, told the same way (EICrecon's eventbuilder alone ends names so): each
+        // detector's hits and clusters, their times taken back to the collision by their flight from the origin
+        // (TimeAlign), then those kept within a candidate's time gate (TimeCoinc, TrkCoinc, Coinc). Steps of the
+        // frame on the way to its candidates: what a candidate is made of is its own RecHits and Clusters.
+        private static readonly string[] StepEndings =
+        {
+            "SplitMergeClusters", "RemnantClusters", "ExpectedClusters",
+            "TimeAlignRecHits", "TimeAlignClusters", "TimeCoincRecHits", "TrkCoincRecHits", "CoincClusters",
+        };
 
         // What EICrecon made, again: in another form or by another route.
         private static readonly string[] Repeats =
@@ -52,6 +64,9 @@ namespace EIC
             "CentralCKFTruthSeededTimeTracks", "CentralCKFTruthSeededTimeTracksUnfiltered",
             // The same of the B0 tracker's B0TrackerCKFTracks, made from B0TrackerMeasurements.
             "B0TrackerCKFTracksUnfiltered", "B0TrackerCKFTruthSeededTracks", "B0TrackerCKFTruthSeededTracksUnfiltered",
+            // Particle flow's other particles: ReconstructedChargedParticles together with neutrals made of the ECal
+            // clusters no track matches (ReconstructedNeutralParticlesZero), beside ReconstructedParticles.
+            "ReconstructedParticlesZero", "ReconstructedNeutralParticlesZero",
         };
 
         // Clusters made with the simulation's truth, of each calorimeter. For most, its reconstructed hits gathered by

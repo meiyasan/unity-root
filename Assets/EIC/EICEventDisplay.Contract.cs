@@ -9,9 +9,9 @@ using UnityEngine.Serialization;
 namespace EIC
 {
     // The EIC's contract: the files and settings of its pipeline, its steps and the files each makes. Read from top to
-    // bottom it is the chain: npsim, timeframe_builder, EICrecon, then the GNN event builder (on the cluster). Your own
-    // variables are added in the Experiment section and kept with the setup. What the files hold (classes, statuses,
-    // collections) is in EICEventDisplay.cs.
+    // bottom it is the chain: npsim, timeframe_builder, EICrecon, then EICrecon's GNN event builder with a trained model.
+    // Your own variables are added in the Experiment section and kept with the setup. What the files hold (classes,
+    // statuses, collections) is in EICEventDisplay.cs.
     public sealed partial class EICEventDisplay
     {
         // ---- the files: every serialized field of the display is here, in the order the table lists them ----
@@ -29,8 +29,46 @@ namespace EIC
         public string GenerationFile;
 
         [EventInput("Segmented", Placeholder = "segmented")]
-        [Tooltip("The GNN event builder's output (edm4eic.root), back from the cluster: what Segment makes. Read on its row shows it.")]
+        [Tooltip("The GNN event builder's output (edm4eic.root): what Segment makes, here or on the cluster. Read on Segment's row shows it.")]
         public string SegmentedFile;
+
+        [EventInput("GNN model", Placeholder = "gnn_model", Extension = "onnx")]
+        [Tooltip("The event builder's trained candidate GNN (ONNX), its .settings.json beside it: eic-shell's share/models/candidate-gnn-20261209-prod12.onnx, say. With one, Segment runs here. The model brings the reconstruction settings it was trained with; prod12's are for frames of 2 µs (Frame 2000).")]
+        public string GNNModelFile;
+
+        /// <summary>The model eic-shell ships, under its folder (EIC_SHELL, else ~/Software/eic-shell).</summary>
+        public const string ShippedModel = "share/models/candidate-gnn-20261209-prod12.onnx";
+
+        // Whether the shipped model was put in GNN model once: a model taken out by hand stays out.
+        [SerializeField, HideInInspector] private bool shippedModelOffered;
+
+        /// <summary>eic-shell's model (<see cref="ShippedModel"/>) where it is on this computer; null where it is not.</summary>
+        public static string ShippedModelPath()
+        {
+            string shell = Environment.GetEnvironmentVariable("EIC_SHELL");
+            if (string.IsNullOrEmpty(shell))
+                shell = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Software", "eic-shell");
+            string model = System.IO.Path.Combine(shell, ShippedModel);
+            return System.IO.File.Exists(model) ? model : null;
+        }
+
+        // GNN model empty and never filled: eic-shell's model, so Segment runs with the model the repository ships. Only for
+        // a display kept in a saved scene: one made for a moment (DontSave, a test's) keeps what it was given.
+        private void OfferShippedModel()
+        {
+            if (shippedModelOffered || !string.IsNullOrEmpty(GNNModelFile)) return;
+            if ((gameObject.hideFlags & HideFlags.DontSave) != 0 || !gameObject.scene.IsValid() || string.IsNullOrEmpty(gameObject.scene.path)) return;
+            string model = ShippedModelPath();
+            if (model == null) return;
+            GNNModelFile = model;
+            shippedModelOffered = true;
+        }
+
+        protected override void OnValidate()
+        {
+            OfferShippedModel();
+            base.OnValidate();
+        }
 
         // ---- the settings ----
 
@@ -39,9 +77,9 @@ namespace EIC
         [Min(0)] public int NoiseEvents = 4;
 
         [EventSetting("Frame (ns)", Placeholder = "frame", UsedWith = nameof(NoiseFile))]
-        [Tooltip("The time frame the noise is spread over at random.")]
+        [Tooltip("The time frame the noise is spread over at random. The frames Segment's event builder reads: its model is trained on frames of one length (prod12's: 2000 ns), and refuses another.")]
         [FormerlySerializedAs("FrameNs")]
-        [Min(1)] public double Frame = 200;
+        [Min(1)] public double Frame = 2000;
 
         [EventSetting("Seed", Placeholder = "seed", UsedWith = nameof(NoiseFile))]
         [Tooltip("The seed of the noise's random times; 0: another one each time.")]
@@ -69,8 +107,8 @@ namespace EIC
 
         /// <summary>
         /// The EIC's chain, as the settings make it (<see cref="StepsOf"/>): Simulate (npsim), Merge (timeframe_builder),
-        /// Reconstruct (EICrecon), then Segment (the GNN event builder, on the cluster). Merge and Reconstruct joined are
-        /// the EIC's command of before, word for word.
+        /// Reconstruct (EICrecon), then Segment (EICrecon's GNN event builder, with the GNN model chosen). Merge and
+        /// Reconstruct joined are the EIC's command of before, word for word.
         /// </summary>
         public override IReadOnlyList<PipelineStep> Steps =>
             StepsOf(DetectorConfig, !string.IsNullOrWhiteSpace(SimulationOptions), !string.IsNullOrWhiteSpace(Parameters));
@@ -88,7 +126,9 @@ namespace EIC
         /// simulation itself ({merged} is {input}).</item>
         /// <item>Reconstruct: EICrecon, every calorimeter's simulated hits kept (<see cref="KeptCollections"/>)
         /// ({merged} → {output}, which Read result reads). Always on.</item>
-        /// <item>Segment: the GNN event builder, on the cluster ({merged} → {segmented}); no line is known here yet.</item>
+        /// <item>Segment: EICrecon's GNN event builder ({merged} → {segmented}): finds the collisions of each frame, sorts
+        /// the frame's hits into them and says each one's class, with the trained model chosen ({gnn_model}, which brings
+        /// its own reconstruction settings) and its frames' length as a guard ({frame}). On with a GNN model.</item>
         /// </list>
         /// </summary>
         public static IReadOnlyList<PipelineStep> StepsOf(string detectorConfig, bool simulationOptions, bool parameters)
@@ -139,18 +179,87 @@ namespace EIC
                 CanSwitch = false,
                 InCommand = true,
             };
-            var segment = new PipelineStep("segment", "Segment", null)
+            var segment = new PipelineStep("segment", "Segment", "eicrecon")
             {
-                Does = "The GNN event builder: sorts each frame's hits into the collisions they come from and says each one's class. It runs on the cluster; its file is read here once back.",
-                LineHint = "Write the event builder's line as the cluster runs it: it reads {merged} and writes {segmented}.",
+                Does = "The GNN event builder (EICrecon's eventbuilder): finds the collisions in each frame, sorts the frame's hits into them and says each one's class, with the GNN model chosen.",
+                Line = SegmentLine(configured),
                 Reads = { "merged" },
                 Writes = { { "segmented", ".segmented.edm4eic.root", "each frame's hits sorted into the collisions they come from" } },
                 Takes = Stage.Simulation,
                 Makes = Stage.Reconstruction,
-                Place = StepPlace.Elsewhere,
-                Elsewhere = "on the cluster",
+                OnlyWith = { "gnn_model" },
+                OffWhy = "No GNN model: choose the event builder's trained model (.onnx) in Files, eic-shell's share/models/candidate-gnn-20261209-prod12.onnx say.",
+                TimeoutSeconds = 6 * 3600,
             };
             return new[] { simulate, merge, reconstruct, segment };
+        }
+
+        // EICrecon's line for the event builder, one option a line, as eic-shell's docs/eicrecon-live-reconstruction.md runs
+        // it: the event builder on, particle flow off (it does not run on candidates), at least 3 threads (its unfolder
+        // refuses fewer), unknown parameters warned of only; the model, whose settings come with it, and the frames' length
+        // given as the model's own (a model refuses a value other than its own: Frame must be the model's frames); the
+        // collections written named one by one (the writer's default list does not hold on candidate events).
+        private static string SegmentLine(bool configured)
+        {
+            string eicrecon = (configured ? "DETECTOR_CONFIG={detector_config} " : string.Empty) + "eicrecon";
+            var options = new List<string>
+            {
+                "-Ppodio:output_file={segmented}", "-Pjana:nevents={events}",
+                "-Peventbuilder=true", "-Pplugins=eventbuilder", "-Pplugins_to_ignore=particle_flow",
+                "-Pnthreads=8", "-Pjana:parameter_strictness=1",
+                "-Peventbuilder:unfolder:frame_shift_ns={frame}",
+                "-Peventbuilder:candidate_gnn:onnx_model={gnn_model}",
+                "-Ppodio:output_collections=" + string.Join(",", SegmentedCollections),
+                "{merged}",
+            };
+            return CommandTemplate.Continued(eicrecon, options);
+        }
+
+        /// <summary>
+        /// What Segment writes of each candidate event, as EICrecon's event builder makes them (eventbuilder.cc, e9dcc4185):
+        /// its headers and the GNN's verdict (<see cref="Classifier"/>), the particles, the hits the GNN scores
+        /// (<see cref="SegmentedHits"/>, in its order), each tracker's raw hits, their links and the simulated hits the links
+        /// point to (so that a hit's truth reaches its particle), the TOF's shared links, the calorimeters' raw hits' links,
+        /// clusters and their associations, and the tracks found on the candidate.
+        /// </summary>
+        public static IReadOnlyList<string> SegmentedCollections => Segmented();
+
+        // The trackers' readouts as their raw hits, links and simulated hits are named (SiBarrel, where the reconstructed
+        // hits say SiBarrelTracker); the calorimeters that make clusters on candidates.
+        private static readonly string[] SegmentedTrackerReadouts =
+        {
+            "SiBarrelVertex", "SiBarrel", "SiEndcapTracker", "ForwardRomanPot", "B0Tracker", "MPGDBarrel", "OuterMPGDBarrel",
+            "BackwardMPGDEndcap", "ForwardMPGDEndcap", "TOFBarrel", "TOFEndcap",
+        };
+
+        private static readonly string[] SegmentedCalorimeters =
+        {
+            "EcalBarrelScFi", "EcalBarrelImaging", "EcalEndcapN", "EcalEndcapP", "EcalFarForwardZDC", "B0ECal", "HcalBarrel",
+            "HcalEndcapN", "HcalEndcapPInsert", "HcalFarForwardZDC", "LFHCAL",
+        };
+
+        private static readonly string[] SegmentedClusters =
+        {
+            "B0ECal", "EcalBarrel", "EcalEndcapN", "EcalEndcapP", "HcalBarrel", "HcalEndcapPInsert", "LFHCAL", "EcalFarForwardZDC",
+            "HcalFarForwardZDC",
+        };
+
+        private static List<string> Segmented()
+        {
+            var names = new List<string>
+            {
+                "EventHeader", "EventBuilderInfo", "EventBuilderFrameInfo", "CollisionInfo", "CandidateFrameContext",
+                "CandidateGNNScores", "CandidateGNNLambdaK", "CandidateGNNLabel", "CandidateGNNSegmentation",
+                "CandidateGNNSegmentationTruth", "MCParticles",
+            };
+            names.AddRange(SegmentedHits);
+            foreach (string readout in SegmentedTrackerReadouts)
+                names.AddRange(new[] { readout + "RawHits", readout + "RawHitLinks", readout + "SimHits" });
+            names.AddRange(new[] { "TOFBarrelSharedRawHitLinks", "TOFEndcapSharedRawHitLinks", "TOFBarrelSharedSimHits", "TOFEndcapSharedSimHits", "TOFBarrelClusterHits", "TOFEndcapClusterHits" });
+            foreach (string calorimeter in SegmentedCalorimeters) names.Add(calorimeter + "RawHitLinks");
+            foreach (string calorimeter in SegmentedClusters) names.AddRange(new[] { calorimeter + "Clusters", calorimeter + "ClusterAssociations" });
+            names.AddRange(new[] { "CentralCKFTracks", "CentralCKFTrackAssociations" });
+            return names;
         }
 
         // timeframe_builder's line, one option a line, in the order the EIC's command has always had them: the noise's
@@ -213,10 +322,26 @@ namespace EIC
             Note = "The eic-shell image already on this computer: it is never pulled. Only the project's folder is seen inside it, at the same place. Set up gives npsim ROOT's Python, which a login shell of this image leaves out; --init lets Stop reach the program.",
         };
 
-        public override IEnumerable<RunnerSuggestion> SuggestedRunners => new[] { LocalImage };
+        // The conda setup's script: its folder from EIC_SHELL, else where it is cloned on this computer.
+        private const string CondaSetUp = "source \"${EIC_SHELL:-$HOME/Software/eic-shell}/setup.sh\"";
+
+        /// <summary>
+        /// The conda environment set up by eic-shell's setup.sh, as Run in's menu offers it: each step's line in bash, after
+        /// setup.sh (npsim and the ePIC geometry from hep-forge, timeframe_builder and EICrecon built from its vendor/, the
+        /// login shell's other ROOT left out). No container. Offered only: it runs only once the user picks it.
+        /// </summary>
+        public static RunnerSuggestion CondaEnvironment => new RunnerSuggestion
+        {
+            Name = "The conda environment (eic-shell's setup.sh, no container)",
+            RunIn = "bash -c {line}",
+            SetUp = CondaSetUp,
+            Note = "Each step in bash on this computer, after setup.sh: the conda environment it activates has npsim and the ePIC geometry; timeframe_builder and EICrecon are the ones its vendor/ built (./setup.sh init, once). Its folder: EIC_SHELL, else ~/Software/eic-shell.",
+        };
+
+        public override IEnumerable<RunnerSuggestion> SuggestedRunners => new[] { CondaEnvironment, LocalImage };
 
         public override string CommandNote =>
-            "npsim, timeframe_builder and eicrecon must be found: inside eic-shell, or through Run in (" + PipelineWhere + ").";
+            "npsim, timeframe_builder and eicrecon must be found: in the login shell, or through Run in (" + PipelineWhere + ").";
 
         public override string SaidOfFailure(PlannedStep step, int exit, string logEnd) => FailureSaid(step?.Step, exit, logEnd);
 
@@ -236,12 +361,15 @@ namespace EIC
                 return "The eic-shell image is not on this computer, and RootView never pulls it: name the image you have in Run in, or get it yourself.";
             if (Holds(log, "Cannot connect to the Docker daemon") || Holds(log, "Is the docker daemon running"))
                 return "Docker is not running: start it, or choose another Run in.";
+            // the event builder's guard: a setting given with another value than the model was trained with
+            if (Holds(log, "was trained with other reconstruction settings"))
+                return "The GNN model was trained with other settings than the line gives (EICrecon's log names each): Frame must be the length of its frames (2000 ns for prod12).";
             foreach (string line in log.Split('\n'))
                 if (Holds(line, ".xml") && (Holds(line, "does not exist") || Holds(line, "not found") || Holds(line, "No such file") || Holds(line, "Could not find")))
                     return "The detector's description was not found: set Detector config to one of ePIC's (epic_craterlake_10x100, say), or check DETECTOR_PATH where the step runs.";
             // said after the package's own text for a program not found, which names where Run in is: not named twice
             if (exit == 127)
-                return "npsim, timeframe_builder and eicrecon are eic-shell's: Run in's menu offers the local eic-shell image.";
+                return "npsim, timeframe_builder and eicrecon: Run in's menu offers the conda environment eic-shell's setup.sh sets up, and the local eic-shell image.";
             return null;
         }
 

@@ -37,17 +37,18 @@ namespace EIC
             "noise", "synchrotron radiation", "electron beam gas", "Coulomb", "Touschek", "proton beam gas",
         };
 
-        // The hit collections the GNN's numbers per hit are of, in their order: the 21 of the event builder,
-        // then the Roman pots' (in the files that have them). A file without the Roman pots' hits still has
-        // numbers for them at the end: those are left over, and not read.
+        // The hit collections the GNN's numbers per hit are of, in their order (CandidateGNN_factory's): its 11
+        // trackers, the Roman pots fourth, then its 11 calorimeters. One number for each hit a candidate has, none
+        // for a collection it has no hits in. The Roman pots are read since EICrecon db992bd8: a file made before
+        // has no numbers for them, and is read right only where its candidates have no Roman pot hits.
         private static readonly string[] SegmentedHits =
         {
-            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "B0TrackerRecHits",
-            "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
-            "TOFBarrelRecHits", "TOFEndcapRecHits", "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits",
-            "EcalEndcapNRecHits", "EcalEndcapPRecHits", "EcalFarForwardZDCRecHits", "B0ECalRecHits",
-            "HcalBarrelRecHits", "HcalEndcapNRecHits", "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits",
-            "LFHCALRecHits", "ForwardRomanPotRecHits",
+            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "ForwardRomanPotRecHits",
+            "B0TrackerRecHits", "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits",
+            "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits", "TOFEndcapRecHits",
+            "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits", "EcalEndcapNRecHits", "EcalEndcapPRecHits",
+            "EcalFarForwardZDCRecHits", "B0ECalRecHits", "HcalBarrelRecHits", "HcalEndcapNRecHits",
+            "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits", "LFHCALRecHits",
         };
 
         // The event builder's candidate GNN (CandidateGNN_factory in EICrecon's event builder), as its
@@ -57,13 +58,15 @@ namespace EIC
         //   CandidateGNNLabel             [class, P(class), P(fake), collisions (4: four or more), accepted]:
         //                                 the class (Classes) is weights[0], its probability weights[1].
         //   CandidateGNNSegmentation      one number per hit, in the order of SegmentedHits: -1 not scored
-        //                                 (the model does not use the silicon's hits), 0 rejected, 1, 2, 3+
-        //                                 the candidate's collisions.
-        //   CandidateGNNSegmentationTruth the same order, the truth: 0 none of the candidate's collisions
-        //                                 (background, or a collision the candidate does not list), 1, 2, 3+.
-        //                                 In the files of split candidates it is numbered again (1 the split
-        //                                 event's own collision) while the prediction keeps the candidate's
-        //                                 numbers: the two are matched by the hits they share.
+        //                                 (the silicon's hits, which the model leaves out, or hits beyond the
+        //                                 2048 it takes), 0 rejected, 1, 2, 3+ the candidate's collisions (the
+        //                                 model's "slot3" target: prod12's).
+        //   CandidateGNNSegmentationTruth the same order, the truth: -1 none known (no raw hit link), 0 none of
+        //                                 the candidate's collisions (background, or a collision the candidate
+        //                                 does not list), 1, 2, 3+ its collisions by their order in time. A split
+        //                                 candidate's events are scored again, each on its own hits, truth and
+        //                                 prediction alike (1 the split event's own collision); prediction and
+        //                                 truth are matched by the hits they share. Below 0 is not read.
         //   EventBuilderInfo              the candidate's collisions, in the weights of its one event header from
         //                                 index 25: how many (n), then n pairs (time, ns; stream), collision k the
         //                                 k-th, the one a raw hit link's slot k names (a weight of 1 000 000 × k +
@@ -162,6 +165,8 @@ namespace EIC
         {
             "edm4eic::RawTrackerHitData", "edm4eic::RawCALOROCHitData", "edm4hep::RawCalorimeterHitData", "edm4eic::SimPulseData",
             "edm4eic::InclusiveKinematicsData", "edm4eic::HadronicFinalStateData",
+            // how far the whole event's reconstruction is from the truth, one number and its parts (EDM4eic 8.11's Truthiness)
+            "edm4eic::TruthinessData",
         };
 
         public override IEnumerable<KeyValuePair<string, string>> Types

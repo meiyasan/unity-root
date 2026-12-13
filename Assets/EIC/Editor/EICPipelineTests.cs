@@ -14,8 +14,8 @@ using UnityEngine;
 namespace EIC.Tests
 {
     /// <summary>
-    /// The EIC's pipeline: its steps read as its chain (npsim, timeframe_builder, EICrecon, then the GNN event builder on
-    /// the cluster), each on as the files chosen say; Merge and Reconstruct joined, the EIC's command of before; a fired
+    /// The EIC's pipeline: its steps read as its chain (npsim, timeframe_builder, EICrecon, then EICrecon's GNN event
+    /// builder with the model chosen), each on as the files chosen say; Merge and Reconstruct joined, the EIC's command of before; a fired
     /// event simulated from its generation, then merged and reconstructed; the files made where they were made before; the
     /// shipped setups chosen as they are, with the EIC's steps; the Docker line only suggested, never pulled, with ROOT's
     /// Python set up; the EIC's programs registered with the toolchain; what a failure says, and where Run in is; a setup's
@@ -50,7 +50,7 @@ namespace EIC.Tests
         // What the EIC's display gives Plan (EventDisplay.Declaration), built here from its settings: the table's rows before
         // the steps' own (the files' full paths, the settings as the fields hold them), the files chosen, the EIC's endings.
         private static PipelineDeclaration Declared(string project, string simulation, string noise = "", string generation = "", string segmented = "",
-            int events = 3, int noiseEvents = 4, double frame = 200, int seed = 1, string detectorConfig = "", string simulationOptions = "", string parameters = "")
+            int events = 3, int noiseEvents = 4, double frame = 2000, int seed = 1, string detectorConfig = "", string simulationOptions = "", string parameters = "", string gnnModel = "")
         {
             string name = Path.GetFileName(simulation ?? string.Empty);
             foreach (string ending in new[] { ".edm4hep.root", ".root" })
@@ -71,6 +71,7 @@ namespace EIC.Tests
                 CommandVariable.Computed("noise", noise, "The Noise file, chosen in Files above: its full path."),
                 CommandVariable.Computed("generation", generation, "The Generation file, chosen in Files above: its full path."),
                 CommandVariable.Computed("segmented", segmented, "The Segmented file, chosen in Files above: its full path."),
+                CommandVariable.Computed("gnn_model", gnnModel, "The GNN model file, chosen in Files above: its full path."),
                 Setting("noise_events", "NoiseEvents", "Noise events", noiseEvents.ToString(CultureInfo.InvariantCulture), VariableType.Count, true),
                 Setting("frame", "Frame", "Frame (ns)", frame.ToString("R", CultureInfo.InvariantCulture), VariableType.Number, true),
                 Setting("seed", "Seed", "Seed", seed.ToString(CultureInfo.InvariantCulture), VariableType.Count, true),
@@ -83,6 +84,7 @@ namespace EIC.Tests
             if (withNoise) chosen.Add("noise");
             if (!string.IsNullOrEmpty(generation)) chosen.Add("generation");
             if (!string.IsNullOrEmpty(segmented)) chosen.Add("segmented");
+            if (!string.IsNullOrEmpty(gnnModel)) chosen.Add("gnn_model");
             return new PipelineDeclaration
             {
                 Experiment = "EIC",
@@ -128,7 +130,7 @@ namespace EIC.Tests
             IReadOnlyList<PipelineStep> steps = EICEventDisplay.StepsOf(string.Empty, false, false);
             Assert.That(Ids(steps), Is.EqualTo(new[] { "simulate", "merge", "reconstruct", "segment" }));
             Assert.That(steps.Select(step => step.Title), Is.EqualTo(new[] { "Simulate", "Merge", "Reconstruct", "Segment" }));
-            Assert.That(steps.Select(step => step.Program), Is.EqualTo(new[] { "npsim", "timeframe_builder", "eicrecon", null }), "the GNN's line is not known here");
+            Assert.That(steps.Select(step => step.Program), Is.EqualTo(new[] { "npsim", "timeframe_builder", "eicrecon", "eicrecon" }), "the event builder is EICrecon's");
             PipelineStep simulate = steps[0], merge = steps[1], reconstruct = steps[2], segment = steps[3];
 
             // what each reads and writes, and the ending its file takes after the run's name
@@ -160,18 +162,18 @@ namespace EIC.Tests
             Assert.That(merge.OffGives.ToArray(), Is.EqualTo(new[] { Pair("merged", "input") }), "off, EICrecon reads the simulation itself");
             Assert.That(merge.OffWhy, Does.StartWith("No noise"));
             Assert.That(reconstruct.OnlyWith, Is.Empty);
-            Assert.That((simulate.TimeoutSeconds, merge.TimeoutSeconds, reconstruct.TimeoutSeconds), Is.EqualTo((6 * 3600, 3600, 3600)), "npsim is slow under emulation");
+            Assert.That((simulate.TimeoutSeconds, merge.TimeoutSeconds, reconstruct.TimeoutSeconds, segment.TimeoutSeconds), Is.EqualTo((6 * 3600, 3600, 3600, 6 * 3600)), "npsim is slow under emulation, the event builder on a frame's many candidates");
 
-            // Segment runs on the cluster, and has no line yet: it says what one must do
-            Assert.That(steps.Take(3).Select(step => step.Place), Is.All.EqualTo(StepPlace.Here));
-            Assert.That((segment.Place, segment.Elsewhere, segment.Line), Is.EqualTo((StepPlace.Elsewhere, "on the cluster", (string)null)));
-            Assert.That(segment.LineHint, Does.Contain("{merged}").And.Contain("{segmented}"));
+            // every step runs here; Segment once a GNN model is chosen, and says so while there is none
+            Assert.That(steps.Select(step => step.Place), Is.All.EqualTo(StepPlace.Here));
+            Assert.That(segment.OnlyWith, Is.EqualTo(new[] { "gnn_model" }));
+            Assert.That(segment.OffWhy, Does.StartWith("No GNN model").And.Contain("candidate-gnn-20261209-prod12.onnx"));
 
             // each line runs its program, and names only the table's variables
-            var names = new[] { "input", "output", "events", "project", "noise", "generation", "segmented", "merged", "noise_events", "frame", "seed", "detector_config", "simulation_options", "parameters" };
+            var names = new[] { "input", "output", "events", "project", "noise", "generation", "segmented", "gnn_model", "merged", "noise_events", "frame", "seed", "detector_config", "simulation_options", "parameters" };
             foreach (bool configured in new[] { false, true })
                 foreach (bool options in new[] { false, true })
-                    foreach (PipelineStep step in EICEventDisplay.StepsOf(configured ? "epic_craterlake" : string.Empty, options, options).Take(3))
+                    foreach (PipelineStep step in EICEventDisplay.StepsOf(configured ? "epic_craterlake" : string.Empty, options, options))
                     {
                         Assert.That(Pipeline.ProgramOf(step.Line), Is.EqualTo(step.Program), step.Id);
                         Assert.That(CommandTemplate.Used(step.Line), Is.SubsetOf(names), step.Id);
@@ -184,6 +186,61 @@ namespace EIC.Tests
         }
 
         private static KeyValuePair<string, string> Pair(string key, string value) => new KeyValuePair<string, string>(key, value);
+
+        [Test]
+        public void SegmentRunsTheEventBuilderWithTheModelChosen()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string project = TemporaryProject();
+            string simulation = Path.Combine(project, "var", "data", "sim", "pions.edm4hep.root");
+            string noise = Path.Combine(project, "var", "data", "sim", "noise.edm4hep.root");
+            string model = Path.Combine(project, "var", "models", "candidate-gnn-20261209-prod12.onnx");
+            Directory.CreateDirectory(Path.GetDirectoryName(model) ?? project);
+            File.WriteAllText(model, "a model");
+
+            // without a model, Segment is off and says why
+            Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise));
+            Assert.That((plan["segment"].On, plan["segment"].Off), Is.EqualTo((false, plan["segment"].Step.OffWhy)));
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "merge", "reconstruct" }));
+
+            // with one, it runs after Reconstruct, on the frames Merge made, into a file of its own
+            plan = Pipeline.Plan(Declared(project, simulation, noise, gnnModel: model));
+            Assert.That(plan.Cannot, Is.Null);
+            Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "merge", "reconstruct", "segment" }));
+            string merged = plan.Value("merged"), segmented = plan.Value("segmented");
+            Assert.That(plan["segment"].Reads.Values, Is.EqualTo(new[] { merged }));
+            Assert.That(segmented, Does.EndWith("pions.segmented.edm4eic.root"));
+
+            // its line, through each shell: the event builder on with the model, the frames' length as the model's guard, the
+            // collections named one by one
+            const string Programs = "eicrecon() { printf 'eicrecon'; printf '|%s' \"$@\"; printf '\\n'; }\n";
+            string expected = "eicrecon|-Ppodio:output_file=" + segmented + "|-Pjana:nevents=3|-Peventbuilder=true|-Pplugins=eventbuilder"
+                + "|-Pplugins_to_ignore=particle_flow|-Pnthreads=8|-Pjana:parameter_strictness=1|-Peventbuilder:unfolder:frame_shift_ns=2000"
+                + "|-Peventbuilder:candidate_gnn:onnx_model=" + model + "|-Ppodio:output_collections=" + string.Join(",", EICEventDisplay.SegmentedCollections)
+                + "|" + merged + "\n";
+            foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/bin/zsh" })
+                if (File.Exists(shell)) Assert.That(RunIn(shell, Programs + plan["segment"].Command.Line), Is.EqualTo(expected), shell);
+
+            // what it writes holds what the display reads of the GNN, and each tracker hit's truth to its particle
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                VerdictLayout layout = display.Classifier;
+                Assert.That(layout.Collections.Concat(layout.SegmentationHits), Is.SubsetOf(EICEventDisplay.SegmentedCollections));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
+            Assert.That(EICEventDisplay.SegmentedCollections, Is.Unique);
+            foreach (string readout in new[] { "SiBarrel", "ForwardRomanPot", "TOFBarrel" })
+                Assert.That(new[] { readout + "RawHits", readout + "RawHitLinks", readout + "SimHits" }, Is.SubsetOf(EICEventDisplay.SegmentedCollections), readout);
+            Assert.That(EICEventDisplay.SegmentedCollections, Has.Member("MCParticles").And.No.Member("TimesliceHeader"), "the header of the frame is not a candidate's");
+
+            // a model trained on other frames: what EICrecon's guard says is said again, with what to change
+            string refused = "The candidate GNN m.onnx was trained with other reconstruction settings (m.settings.json):\n  eventbuilder:unfolder:frame_shift_ns = 200 (model: 2000)";
+            Assert.That(EICEventDisplay.FailureSaid(plan["segment"].Step, 1, refused), Does.Contain("Frame").And.Contain("2000"));
+        }
 
         [Test]
         public void MergeAndReconstructJoinedAreTheEICsCommandOfBefore()
@@ -254,7 +311,7 @@ namespace EIC.Tests
             Assert.That(line, Does.EndWith("\\\n  --numberOfEvents 3 \\\n  --random.seed 3 --part.userParticleHandler=''"));
             Assert.That(plan["reconstruct"].Command.Line, Does.StartWith("DETECTOR_CONFIG=epic_craterlake_10x100 eicrecon \\\n"));
             CommandVariable config = plan.Variables.First(one => one.Name == "detector_config");
-            Assert.That(config.UsedBy, Is.EqualTo(new[] { "simulate", "reconstruct" }));
+            Assert.That(config.UsedBy, Is.EqualTo(new[] { "simulate", "reconstruct", "segment" }), "Segment's EICrecon too, once it has a model");
             CommandVariable options = plan.Variables.First(one => one.Name == "simulation_options");
             Assert.That(options.UsedBy, Is.EqualTo(new[] { "simulate" }));
             Assert.That(options.Used, Is.True);
@@ -281,7 +338,7 @@ namespace EIC.Tests
             Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise, segmented: string.Empty, detectorConfig: "epic_craterlake"), fired);
             Assert.That(plan.Cannot, Is.Null, "its generation given counts as there; the noise is there");
             Assert.That(Ids(plan.Running), Is.EqualTo(new[] { "simulate", "merge", "reconstruct" }));
-            Assert.That((plan["segment"].Here, plan["segment"].Off), Is.EqualTo((false, "Left out: an event's steps run here only.")));
+            Assert.That((plan["segment"].Here, plan["segment"].Off), Is.EqualTo((false, plan["segment"].Step.OffWhy)), "no GNN model chosen");
             Assert.That(plan.Records, Is.EqualTo(Path.Combine(folder, "fired-13.pipeline")));
             string simulated = Path.Combine(folder, "fired-13.simulated.edm4hep.root");
             string merged = Path.Combine(folder, "fired-13.reconstructed.merged.edm4hep.root");
@@ -297,7 +354,7 @@ namespace EIC.Tests
                 + "eicrecon() { printf 'eicrecon %s' \"$DETECTOR_CONFIG\"; printf '|%s' \"$@\"; printf '\\n'; }\n"
                 + "DETECTOR_PATH=/opt/detector\n";
             string expected = "npsim|--compactFile|/opt/detector/epic_craterlake.xml|--inputFiles|" + generation + "|--outputFile|" + simulated + "|--numberOfEvents|1\n"
-                + "timeframe_builder|-n|1|-d|200|--random-seed|1|--source:signal:input_files|" + simulated
+                + "timeframe_builder|-n|1|-d|2000|--random-seed|1|--source:signal:input_files|" + simulated
                 + "|--source:signal:static_events|true|--source:signal:events_per_frame|1|--source:noise:input_files|" + noise
                 + "|--source:noise:static_events|true|--source:noise:events_per_frame|4|--source:noise:repeat_on_eof|true|--source:noise:status_offset|1000|-o|" + merged + "\n"
                 + "eicrecon epic_craterlake|-Ppodio:output_file=" + output + "|-Pjana:nevents=1|" + EICEventDisplay.KeptCollections + "|" + merged + "\n";
@@ -494,6 +551,37 @@ namespace EIC.Tests
                 if (File.Exists(shell)) Assert.That(RunIn(shell, Docker + wrapped), Is.EqualTo(expected), shell);
         }
 
+        [Test]
+        public void TheCondaLineRunsEachStepInBashAfterSetupSh()
+        {
+            RunnerSuggestion conda = EICEventDisplay.CondaEnvironment;
+            Assert.That(conda.RunIn, Is.EqualTo("bash -c {line}"));
+            Assert.That(conda.RunIn, Does.Not.Contain("docker"), "no container");
+            Assert.That(conda.SetUp, Is.EqualTo("source \"${EIC_SHELL:-$HOME/Software/eic-shell}/setup.sh\""));
+            Assert.That(conda.Name, Does.Contain("conda").And.Contain("setup.sh"));
+            Assert.That(conda.Note, Does.Contain("./setup.sh init").And.Contain("EIC_SHELL"));
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                Assert.That(display.SuggestedRunners.Select(one => one.Name), Is.EqualTo(new[] { conda.Name, EICEventDisplay.LocalImage.Name }),
+                    "offered first, the image after it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
+
+            // as the runner wraps a step's line in it: bash gets the line as one word, Set up first, in the step's folder
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string records = Project + "/var/data/reconstruction/pions.pipeline";
+            string wrapped = Pipeline.Wrap("npsim --help", records, conda.SetUp, conda.RunIn, new Dictionary<string, string> { ["project"] = Project }, out string problem);
+            Assert.That(problem, Is.Null);
+            const string Bash = "bash() { for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }\n";
+            string expected = "[-c]\n[set -e\nsource \"${EIC_SHELL:-$HOME/Software/eic-shell}/setup.sh\"\nset +e\ncd '" + records + "' && npsim --help]\n";
+            foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/bin/zsh" })
+                if (File.Exists(shell)) Assert.That(RunIn(shell, Bash + wrapped), Is.EqualTo(expected), shell);
+        }
+
         // The EIC's sources: around this file as it was compiled, else in the project's Assets.
         private static string EICFolder([CallerFilePath] string path = "")
         {
@@ -559,7 +647,7 @@ namespace EIC.Tests
             const string notFound = "bash: line 1: eicrecon: command not found";
             string said = PipelineRunner.NotFoundSaid(notFound, steps[2].Program, null) + " " + EICEventDisplay.FailureSaid(steps[2], 127, notFound);
             Assert.That(said.Split(new[] { where }, StringSplitOptions.None).Length - 1, Is.EqualTo(1), said);
-            Assert.That(said, Does.Contain("Run in's menu offers the local eic-shell image"));
+            Assert.That(said, Does.Contain("Run in's menu offers the conda environment").And.Contain("the local eic-shell image"));
             EICEventDisplay display = Make(out GameObject holder);
             try
             {

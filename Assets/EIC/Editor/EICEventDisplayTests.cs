@@ -98,15 +98,16 @@ namespace EIC.Tests
             Assert.That(code.Through16Bits, Is.False, "35 999 fits in npsim's 16 bits: nothing to recover");
         }
 
-        // The GNN's collections of hits, in the order of its numbers per hit (the event builder's 21, then the Roman pots').
+        // The GNN's collections of hits, in the order of its numbers per hit (CandidateGNN_factory's 11 trackers, the Roman
+        // pots fourth, then its 11 calorimeters).
         private static readonly string[] SegmentedHits =
         {
-            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "B0TrackerRecHits",
-            "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits", "ForwardMPGDEndcapRecHits",
-            "TOFBarrelRecHits", "TOFEndcapRecHits", "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits",
-            "EcalEndcapNRecHits", "EcalEndcapPRecHits", "EcalFarForwardZDCRecHits", "B0ECalRecHits",
-            "HcalBarrelRecHits", "HcalEndcapNRecHits", "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits",
-            "LFHCALRecHits", "ForwardRomanPotRecHits",
+            "SiBarrelVertexRecHits", "SiBarrelTrackerRecHits", "SiEndcapTrackerRecHits", "ForwardRomanPotRecHits",
+            "B0TrackerRecHits", "MPGDBarrelRecHits", "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits",
+            "ForwardMPGDEndcapRecHits", "TOFBarrelRecHits", "TOFEndcapRecHits",
+            "EcalBarrelScFiRecHits", "EcalBarrelImagingRecHits", "EcalEndcapNRecHits", "EcalEndcapPRecHits",
+            "EcalFarForwardZDCRecHits", "B0ECalRecHits", "HcalBarrelRecHits", "HcalEndcapNRecHits",
+            "HcalEndcapPInsertRecHits", "HcalFarForwardZDCRecHits", "LFHCALRecHits",
         };
 
         // An event as the event builder's files hold one: two hits in each of the GNN's collections (each
@@ -114,8 +115,9 @@ namespace EIC.Tests
         // headers' weights. The label: dvcs (class 7) with p 0.95, two collisions, accepted. Per hit, in
         // the collections' order and each one's hits by their number: the GNN's collision (-1 for the
         // silicon's, not scored; 1 for the first hit of each other collection, 2 for the second) and the
-        // truth's, numbered again (2 and 1; the silicon's 0, background). Without the Roman pots' hits the
-        // numbers keep theirs at the end, as the files without them do.
+        // truth's, numbered again (2 and 1; the silicon's 0, background). Without the Roman pots' hits there
+        // are no numbers for them, as EICrecon writes one number for each hit there is: the collections after
+        // them (the fourth) take theirs.
         private static Event Candidate(bool romanPots)
         {
             var predicted = new List<double>();
@@ -124,13 +126,13 @@ namespace EIC.Tests
             int along = 0;
             foreach (string collection in SegmentedHits)
             {
+                if (!romanPots && collection == "ForwardRomanPotRecHits") continue;
                 bool silicon = collection.StartsWith("Si", System.StringComparison.Ordinal);
                 for (int id = 0; id < 2; id++)
                 {
                     predicted.Add(silicon ? -1 : id + 1);
                     truth.Add(silicon ? 0 : 2 - id);
                 }
-                if (!romanPots && collection == "ForwardRomanPotRecHits") continue;
                 for (int id = 1; id >= 0; id--)
                     b.Add(new Hit { Stage = Stage.Reconstruction, Collection = collection, Id = id, Position = new Vec3(10 * ++along, id, 0), Energy = 1e-3, Particle = -1 });
             }
@@ -166,6 +168,7 @@ namespace EIC.Tests
             {
                 VerdictLayout layout = display.Classifier;
                 Assert.That(layout.SegmentationHits, Is.EqualTo(SegmentedHits), "the collections, in the order of the numbers");
+                Assert.That(System.Array.IndexOf(layout.SegmentationHits, "ForwardRomanPotRecHits"), Is.EqualTo(3), "the Roman pots are the GNN's fourth collection (EICrecon db992bd8)");
                 Assert.That(layout.Collections, Is.EqualTo(new[] { "CandidateGNNLabel", "CandidateGNNSegmentation", "CandidateGNNSegmentationTruth", "EventBuilderInfo" }), "what the reader is asked for");
                 Assert.That(layout.ClassNames.Length, Is.EqualTo(26));
                 Assert.That((layout.ClassNames[0], layout.ClassNames[7], layout.ClassNames[25]), Is.EqualTo(("ncdisq1", "dvcs", "photoprod")), "the GNN's classes, from 0");
@@ -344,7 +347,7 @@ namespace EIC.Tests
                 List<CommandVariable> rows = display.Variables(Output);
                 Assert.That(rows.ConvertAll(one => one.Name), Is.EqualTo(new[]
                 {
-                    "input", "output", "events", "project", "noise", "generation", "segmented", "merged",
+                    "input", "output", "events", "project", "noise", "generation", "segmented", "gnn_model", "merged",
                     "noise_events", "frame", "seed", "detector_config", "simulation_options", "parameters",
                 }));
                 CommandVariable merged = rows.Find(one => one.Name == "merged");
@@ -354,7 +357,7 @@ namespace EIC.Tests
                 var settings = rows.FindAll(one => one.Kind == CommandVariableKind.Setting);
                 Assert.That(settings.ConvertAll(one => (one.Name, one.Field, one.Value, one.AsWritten)), Is.EqualTo(new[]
                 {
-                    ("noise_events", "NoiseEvents", "4", false), ("frame", "Frame", "200", false), ("seed", "Seed", "1", false),
+                    ("noise_events", "NoiseEvents", "4", false), ("frame", "Frame", "2000", false), ("seed", "Seed", "1", false),
                     ("detector_config", "DetectorConfig", "", false), ("simulation_options", "SimulationOptions", "", true), ("parameters", "Parameters", "", true),
                 }), "the values of before, kept under the fields' names");
                 Assert.That(settings.ConvertAll(one => one.Label), Is.EqualTo(new[] { "Noise events", "Frame (ns)", "Seed", "Detector config", "Simulation options", "Parameters" }));
@@ -367,7 +370,7 @@ namespace EIC.Tests
 
                 // the scene's own fields, which hold the values set before, and the files and settings of the steps
                 var serialized = new SerializedObject(display);
-                foreach (string field in new[] { "GenerationFile", "SegmentedFile", "NoiseEvents", "Frame", "Seed", "DetectorConfig", "SimulationOptions", "Parameters" })
+                foreach (string field in new[] { "GenerationFile", "SegmentedFile", "GNNModelFile", "NoiseEvents", "Frame", "Seed", "DetectorConfig", "SimulationOptions", "Parameters" })
                     Assert.That(serialized.FindProperty(field), Is.Not.Null, field);
                 Assert.That(display.YourVariables, Is.Empty, "none of the user's until they add one");
             }

@@ -305,7 +305,8 @@ namespace RootView.EditorTools
         }
 
         // A step's buttons at the end of its row: ■ while it runs; ▸ to run it alone (greyed, its tooltip says why); Read on a
-        // step run elsewhere; in the Pipeline block, Write line on a step without one.
+        // step run elsewhere, and beside ▸ on one run here that makes a reconstruction of its own (not {output}, which a run
+        // reads itself); in the Pipeline block, Write line on a step without one.
         private static void StepButtons(EventDisplay display, PlannedStep step, bool block)
         {
             string id = step.Step.Id;
@@ -330,14 +331,7 @@ namespace RootView.EditorTools
             }
             if (step.Step.Place == StepPlace.Elsewhere)
             {
-                string cannot = EventDisplayRun.CannotReadStepFile(display, step);
-                using (new EditorGUI.DisabledScope(cannot != null))
-                    if (PanelStyle.RowButton("Read", cannot ?? $"Reads what {step.Step.Title} wrote: the {step.Step.Writes.First} file chosen, else the one made."))
-                    {
-                        TopLine.Clear();
-                        EventDisplayRun.ReadStepFile(display, step);
-                        GUIUtility.ExitGUI();
-                    }
+                ReadButton(display, step);
                 return;
             }
             string why = EventDisplayRun.CannotRunStep(display, step, true);
@@ -346,6 +340,20 @@ namespace RootView.EditorTools
                 {
                     TopLine.Clear();
                     EventDisplayRun.RunStep(display, id);
+                    GUIUtility.ExitGUI();
+                }
+            if (EventDisplayRun.MakesItsOwnReading(step)) ReadButton(display, step);
+        }
+
+        // Read: the file the step writes, chosen among the display's files or made (greyed, its tooltip says why).
+        private static void ReadButton(EventDisplay display, PlannedStep step)
+        {
+            string cannot = EventDisplayRun.CannotReadStepFile(display, step);
+            using (new EditorGUI.DisabledScope(cannot != null))
+                if (PanelStyle.RowButton("Read", cannot ?? $"Reads what {step.Step.Title} wrote: the {step.Step.Writes.First} file chosen, else the one made."))
+                {
+                    TopLine.Clear();
+                    EventDisplayRun.ReadStepFile(display, step);
                     GUIUtility.ExitGUI();
                 }
         }
