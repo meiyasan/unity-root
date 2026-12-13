@@ -210,7 +210,9 @@ namespace RootView.EditorTools
             }
 
             EventFilter filter = EventFilter.Current;
-            bool filtering = !filter.IsOpen;
+            // as the scene asks (TrackLayer): what the filter leaves out of this event, the generator's simulated primaries
+            // included while the simulation takes over from them (EventFilter.TakesOverIn)
+            bool filtering = !filter.IsOpenFor(current);
             // the stages told apart: the missed particles the legend can leave out, and the colours of the marks below
             // (the background is left out by its switch either way)
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
@@ -218,7 +220,7 @@ namespace RootView.EditorTools
                 CountLeftOut(current, filter, filtering, quality);
             // the rows listed: every particle, or with Drawn only those the scene draws
             IReadOnlyList<int> rows = listedDrawnOnly && leftOut > 0 ? (IReadOnlyList<int>)drawnRows : order;
-            DrawnOnlyRow(particles.Count);
+            DrawnOnlyRow(particles.Count, filter.TakesOverIn(current));
 
             // The headings slide sideways with the rows (the list has its scrollbar always), a click on one sorts by it.
             float at = BeginTitles(true);
@@ -346,12 +348,15 @@ namespace RootView.EditorTools
         }
 
         // The switch above the particle table, and at its right how many particles it leaves out or greys.
-        private void DrawnOnlyRow(int count)
+        // onePath: the simulation takes over from the generator in this event (One path each), whose simulated primaries are
+        // then left out as the generator's, and drawn as the simulation's.
+        private void DrawnOnlyRow(int count, bool onePath)
         {
             bool on = DrawnOnly;
             string left = leftOut == 0
                 ? "The filter (" + Where.ViewerFilter + "), the legend and Show's Background leave none of this event's particles out."
-                : $"{leftOut:N0} of {count:N0} particles are left out by the filter (" + Where.ViewerFilter + "), the legend or Show's Background: " + (listedDrawnOnly ? "not listed." : "listed greyed.");
+                : $"{leftOut:N0} of {count:N0} particles are left out by the filter (" + Where.ViewerFilter + "), the legend or Show's Background: " + (listedDrawnOnly ? "not listed." : "listed greyed.")
+                  + (onePath ? " With One path each (" + Where.ViewerFilter + ", Particles, behind Expand), the generator's particles that were simulated are among them: drawn as the simulation transported them." : string.Empty);
             using (new EditorGUILayout.HorizontalScope())
             {
                 var content = new GUIContent("Drawn only", "List only the particles drawn in the scene: those the filter (" + Where.ViewerFilter + "), the legend or Show's Background leaves out are not listed. Off: they are listed greyed.");

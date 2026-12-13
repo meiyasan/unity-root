@@ -162,6 +162,9 @@ namespace RootView.Physics
         public bool TakesOverIn(Event e)
         {
             if (e == null || !GeneratorOnlyWhereNotSimulated || !Simulation || StageHighlighted == Stage.Generator) return false;
+            // an event without particles (LeavesNothingOut asks of the empty one, between two questions of the event shown's)
+            // has nothing simulated, and the event known stays known
+            if (e.Particles.Count == 0) return false;
             KnowSimulated(e);
             return anySimulated;
         }
@@ -470,6 +473,7 @@ namespace RootView.Physics
 
         [NonSerialized] private Event simulatedIn;
         [NonSerialized] private bool[] simulated;
+        [NonSerialized] private bool anySimulated;
 
         /// <summary>
         /// Whether a generator primary has a simulated copy in the event. A simulation's primaries
@@ -478,22 +482,29 @@ namespace RootView.Physics
         /// </summary>
         public bool WasSimulated(Event source, int index)
         {
-            if (!ReferenceEquals(source, simulatedIn) || simulated == null || simulated.Length != source.Particles.Count)
-            {
-                simulatedIn = source;
-                ParticleTable p = source.Particles;
-                simulated = new bool[p.Count];
-                int simulatedPrimaries = 0;
-                for (int i = 0; i < p.Count; i++)
-                    if (p.Stage[i] == Stage.Simulation && p.Status[i] == ParticleStatus.Primary) simulatedPrimaries++;
-                for (int i = 0; i < p.Count && simulatedPrimaries > 0; i++)
-                    if (p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i))
-                    {
-                        simulated[i] = true;
-                        simulatedPrimaries--;
-                    }
-            }
+            KnowSimulated(source);
             return index >= 0 && index < simulated.Length && simulated[index];
+        }
+
+        // Which of an event's generator primaries were simulated (WasSimulated), and whether any was: worked out once for the event.
+        private void KnowSimulated(Event source)
+        {
+            if (ReferenceEquals(source, simulatedIn) && simulated != null && simulated.Length == source.Particles.Count) return;
+
+            simulatedIn = source;
+            ParticleTable p = source.Particles;
+            simulated = new bool[p.Count];
+            anySimulated = false;
+            int simulatedPrimaries = 0;
+            for (int i = 0; i < p.Count; i++)
+                if (p.Stage[i] == Stage.Simulation && p.Status[i] == ParticleStatus.Primary) simulatedPrimaries++;
+            for (int i = 0; i < p.Count && simulatedPrimaries > 0; i++)
+                if (p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i))
+                {
+                    simulated[i] = true;
+                    anySimulated = true;
+                    simulatedPrimaries--;
+                }
         }
 
         /// <summary>True if a reconstructed track of an event is to be shown.</summary>

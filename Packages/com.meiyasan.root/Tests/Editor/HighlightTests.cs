@@ -406,6 +406,7 @@ namespace RootView.Tests
                 Assert.AreEqual(Stage.Generator, EventFilter.StageHighlighted, "the highlight, kept for the filter");
                 Assert.IsTrue(shows.PassesParticle(simulated, generated), "the generator highlighted: its primary shown, though simulated");
                 Assert.IsTrue(shows.PassesParticle(simulated, copy), "and the simulation's copy of it");
+                Assert.IsTrue(shows.IsOpenFor(simulated), "the generator highlighted: nothing of the event left out, drawn whole");
 
                 foreach (Stage? other in new Stage?[] { Stage.Simulation, Stage.Reconstruction, null })
                 {
@@ -414,11 +415,17 @@ namespace RootView.Tests
                     Assert.AreEqual(other, EventFilter.StageHighlighted, said);
                     Assert.IsFalse(shows.PassesParticle(simulated, generated), said + ": the simulation takes over from the generator");
                     Assert.IsTrue(shows.PassesParticle(simulated, copy), said);
+                    // the filter leaves nothing else out, yet a path of the event is left out: what draws or counts it filters
+                    Assert.IsTrue(shows.TakesOverIn(simulated), said);
+                    Assert.IsFalse(shows.IsOpenFor(simulated), said + ": the layers filter the event, though the filter is open");
+                    Assert.IsTrue(shows.LeavesNothingOut, said + ": one path each is how an event is shown, not a cut");
                 }
 
                 // both paths asked for: the generator's shown whatever is highlighted
                 shows.GeneratorOnlyWhereNotSimulated = false;
                 Assert.IsTrue(shows.PassesParticle(simulated, generated));
+                Assert.IsFalse(shows.TakesOverIn(simulated));
+                Assert.IsTrue(shows.IsOpenFor(simulated), "both paths: nothing of the event left out");
             }
             finally
             {
