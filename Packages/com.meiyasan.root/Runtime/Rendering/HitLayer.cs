@@ -354,8 +354,8 @@ namespace RootView.Rendering
             // something apart: an event of several collisions. (One collision: every hit the one colour, over
             // the style's and the stage's, saying nothing.)
             bool truthSlots = truth != null && (lookOn || truth.Processes.Count >= 2);
-            // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
-            Stage? lit = StageColours.HighlightOf(current, filter);
+            // The stages lit in this event (StageColours.LitIn), adding up: the others grey and faint, under them.
+            LitStages lit = StageColours.LitIn(current, filter);
             // Or the background (StageColours.BackgroundHighlightedIn): in its colour, everything else grey and faint.
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
             // The reconstructed hits that stand for the background alone, known wherever it is left out or highlighted, the
@@ -450,7 +450,7 @@ namespace RootView.Rendering
                 // neither scored nor judged — what the segmentation did not score, what nothing could judge — and a step of
                 // the reconstruction switched on.
                 bool step = collection >= 0 && collection < roles.Count && roles[collection] == CollectionRole.Step;
-                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background || step
+                bool faint = rightlyRejected || (lit.Any && (lit.Greys(stage) || background || step
                     || (reconstructed && quality != null && (made == Reconstructed.Background || made == Reconstructed.Noise))
                     || (reconstructed && colouring != null && slot < 0)
                     || (judged && judgement == Segmented.Unknown)

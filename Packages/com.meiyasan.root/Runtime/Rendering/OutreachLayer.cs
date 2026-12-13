@@ -809,7 +809,7 @@ namespace RootView.Rendering
             // the collisions the reconstruction separated its hits into, when its file says: a piece for each collision of a cell
             Verdict verdict = Verdict.Of(current);
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
-            Stage? lit = StageColours.HighlightOf(current, filter);
+            LitStages lit = StageColours.LitIn(current, filter); // the stages lit, adding up: the others grey and faint
             SegmentationColouring? colouring = verdict != null ? StageColours.SegmentationOf(current, lit) : null;
             SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
@@ -854,7 +854,7 @@ namespace RootView.Rendering
                 bool notScored = reconstructed && colouring != null && slot < 0;
                 // what the segmentation rightly rejected (noise), grey and faint, as the hits
                 bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;
-                bool faint = rightlyRejected || (lit.HasValue && (stage != lit.Value || background || of == Reconstructed.Background || of == Reconstructed.Noise || notScored
+                bool faint = rightlyRejected || (lit.Any && (lit.Greys(stage) || background || of == Reconstructed.Background || of == Reconstructed.Noise || notScored
                                               || (judged && judgement == Segmented.Unknown)
                                               || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && of == Reconstructed.Unknown)))
                              || (litBackground && !ofBackground); // the background highlighted: all that is not of it
@@ -934,9 +934,11 @@ namespace RootView.Rendering
                     by = SlotOrder(a.Slot).CompareTo(SlotOrder(b.Slot));
                     return by != 0 ? by : a.Paint.CompareTo(b.Paint);
                 });
-                // grey all of it, or, with nothing highlighted and the stages told apart by colour, the simulation's: drawn under
-                // the rest (a little wider where a lit tower stands in it, PlaceTowers)
-                stack.Under = stack.Pieces.TrueForAll(p => p.Faint) || (StageColours.On && !lit.HasValue && !litBackground && !stack.Reconstructed);
+                // grey all of it, or, with the simulation and the reconstruction both in their colours (nothing highlighted, or
+                // both lit) and the stages told apart by colour, the simulation's: drawn under the rest (a little wider where a
+                // lit tower stands in it, PlaceTowers)
+                bool bothLit = !lit.Any || (lit.Has(Stage.Simulation) && lit.Has(Stage.Reconstruction));
+                stack.Under = stack.Pieces.TrueForAll(p => p.Faint) || (StageColours.On && bothLit && !litBackground && !stack.Reconstructed);
             }
             segmentationOf = colouring;
             return made;
@@ -1091,18 +1093,18 @@ namespace RootView.Rendering
                     }
                 }
         }
-        // Whether the jets are of a stage other than the one highlighted: drawn grey and faint then. They are the
-        // reconstruction's where the filter shows it alone, else the generator's final state, the one the simulation takes
-        // over (ConeJets): theirs while the generator or the simulation is highlighted. The event's own, never the
+        // Whether the jets are of no stage lit: drawn grey and faint then. They are the reconstruction's where the filter
+        // shows it alone, else the generator's final state, the one the simulation takes over (ConeJets): theirs while the
+        // generator or the simulation is lit. The event's own, never the
         // background's: faint while the background is highlighted.
         private bool JetsFaint()
         {
             if (StageColours.BackgroundHighlightedIn(current)) return true;
             EventFilter filter = EventFilter.Current;
-            Stage? lit = StageColours.HighlightOf(current, filter);
-            if (!lit.HasValue) return false;
+            LitStages lit = StageColours.LitIn(current, filter);
+            if (!lit.Any) return false;
             bool reconstructed = filter.Reconstruction && !filter.Generator && !filter.Simulation;
-            return reconstructed ? lit.Value != Stage.Reconstruction : lit.Value == Stage.Reconstruction;
+            return reconstructed ? !lit.Has(Stage.Reconstruction) : !lit.Has(Stage.Generator) && !lit.Has(Stage.Simulation);
         }
 
         // A box, each face flat; keepsSeeThrough: some of what is behind it still shows while the detector is solid (SeeThroughOpacity).

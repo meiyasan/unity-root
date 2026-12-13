@@ -391,6 +391,56 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void TheStagesLitAddUpTheOthersGreyAndAllThreeLitGreyNothing()
+        {
+            int was = StageColours.Lit;
+            bool background = StageColours.HighlightBackground;
+            try
+            {
+                var shows = new EventFilter();
+                Event simulated = Geant4(); // the generator's and the simulation's, nothing reconstructed
+
+                StageColours.Highlight = Stage.Simulation;
+                LitStages lit = StageColours.LitIn(simulated, shows);
+                Assert.IsTrue(lit.Any && lit.Has(Stage.Simulation) && lit.Greys(Stage.Generator), "one stage lit: the other grey");
+
+                Assert.IsTrue(StageColours.SwitchLit(Stage.Generator));
+                lit = StageColours.LitIn(simulated, shows);
+                Assert.IsTrue(lit.Has(Stage.Generator) && lit.Has(Stage.Simulation), "the generator lit too: both in their colours");
+                Assert.IsFalse(lit.Greys(Stage.Generator) || lit.Greys(Stage.Simulation));
+                Assert.IsTrue(lit.Any, "a highlight still on: the reconstruction, the background and the noise grey");
+                Assert.IsNull(lit.Single);
+                Assert.IsNull(StageColours.Highlight, "no one stage highlighted");
+                Assert.IsNull(EventFilter.StageHighlighted, "the generator lit beside the simulation: one path each holds");
+                Assert.IsTrue(shows.TakesOverIn(simulated));
+
+                Assert.IsTrue(StageColours.SwitchLit(Stage.Simulation));
+                Assert.AreEqual(Stage.Generator, StageColours.Highlight, "the simulation greyed again: the generator alone");
+                Assert.AreEqual(Stage.Generator, EventFilter.StageHighlighted, "its paths drawn though simulated");
+                Assert.IsFalse(StageColours.SwitchLit(Stage.Generator), "the last stage lit stays lit");
+                Assert.AreEqual(Stage.Generator, StageColours.Highlight);
+
+                StageColours.SwitchLit(Stage.Simulation);
+                StageColours.SwitchLit(Stage.Reconstruction);
+                Assert.AreEqual(0, StageColours.Lit, "all three lit: nothing highlighted");
+                Assert.IsFalse(StageColours.LitIn(simulated, shows).Any, "nothing greyed");
+                Assert.IsTrue(StageColours.IsLit(Stage.Generator) && StageColours.IsLit(Stage.Reconstruction));
+
+                // from nothing highlighted, a stage greyed leaves the two others lit
+                Assert.IsTrue(StageColours.SwitchLit(Stage.Reconstruction));
+                Assert.AreEqual((1 << (int)Stage.Generator) | (1 << (int)Stage.Simulation), StageColours.Lit);
+
+                // the reconstruction lit with another keeps the segmentation's colours; without it, none
+                Assert.IsTrue(new LitStages(6).Has(Stage.Reconstruction) && !new LitStages(3).Has(Stage.Reconstruction));
+            }
+            finally
+            {
+                StageColours.Lit = was;
+                if (background) StageColours.HighlightBackground = true;
+            }
+        }
+
+        [Test]
         public void UnderTheGeneratorItsSimulatedPrimariesAreShownUnderAnyOtherStageTheSimulationTakesOver()
         {
             Stage? highlight = StageColours.Highlight;
@@ -708,7 +758,7 @@ namespace RootView.Tests
                 List<string> Chips()
                 {
                     var chips = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(chip));
-                    typeof(EventsWindow).GetMethod("SegmentationChips", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { frame, chips, StageColours.HighlightOf(frame) });
+                    typeof(EventsWindow).GetMethod("SegmentationChips", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { frame, chips, StageColours.LitIn(frame) });
                     var texts = new List<string>();
                     foreach (object one in chips) texts.Add((string)chip.GetField("Text").GetValue(one));
                     return texts;

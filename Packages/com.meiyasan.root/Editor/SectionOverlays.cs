@@ -59,16 +59,16 @@ namespace RootView.EditorTools
             }
 
             // the stage drawn in its colours, the others shown grey and faint under it (the Player's Highlight)
-            VisualElement highlightRow = rows.SubRow("highlight", "The stage drawn in its colours: the other stages shown are drawn grey and faint under it, with the background, the detector's noise and what a segmentation did not score. By default the latest stage each event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint.");
+            VisualElement highlightRow = rows.SubRow("highlight", "The stages drawn in their colours, adding up: the other stages shown are drawn grey and faint under them, with the background, the detector's noise and what a segmentation did not score. All: nothing greyed. By default the reconstruction, or the latest stage an event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint.");
             var highlightButtons = new Button[4];
             for (int k = 0; k < 3; k++)
             {
                 Stage mine = (Stage)k;
-                highlightButtons[k] = OverlayRows.Pill(highlightRow, HighlightNames[k], HighlightNames[k] + ": drawn in its own colours, the other stages shown grey and faint under it.", () => EventsWindow.SetHighlight(mine));
+                highlightButtons[k] = OverlayRows.Pill(highlightRow, HighlightNames[k], HighlightNames[k] + ": in its own colours, or grey (click). The stages lit add up; the last one lit stays.", () => EventsWindow.SetHighlight(mine));
             }
             // the background, in an event that holds some (the Player's Highlight > Background)
             Button highlightBackground = OverlayRows.Pill(highlightRow, "Background", BackgroundHighlightTip, EventsWindow.SetHighlightBackground);
-            highlightButtons[3] = OverlayRows.Pill(highlightRow, "None", "Nothing highlighted: every stage in its own colours.", () => EventsWindow.SetHighlight(null));
+            highlightButtons[3] = OverlayRows.Pill(highlightRow, "All", "Every stage in its own colours: nothing greyed.", () => EventsWindow.SetHighlight(null));
 
             // what the colours of a reconstruction's segmentation into collisions show (the Player's Segmentation)
             VisualElement segmentationRow = rows.SubRow("segmentation", "What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while the reconstruction is highlighted or nothing is. For an event with a segmentation.");
@@ -174,13 +174,14 @@ namespace RootView.EditorTools
                     OverlayRows.Light(stageButtons[k], on[k], items > 0);
                     stageButtons[k].tooltip = StageTips[k] + (items > 0 ? (on[k] ? " Shown: click to hide." : " Hidden: click to show.") : " The event shown has none.");
                 }
-                Stage? lit = StageColours.HighlightOf(current, f);
-                for (int k = 0; k < 3; k++) OverlayRows.Light(highlightButtons[k], lit == (Stage)k, StageColours.Holds(current, (Stage)k));
+                LitStages lit = StageColours.LitIn(current, f);
+                bool litBackgroundHere = StageColours.BackgroundHighlightedIn(current);
+                for (int k = 0; k < 3; k++) OverlayRows.Light(highlightButtons[k], !litBackgroundHere && (!lit.Any || lit.Has((Stage)k)), StageColours.Holds(current, (Stage)k));
                 // the background's highlight and switch: only for an event that holds known background, else greyed and said why
                 bool merged = StageColours.HasBackground(current);
                 OverlayRows.Light(highlightBackground, StageColours.BackgroundHighlightedIn(current), merged);
                 highlightBackground.tooltip = merged ? BackgroundHighlightTip : BackgroundHighlightTip + " Not for this event. " + StageColours.NoBackgroundTip;
-                OverlayRows.Light(highlightButtons[3], !StageColours.Highlight.HasValue && !StageColours.HighlightBackground);
+                OverlayRows.Light(highlightButtons[3], StageColours.Lit == 0 && !StageColours.HighlightBackground);
                 OverlayRows.Light(background, StageColours.ShowBackground, merged);
                 background.tooltip = merged ? ShowBackgroundTip : ShowBackgroundTip + " Not for this event. " + StageColours.NoBackgroundTip;
                 Verdict verdict = current.IsEmpty ? null : Verdict.Of(current);

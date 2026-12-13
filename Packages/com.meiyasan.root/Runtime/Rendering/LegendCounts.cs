@@ -206,7 +206,7 @@ namespace RootView.Rendering
             var key = new System.Text.StringBuilder();
             foreach (bool on in new[] { filter.Generator, filter.Simulation, filter.Reconstruction, filter.Positive, filter.Negative, filter.Neutral, filter.PrimariesOnly, filter.GeneratorOnlyWhereNotSimulated })
                 key.Append(on ? '1' : '0');
-            key.Append(EventFilter.StageHighlighted.HasValue ? (int)EventFilter.StageHighlighted.Value : -1).Append('|');
+            key.Append(EventFilter.StageHighlighted.HasValue ? (int)EventFilter.StageHighlighted.Value : -1).Append(':').Append(StageColours.LitPickedFor(e)).Append('|');
             foreach (int pdg in filter.HiddenPdg) key.Append(pdg).Append(',');
             key.Append('|').Append(filter.Selection).Append('|');
             foreach (QuantityRange range in filter.Ranges)

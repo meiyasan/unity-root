@@ -16,6 +16,35 @@ namespace RootView.Rendering
     }
 
     /// <summary>
+    /// The stages drawn in their colours in an event (<see cref="StageColours.LitIn(Event, EventFilter)"/>), adding up: the
+    /// others grey and faint under them. None (<see cref="Any"/> false): nothing highlighted, every stage in its colours.
+    /// </summary>
+    public readonly struct LitStages
+    {
+        private readonly int mask;
+
+        public LitStages(int mask) { this.mask = mask & 7; }
+
+        /// <summary>Whether a highlight is on: what is not lit (another stage, the background, the noise…) is grey and faint.</summary>
+        public bool Any => mask != 0;
+
+        /// <summary>Whether a stage is lit, a highlight being on (false with none: <see cref="Any"/>).</summary>
+        public bool Has(Stage stage) => (mask & (1 << (int)stage)) != 0;
+
+        /// <summary>Whether what is of a stage is drawn grey and faint: a highlight on, and the stage not lit.</summary>
+        public bool Greys(Stage stage) => mask != 0 && (mask & (1 << (int)stage)) == 0;
+
+        /// <summary>The one stage lit, if only one is; null with none or several.</summary>
+        public Stage? Single => mask == 1 ? Stage.Generator : mask == 2 ? Stage.Simulation : mask == 4 ? Stage.Reconstruction : (Stage?)null;
+
+        /// <summary>The generator lit without the simulation: its paths are what is looked at, in the colours of their kinds.</summary>
+        public bool GeneratorWithoutSimulation => (mask & 1) != 0 && (mask & 2) == 0;
+
+        /// <summary>The stages lit, one bit each.</summary>
+        public int Mask => mask;
+    }
+
+    /// <summary>
     /// What a layer drew of the event shown, by colour (<see cref="HitLayer.Drew"/>, <see cref="OutreachLayer.Drew"/>), in
     /// hits (a tower counts the hits it holds): what a legend or a caption's key names, so that it never names a colour
     /// nothing is drawn in.
@@ -84,8 +113,9 @@ namespace RootView.Rendering
     /// simulated in the one colour that stands for the stage (<see cref="KeySimulation"/>): a style's red,
     /// green and blue would say two things beside the reconstruction's red and green.
     ///
-    /// One stage is highlighted (<see cref="Highlight"/>, the latest an event holds by default): drawn in its
-    /// colours, with the other stages grey and faint under it, in both looks; or, in an event that holds it, the
+    /// The stages lit (<see cref="Lit"/>, the reconstruction by default, the latest an event holds where it holds none of
+    /// them) are drawn in their colours, adding up, with the other stages grey and faint under them, in both looks; all
+    /// three lit, nothing is greyed (nothing highlighted). Or, in an event that holds it, the
     /// background (<see cref="HighlightBackground"/>): in its colour, everything else grey and faint. The segmented hits of a
     /// reconstruction are drawn in the colours of its segmentation, as chosen (<see cref="Segmentation"/>).
     /// </summary>
@@ -107,7 +137,56 @@ namespace RootView.Rendering
 
         // ---- the highlight ----------------------------------------------------------------------
 
-        private static Stage? highlight = Stage.Reconstruction;
+        // the stages lit, one bit each (1 << stage); 0: nothing highlighted, every stage in its colours (all three lit)
+        private static int lit = 1 << (int)Stage.Reconstruction;
+        private const int AllStages = 7;
+
+        /// <summary>
+        /// The stages lit, one bit each (1 &lt;&lt; stage): drawn in their own colours, adding up, and under them, grey and
+        /// faint (<see cref="Faint"/>), the stages not lit that the filter shows, the background, the detector's noise and
+        /// what a segmentation did not score or nothing could judge (<see cref="Highlight"/> says the rest). 0, or all three:
+        /// nothing highlighted, every stage in its colours, the background and the noise in theirs. Set, the background's
+        /// highlight is let go (<see cref="HighlightBackground"/>).
+        /// </summary>
+        public static int Lit
+        {
+            get => lit;
+            set
+            {
+                value &= AllStages;
+                if (value == AllStages) value = 0; // all three lit: nothing greyed
+                if (lit == value && !highlightBackground) return;
+                lit = value;
+                highlightBackground = false; // stages chosen: the background is no longer what is highlighted
+                EventFilter.StageHighlighted = ForTheFilter(value);
+                EventQueue.NotifyStyleChanged();
+            }
+        }
+
+        /// <summary>Whether a stage is lit (<see cref="Lit"/>): with nothing highlighted, every stage is; with the background highlighted, none.</summary>
+        public static bool IsLit(Stage stage) => !highlightBackground && (lit == 0 || (lit & (1 << (int)stage)) != 0);
+
+        /// <summary>
+        /// A stage lit, or no longer (<see cref="Lit"/>): the colours add up. The last stage lit stays lit (false: nothing
+        /// changed); a stage lit from the background's highlight is lit alone.
+        /// </summary>
+        public static bool SwitchLit(Stage stage)
+        {
+            int bit = 1 << (int)stage;
+            if (highlightBackground) { Lit = bit; return true; }
+            int now = lit == 0 ? AllStages : lit;
+            now ^= bit;
+            if (now == 0) return false;
+            Lit = now;
+            return true;
+        }
+
+        // What the filter is told of the highlight (EventFilter.StageHighlighted): the generator where its paths are lit
+        // without the simulation's, so that they are drawn though simulated; else the stage lit alone, if one is.
+        private static Stage? ForTheFilter(int mask) =>
+            (mask & 1) != 0 && (mask & 2) == 0 ? Stage.Generator : Single(mask);
+
+        private static Stage? Single(int mask) => mask == 1 ? Stage.Generator : mask == 2 ? Stage.Simulation : mask == 4 ? Stage.Reconstruction : (Stage?)null;
 
         /// <summary>
         /// The stage highlighted: drawn in its own colours, and under it, grey and faint (<see cref="Faint"/>), the
@@ -117,18 +196,12 @@ namespace RootView.Rendering
         /// latest one shown that it holds (<see cref="HighlightOf"/>); and the reconstruction, the default, is the latest
         /// there is: each event is shown by its latest stage until another is picked. Null: nothing highlighted, every
         /// stage in its own colours. Set (a stage, or none), the background's highlight is let go (<see cref="HighlightBackground"/>).
+        /// Read with several stages lit (<see cref="Lit"/>): null.
         /// </summary>
         public static Stage? Highlight
         {
-            get => highlight;
-            set
-            {
-                if (highlight == value && !highlightBackground) return;
-                highlight = value;
-                highlightBackground = false; // a stage chosen, or none: the background is no longer what is highlighted
-                EventFilter.StageHighlighted = value; // the generator highlighted: its paths drawn though simulated
-                EventQueue.NotifyStyleChanged();
-            }
+            get => highlightBackground ? null : Single(lit);
+            set => Lit = value.HasValue ? 1 << (int)value.Value : 0;
         }
 
         private static bool highlightBackground;
@@ -152,7 +225,6 @@ namespace RootView.Rendering
                 highlightBackground = value;
                 if (value)
                 {
-                    highlight = null;
                     EventFilter.StageHighlighted = null;
                     hidden &= ~(1 << (int)Reconstructed.Background); // what is highlighted is drawn
                 }
@@ -185,8 +257,40 @@ namespace RootView.Rendering
         /// highlighted in it (<see cref="BackgroundHighlightedIn"/>), and, the background highlighted in an event that
         /// holds none, the latest stage, as by default.
         /// </summary>
-        public static Stage? HighlightOf(Physics.Event e, EventFilter filter = null) =>
-            HighlightOf(e, filter ?? EventFilter.Current, HighlightPickedFor(e));
+        public static Stage? HighlightOf(Physics.Event e, EventFilter filter = null) => LitIn(e, filter).Single;
+
+        /// <summary>
+        /// The stages drawn in their colours in an event (<see cref="Lit"/>): those lit that the event holds and the filter
+        /// shows; where it holds none of them, the latest stage it holds that the filter shows (the reconstruction, the
+        /// simulation, the generator). None (nothing greyed) when nothing is highlighted, or nothing of the event is shown;
+        /// none too while the background is highlighted in it (<see cref="BackgroundHighlightedIn"/>), and, the background
+        /// highlighted in an event that holds none, the latest stage, as by default.
+        /// </summary>
+        public static LitStages LitIn(Physics.Event e, EventFilter filter = null)
+        {
+            return LitIn(e, filter ?? EventFilter.Current, LitPickedFor(e));
+        }
+
+        /// <summary>
+        /// The stages picked to light an event by, one bit each, before they give way to the latest stage the event holds and
+        /// the filter shows (<see cref="LitIn(Physics.Event, EventFilter)"/>): <see cref="Lit"/>; 0 with nothing highlighted,
+        /// or the background highlighted in the event; the background highlighted in an event that holds none, the
+        /// reconstruction, as by default.
+        /// </summary>
+        public static int LitPickedFor(Physics.Event e) => highlightBackground ? (BackgroundHighlightedIn(e) ? 0 : 1 << (int)Stage.Reconstruction) : lit;
+
+        /// <summary>The stages drawn in their colours in an event with these stages <paramref name="picked"/> (one bit each; 0: none), under a filter: as <see cref="LitIn(Physics.Event, EventFilter)"/>.</summary>
+        public static LitStages LitIn(Physics.Event e, EventFilter filter, int picked)
+        {
+            if (picked == 0 || e == null || e.IsEmpty || filter == null) return default;
+            int shown = 0;
+            for (int s = 0; s < 3; s++)
+                if ((picked & (1 << s)) != 0 && filter.Passes((Stage)s) && Holds(e, (Stage)s)) shown |= 1 << s;
+            if (shown == 0)
+                foreach (Stage stage in Latest)
+                    if (filter.Passes(stage) && Holds(e, stage)) { shown = 1 << (int)stage; break; }
+            return new LitStages(shown);
+        }
 
         /// <summary>
         /// The stage picked to highlight an event by, before it gives way to the latest stage the event holds and the
@@ -196,17 +300,11 @@ namespace RootView.Rendering
         /// where the event holds it) is asked of this: <see cref="Highlight"/> null says nothing of an event while the
         /// background is highlighted.
         /// </summary>
-        public static Stage? HighlightPickedFor(Physics.Event e) => highlightBackground && !BackgroundHighlightedIn(e) ? Stage.Reconstruction : highlight;
+        public static Stage? HighlightPickedFor(Physics.Event e) => Single(LitPickedFor(e));
 
         /// <summary>The stage highlighted in an event with a stage <paramref name="picked"/> (null: none), under a filter: as <see cref="HighlightOf(Physics.Event, EventFilter)"/>.</summary>
-        public static Stage? HighlightOf(Physics.Event e, EventFilter filter, Stage? picked)
-        {
-            if (!picked.HasValue || e == null || e.IsEmpty || filter == null) return null;
-            if (filter.Passes(picked.Value) && Holds(e, picked.Value)) return picked;
-            foreach (Stage stage in Latest)
-                if (filter.Passes(stage) && Holds(e, stage)) return stage;
-            return null;
-        }
+        public static Stage? HighlightOf(Physics.Event e, EventFilter filter, Stage? picked) =>
+            LitIn(e, filter, picked.HasValue ? 1 << (int)picked.Value : 0).Single;
 
         // Which stages an event holds, worked out once for it: its items do not change once it is made, and the
         // highlight is asked for every layer built and every caption drawn.
@@ -313,13 +411,21 @@ namespace RootView.Rendering
         /// stage highlighted or the background (the reconstruction is drawn faint then).
         /// </summary>
         public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted) =>
-            BackgroundHighlightedIn(e) ? null : SegmentationOf(e, highlighted, segmentationOn ? segmentation : (SegmentationColouring?)null);
+            SegmentationOf(e, highlighted.HasValue ? new LitStages(1 << (int)highlighted.Value) : default);
+
+        /// <summary>What an event's segmented hits are drawn by with these stages lit in it (<see cref="LitIn(Physics.Event, EventFilter)"/>): only with the reconstruction lit, or nothing highlighted.</summary>
+        public static SegmentationColouring? SegmentationOf(Physics.Event e, LitStages lit) =>
+            BackgroundHighlightedIn(e) ? null : SegmentationOf(e, lit, segmentationOn ? segmentation : (SegmentationColouring?)null);
 
         /// <summary>What an event's segmented hits are drawn by with <paramref name="chosen"/> (null: the colours off): as <see cref="SegmentationOf(Physics.Event, Stage?)"/>.</summary>
-        public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted, SegmentationColouring? chosen)
+        public static SegmentationColouring? SegmentationOf(Physics.Event e, Stage? highlighted, SegmentationColouring? chosen) =>
+            SegmentationOf(e, highlighted.HasValue ? new LitStages(1 << (int)highlighted.Value) : default, chosen);
+
+        /// <summary>What an event's segmented hits are drawn by with these stages lit and <paramref name="chosen"/> (null: the colours off).</summary>
+        public static SegmentationColouring? SegmentationOf(Physics.Event e, LitStages lit, SegmentationColouring? chosen)
         {
             if (!chosen.HasValue || e == null || e.IsEmpty) return null;
-            if (highlighted.HasValue && highlighted.Value != Stage.Reconstruction) return null;
+            if (lit.Any && !lit.Has(Stage.Reconstruction)) return null;
             Verdict verdict = Verdict.Of(e);
             if (verdict == null || !verdict.HasSegmentation) return null;
             if (chosen.Value == SegmentationColouring.RightOrWrong && !CanJudgeSegmentation(e)) return SegmentationColouring.Collisions;

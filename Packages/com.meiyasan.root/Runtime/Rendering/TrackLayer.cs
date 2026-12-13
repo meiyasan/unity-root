@@ -285,8 +285,8 @@ namespace RootView.Rendering
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
             // What was simulated in the one colour of its stage, where the reconstruction is held against it.
             bool keySimulation = StageColours.KeySimulation(quality) && colourBy == null;
-            // The stage highlighted in this event (StageColours.HighlightOf): the others grey and faint, under it.
-            Stage? lit = StageColours.HighlightOf(current, filter);
+            // The stages lit in this event (StageColours.LitIn), adding up: the others grey and faint, under them.
+            LitStages lit = StageColours.LitIn(current, filter);
             // Or the background (StageColours.BackgroundHighlightedIn): in its colour, everything else grey and faint.
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
             // What stands for the background alone, known wherever it is left out or highlighted, the stages told apart
@@ -368,17 +368,17 @@ namespace RootView.Rendering
                         // Under the highlight, grey and faint: another stage, the background, and a track nothing could
                         // judge (or that stands for the background or the noise alone).
                         bool faint = false;
-                        if (lit.HasValue)
+                        if (lit.Any)
                         {
                             Reconstructed made = quality != null && owner.Kind == ItemKind.Track && quality.TracksLinked ? quality.OfTrack(owner.Index) : Reconstructed.Good;
-                            faint = table.Stage[start] != lit.Value
+                            faint = lit.Greys(table.Stage[start])
                                     || (owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index))
                                     || made == Reconstructed.Unknown || made == Reconstructed.Background || made == Reconstructed.Noise;
                             if (faint) colour = StageColours.Faded(colour);
-                            // the generator highlighted: its paths are what is looked at, in the colours and lines the
+                            // the generator lit without the simulation: its paths are what is looked at, in the colours and lines the
                             // look gives a particle of its kind (charged, neutral), not the white and the dashes that
                             // tell the generator apart from the simulation drawn beside it
-                            else if (lit.Value == Stage.Generator && owner.Kind == ItemKind.Particle && !Paths.IsBeam(current, owner.Index))
+                            else if (lit.GeneratorWithoutSimulation && table.Stage[start] == Stage.Generator && owner.Kind == ItemKind.Particle && !Paths.IsBeam(current, owner.Index))
                             {
                                 StyleRule ofItsKind = look.Resolve(pdg, charge, Stage.Simulation);
                                 if (ofItsKind.Visible)

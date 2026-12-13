@@ -40,7 +40,7 @@ namespace RootView.Tests
         private readonly string[] skipCollections = HitLayer.SkipCollections;
         // The stage highlighted greys the others: a test's layers draw every stage in its own colours (the picture most
         // tests were written for; a test of the highlight sets it), a segmentation's hits judged where they can be.
-        private readonly Stage? highlight = StageColours.Highlight;
+        private readonly int lit = StageColours.Lit;
         // The background highlighted greys everything else, and the background left out is not drawn: a test's layers draw it, in its colour.
         private readonly bool highlightBackground = StageColours.HighlightBackground, showBackground = StageColours.ShowBackground;
         private readonly bool segmentationOn = StageColours.SegmentationOn;
@@ -126,7 +126,7 @@ namespace RootView.Tests
             EventDrawing.ShowHits = showHits;
             HitLayer.ColourOverride = hitOverride;
             HitLayer.SkipCollections = skipCollections;
-            StageColours.Highlight = highlight;
+            StageColours.Lit = lit;
             if (highlightBackground) StageColours.HighlightBackground = true; // (the stage's highlight none then, as it was)
             StageColours.ShowBackground = showBackground; // after it: highlighting draws the background
             StageColours.SegmentationOn = segmentationOn;

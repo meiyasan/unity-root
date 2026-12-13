@@ -598,15 +598,21 @@ namespace RootView.Rendering
             // The background highlighted, the rest grey and faint under it: said, so that nobody takes it for the collision.
             if (StageColours.BackgroundHighlightedIn(shown)) return BackgroundHighlighted;
             EventFilter f = EventFilter.Current;
-            // The stage highlighted, and the others drawn grey and faint under it: said, so that nobody takes the one for the other.
-            Stage? lit = StageColours.HighlightOf(shown, f);
-            if (lit.HasValue)
+            // The stages lit, and the others drawn grey and faint under them: said, so that nobody takes the one for the other.
+            LitStages lit = StageColours.LitIn(shown, f);
+            if (lit.Any)
             {
                 var grey = new List<string>();
+                var coloured = new List<string>();
                 foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
-                    if (stage != lit.Value && f.Passes(stage) && StageColours.Holds(shown, stage))
-                        grey.Add(stage == Stage.Generator ? "generated" : stage == Stage.Simulation ? "simulated" : "reconstructed");
-                if (grey.Count > 0) return StageName(lit.Value, shown) + ", the " + string.Join(" and ", grey) + " in grey";
+                {
+                    if (!f.Passes(stage) || !StageColours.Holds(shown, stage)) continue;
+                    string word = stage == Stage.Generator ? "generated" : stage == Stage.Simulation ? "simulated" : "reconstructed";
+                    (lit.Has(stage) ? coloured : grey).Add(word);
+                }
+                if (grey.Count > 0)
+                    return (lit.Single.HasValue ? StageName(lit.Single.Value, shown) : char.ToUpperInvariant(coloured[0][0]) + string.Join(" + ", coloured).Substring(1) + " event")
+                           + ", the " + string.Join(" and ", grey) + " in grey";
             }
             // The generator's interaction with the simulation's transport is one picture: the simulated event.
             if (f.Generator && f.Simulation && !f.Reconstruction) return StageName(Stage.Simulation, shown);
@@ -688,7 +694,7 @@ namespace RootView.Rendering
             if (shown == null || shown.IsEmpty) return key;
             EventFilter filter = EventFilter.Current;
             if (!filter.Reconstruction) return key;
-            SegmentationColouring? colouring = StageColours.SegmentationOf(shown, StageColours.HighlightOf(shown, filter));
+            SegmentationColouring? colouring = StageColours.SegmentationOf(shown, StageColours.LitIn(shown, filter));
             int[] held = SlotCounts(shown);
             if (colouring == null || held == null) return key;
             ColoursDrawn drawn = StageColours.Drawn(shown);
@@ -744,7 +750,7 @@ namespace RootView.Rendering
         {
             string by = Verdict.Of(shown)?.By ?? string.Empty;
             string whose = "The " + (by.Length > 0 ? by : "reconstruction") + "'s";
-            SegmentationColouring? colouring = shown == null ? null : StageColours.SegmentationOf(shown, StageColours.HighlightOf(shown));
+            SegmentationColouring? colouring = shown == null ? null : StageColours.SegmentationOf(shown, StageColours.LitIn(shown));
             return colouring == SegmentationColouring.KeptOrDropped ? whose + " filtering:"
                 : colouring == SegmentationColouring.RightOrWrong ? whose + " collisions against the truth:"
                 : whose + " collisions:";

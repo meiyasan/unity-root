@@ -504,11 +504,20 @@ namespace RootView.EditorTools
         /// </summary>
         public static void ShowHighlightHeld(Event shown)
         {
-            Stage? picked = StageColours.HighlightPickedFor(shown);
+            int picked = StageColours.LitPickedFor(shown);
             EventFilter filter = EventFilter.Current;
-            if (!picked.HasValue || shown == null || shown.IsEmpty || filter.StagesShown == 0) return;
-            if (filter.Passes(picked.Value) || !StageColours.Holds(shown, picked.Value)) return;
-            filter.Show(picked.Value);
+            if (picked == 0 || shown == null || shown.IsEmpty || filter.StagesShown == 0) return;
+            // several stages lit: none is forced while one of them that the event holds is shown
+            var hidden = new List<Stage>();
+            for (int k = 0; k < 3; k++)
+            {
+                var stage = (Stage)k;
+                if ((picked & (1 << k)) == 0 || !StageColours.Holds(shown, stage)) continue;
+                if (filter.Passes(stage)) return;
+                hidden.Add(stage);
+            }
+            if (hidden.Count == 0) return;
+            foreach (Stage stage in hidden) filter.Show(stage);
             EventFilter.NotifyChanged();
         }
 

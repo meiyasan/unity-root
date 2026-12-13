@@ -582,7 +582,8 @@ namespace RootView.EditorTools
         private const string StageColoursPref = "RootView.StageColours";
         // the judgement's switch of old (right or wrong, else by collision): what the choice starts from until one is made
         private const string JudgeSegmentationPref = "RootView.JudgeSegmentation";
-        private const string HighlightPref = "RootView.Highlight"; // the stage, or -1: none
+        private const string HighlightPref = "RootView.Highlight"; // of before: the stage, or -1: none
+        private const string LitPref = "RootView.LitStages"; // the stages lit, one bit each; 0: all
         private const string HighlightBackgroundPref = "RootView.HighlightBackground"; // the background highlighted (the stage's then -1)
         private const string SegmentationOnPref = "RootView.SegmentationColours";
         private const string SegmentationPref = "RootView.Segmentation";
@@ -592,8 +593,13 @@ namespace RootView.EditorTools
         {
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             StageColours.On = EditorPrefs.GetBool(StageColoursPref, true);
-            int lit = EditorPrefs.GetInt(HighlightPref, (int)Stage.Reconstruction);
-            StageColours.Highlight = lit >= 0 && lit <= 2 ? (Stage?)(Stage)lit : null;
+            if (EditorPrefs.HasKey(LitPref)) StageColours.Lit = EditorPrefs.GetInt(LitPref, 1 << (int)Stage.Reconstruction);
+            else
+            {
+                // kept before the stages added up: one stage, or -1: none
+                int one = EditorPrefs.GetInt(HighlightPref, (int)Stage.Reconstruction);
+                StageColours.Highlight = one >= 0 && one <= 2 ? (Stage?)(Stage)one : null;
+            }
             if (EditorPrefs.GetBool(HighlightBackgroundPref, false))
             {
                 // (highlighting draws the background: left out as the session kept it, the highlight waits for it)
@@ -651,47 +657,74 @@ namespace RootView.EditorTools
             GUIUtility.ExitGUI();
         }
 
-        // The stage highlighted, one at a time, or the background: a stage the event shown does not hold greyed out, the
-        // background where it holds none; None: every stage in its own colours.
+        // The stages lit, adding up, or the background: a stage the event shown does not hold greyed out, the background
+        // where it holds none; All: every stage in its own colours.
         private static void HighlightRow(Physics.Event current)
         {
             EventFilter filter = EventFilter.Current;
-            Stage? lit = StageColours.HighlightOf(current, filter), picked = StageColours.Highlight;
+            LitStages lit = StageColours.LitIn(current, filter);
             bool litBackground = StageColours.BackgroundHighlightedIn(current), pickedBackground = StageColours.HighlightBackground;
+            bool all = StageColours.Lit == 0 && !pickedBackground;
             var pills = new List<PanelStyle.Pill>();
             foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
             {
                 Stage mine = stage;
                 bool held = StageColours.Holds(current, stage);
-                string tip = HighlightNames[(int)stage] + ": drawn in its own colours, the other stages shown grey and faint under it. ";
+                bool on = !litBackground && (!lit.Any || lit.Has(stage));
+                bool picked = StageColours.IsLit(stage);
+                string tip = HighlightNames[(int)stage] + ": in its own colours. The stages lit add up; those not lit are drawn grey and faint under them. ";
                 if (!held) tip += "The event shown holds nothing of it.";
-                else if (lit == stage)
-                    tip += picked == stage ? "Highlighted."
-                        : "Highlighted: the latest stage this event holds" + (picked.HasValue ? " (" + HighlightNames[(int)picked.Value] + ", picked, is not " + (StageColours.Holds(current, picked.Value) ? "shown" : "in it") + ")"
-                            : pickedBackground ? " (Background, picked, is not " + (StageColours.HasBackground(current) ? "shown" : "in it") + ")" : "") + ".";
-                else tip += "Click: highlight it" + (filter.Passes(stage) ? "." : ", and show it (it is not shown now).") + " It stays for the events that hold it; the others are shown by their latest stage.";
-                pills.Add(PanelStyle.Pill.Switch(HighlightNames[(int)stage], tip, lit == stage, () => PickHighlight(mine), held));
+                else if (on && picked)
+                    tip += (StageColours.Lit != 0 && (StageColours.Lit & (StageColours.Lit - 1)) == 0 ? "Lit, alone: light another to add its colours." : "Lit. Click: grey it.");
+                else if (on)
+                    tip += "Lit: the latest stage this event holds, none of those picked being " + (pickedBackground ? "shown (Background, picked, is not in it)" : "in it or shown") + ".";
+                else tip += "Click: light it too" + (filter.Passes(stage) ? "." : ", and show it (it is not shown now).") + " It stays for the events that hold it.";
+                pills.Add(PanelStyle.Pill.Switch(HighlightNames[(int)stage], tip, on, () => PickHighlight(mine), held));
             }
             bool merged = StageColours.HasBackground(current);
             string backgroundTip = "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), drawn in its own colour at every stage, and everything else grey and faint under it. "
                 + (!merged ? "Not for this event. " + StageColours.NoBackgroundTip
-                    : litBackground ? "Highlighted."
+                    : litBackground ? "Highlighted. Click a stage to light it instead."
                     : "Click: highlight it" + (StageColours.ShowBackground ? "." : ", and show it (it is not shown now).") + " It stays for the events that hold background; the others are shown by their latest stage.");
             pills.Add(PanelStyle.Pill.Switch("Background", backgroundTip, litBackground, PickHighlightBackground, merged));
-            pills.Add(PanelStyle.Pill.Switch("None", "Nothing highlighted: every stage in its own colours, the background and the detector's noise in theirs.", !picked.HasValue && !pickedBackground, () => PickHighlight(null)));
-            PanelStyle.Pills(new GUIContent("Highlight", "The stage drawn in its colours: the other stages shown are drawn grey and faint under it, with what was merged into the event from other sources (background), the detector's noise, and what a segmentation did not score. By default the latest stage each event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint. Which stages are shown at all: the legend's stage colours below (or Show stages)."), pills);
+            pills.Add(PanelStyle.Pill.Switch("All", "Every stage in its own colours, the background and the detector's noise in theirs: nothing greyed.", all, () => PickHighlight(null)));
+            PanelStyle.Pills(new GUIContent("Highlight", "The stages drawn in their colours, adding up: those lit. The stages shown that are not lit are drawn grey and faint under them, with what was merged into the event from other sources (background), the detector's noise, and what a segmentation did not score. All three lit (All): nothing greyed. By default the reconstruction, or the latest stage an event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint. Which stages are shown at all: the legend's stage colours below (or Show stages)."), pills);
         }
 
-        /// <summary>Highlights a stage (null: none), showing it if it is not; the background's highlight let go. Kept for the next session.</summary>
+        /// <summary>Lights a stage too, or greys it (the last lit stays); null: all of them. A stage lit is shown if it is not; the background's highlight let go. Kept for the next session.</summary>
         public static void SetHighlight(Stage? stage)
         {
-            if (stage.HasValue && !EventFilter.Current.Passes(stage.Value))
+            if (stage.HasValue)
             {
-                SetStage(stage.Value, true);
-                EventFilter.NotifyChanged();
+                bool lighting = StageColours.HighlightBackground || !StageColours.IsLit(stage.Value);
+                if (!StageColours.SwitchLit(stage.Value)) return;
+                if (lighting && !EventFilter.Current.Passes(stage.Value))
+                {
+                    SetStage(stage.Value, true);
+                    EventFilter.NotifyChanged();
+                }
             }
-            StageColours.Highlight = stage;
-            EditorPrefs.SetInt(HighlightPref, stage.HasValue ? (int)stage.Value : -1);
+            else StageColours.Lit = 0;
+            KeepHighlight();
+        }
+
+        /// <summary>Lights these stages alone (one bit each, 1 &lt;&lt; stage; 0: all), each shown if it is not; the background's highlight let go. Kept for the next session.</summary>
+        public static void SetLit(int stages)
+        {
+            for (int k = 0; k < 3; k++)
+                if ((stages & (1 << k)) != 0 && !EventFilter.Current.Passes((Stage)k))
+                {
+                    SetStage((Stage)k, true);
+                    EventFilter.NotifyChanged();
+                }
+            StageColours.Lit = stages;
+            KeepHighlight();
+        }
+
+        private static void KeepHighlight()
+        {
+            EditorPrefs.SetInt(LitPref, StageColours.Lit);
+            EditorPrefs.DeleteKey(HighlightPref);
             EditorPrefs.SetBool(HighlightBackgroundPref, false);
             SceneView.RepaintAll();
             RootViewWindow.RepaintAll(); // the Player's buttons and the legend, wherever they were not clicked
@@ -704,7 +737,6 @@ namespace RootView.EditorTools
         public static void SetHighlightBackground()
         {
             StageColours.HighlightBackground = true;
-            EditorPrefs.SetInt(HighlightPref, -1);
             EditorPrefs.SetBool(HighlightBackgroundPref, true);
             SceneView.RepaintAll();
             RootViewWindow.RepaintAll();
@@ -729,13 +761,13 @@ namespace RootView.EditorTools
         {
             Verdict verdict = Verdict.Of(current);
             if (verdict == null || !verdict.HasSegmentation) return;
-            Stage? lit = StageColours.HighlightOf(current);
+            LitStages lit = StageColours.LitIn(current);
             // (the background highlighted draws the reconstruction grey too, but for what stands for the background alone)
-            bool open = !StageColours.BackgroundHighlightedIn(current) && (!lit.HasValue || lit.Value == Stage.Reconstruction);
+            bool open = !StageColours.BackgroundHighlightedIn(current) && (!lit.Any || lit.Has(Stage.Reconstruction));
             SegmentationColouring? drawn = StageColours.SegmentationOf(current, lit);
             bool canJudge = StageColours.CanJudgeSegmentation(current);
             string maker = !string.IsNullOrEmpty(verdict.By) ? "the " + verdict.By : "the reconstruction";
-            string greyed = open ? "" : "\n\nThe reconstruction is drawn grey: highlight it to see these colours.";
+            string greyed = open ? "" : "\n\nThe reconstruction is drawn grey: light it (Highlight) to see these colours.";
             const string Unscored = " What was not scored: grey and faint, under the rest, while the reconstruction is highlighted.";
             var pills = new List<PanelStyle.Pill>
             {
@@ -1008,10 +1040,10 @@ namespace RootView.EditorTools
             const string noneOfIt = " None in the event shown; the switch is for every event.";
             // The stage highlighted: the others' colours, the background's, the noise's and what is not judged are drawn grey.
             // The background highlighted: every colour but its own.
-            Stage? lit = StageColours.HighlightOf(current, filter);
+            LitStages lit = StageColours.LitIn(current, filter);
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
-            bool Grey(Stage stage) => litBackground || (lit.HasValue && lit.Value != stage);
-            string greyed = lit.HasValue ? "\n\nDrawn grey and faint, under the " + HighlightNames[(int)lit.Value].ToLowerInvariant() + " highlighted (Highlight, above)."
+            bool Grey(Stage stage) => litBackground || lit.Greys(stage);
+            string greyed = lit.Any ? "\n\nDrawn grey and faint, under " + LitSaid(lit) + " (Highlight, above)."
                 : litBackground ? "\n\nDrawn grey and faint, under the background highlighted (Highlight, above)." : "";
             var chips = new List<Chip>
             {
@@ -1067,15 +1099,15 @@ namespace RootView.EditorTools
             else
             {
                 // (under the highlight what stands for the background or the noise alone, and what is not judged, is grey whatever is highlighted)
-                string litGreyed = lit.HasValue || litBackground ? greyed : "";
+                string litGreyed = lit.Any || litBackground ? greyed : "";
                 chips.Add(new Chip { Colour = Reco(StageColours.Good), Text = "good " + Said(Reconstructed.Good), Tooltip = "Reconstructed, and standing for one thing of the simulation. A hit: the same cell or the file's own links, else the hits of one particle within " + near + ". A track: the file links it to one particle." + Count(Reconstructed.Good, q.Good) + apart + recoGreyed, Shown = r && StageColours.Shows(Reconstructed.Good), Click = () => FlipQuality(Reconstructed.Good), Set = on => SetQuality(Reconstructed.Good, on), Under = Stage.Reconstruction });
                 chips.Add(new Chip { Colour = Reco(StageColours.Ambiguous), Text = "ambiguous " + Said(Reconstructed.Ambiguous), Tooltip = "Reconstructed, but it could stand for several things of the simulation. A hit: several particles' hits, or only near one (within " + far + "). A track: the file links it to several particles." + Count(Reconstructed.Ambiguous, q.Ambiguous) + apart + recoGreyed, Shown = r && StageColours.Shows(Reconstructed.Ambiguous), Click = () => FlipQuality(Reconstructed.Ambiguous), Set = on => SetQuality(Reconstructed.Ambiguous, on), Under = Stage.Reconstruction });
                 chips.Add(new Chip { Colour = Reco(StageColours.Wrong), Text = "wrong " + Said(Reconstructed.Wrong), Tooltip = "Reconstructed, and nothing of the simulation is there: a ghost, a wrong combination. A hit: the simulation left nothing within " + far + ", where other hits of its collection stand for something simulated. A track: the file links it to no particle, where it links other tracks of its collection." + Count(Reconstructed.Wrong, q.Wrong) + apart + recoGreyed, Shown = r && StageColours.Shows(Reconstructed.Wrong), Click = () => FlipQuality(Reconstructed.Wrong), Set = on => SetQuality(Reconstructed.Wrong, on), Under = Stage.Reconstruction });
                 int noise = Left(Reconstructed.Noise, q.Noise), notJudged = Left(Reconstructed.Unknown, q.NotJudged);
                 if (noise > 0)
-                    chips.Add(new Chip { Colour = lit.HasValue || litBackground ? StageColours.Faint : StageColours.Noise, Text = "noise " + Said(Reconstructed.Noise), Tooltip = "Reconstructed hits with nothing simulated about them, in collections the experiment's event display says hold its detector's own noise: not a mistake of the reconstruction. Drawn smaller and fainter than the hits that are judged, and under them." + Count(Reconstructed.Noise, q.Noise) + apart + litGreyed, Shown = r && StageColours.Shows(Reconstructed.Noise), Click = () => FlipQuality(Reconstructed.Noise), Set = on => SetQuality(Reconstructed.Noise, on), Under = Stage.Reconstruction });
+                    chips.Add(new Chip { Colour = lit.Any || litBackground ? StageColours.Faint : StageColours.Noise, Text = "noise " + Said(Reconstructed.Noise), Tooltip = "Reconstructed hits with nothing simulated about them, in collections the experiment's event display says hold its detector's own noise: not a mistake of the reconstruction. Drawn smaller and fainter than the hits that are judged, and under them." + Count(Reconstructed.Noise, q.Noise) + apart + litGreyed, Shown = r && StageColours.Shows(Reconstructed.Noise), Click = () => FlipQuality(Reconstructed.Noise), Set = on => SetQuality(Reconstructed.Noise, on), Under = Stage.Reconstruction });
                 if (notJudged > 0)
-                    chips.Add(new Chip { Colour = lit.HasValue || litBackground ? StageColours.Faint : StageColours.NotJudged, Text = "not judged " + Said(Reconstructed.Unknown), Tooltip = "Reconstructed, with nothing in the file to hold it against the simulation, so neither good nor wrong. A hit: no hit of its collection stands for anything simulated (the file lacks that detector's simulation). A track: the file links no track of its collection to a particle." + Count(Reconstructed.Unknown, q.NotJudged) + apart + litGreyed, Shown = r && StageColours.Shows(Reconstructed.Unknown), Click = () => FlipQuality(Reconstructed.Unknown), Set = on => SetQuality(Reconstructed.Unknown, on), Under = Stage.Reconstruction });
+                    chips.Add(new Chip { Colour = lit.Any || litBackground ? StageColours.Faint : StageColours.NotJudged, Text = "not judged " + Said(Reconstructed.Unknown), Tooltip = "Reconstructed, with nothing in the file to hold it against the simulation, so neither good nor wrong. A hit: no hit of its collection stands for anything simulated (the file lacks that detector's simulation). A track: the file links no track of its collection to a particle." + Count(Reconstructed.Unknown, q.NotJudged) + apart + litGreyed, Shown = r && StageColours.Shows(Reconstructed.Unknown), Click = () => FlipQuality(Reconstructed.Unknown), Set = on => SetQuality(Reconstructed.Unknown, on), Under = Stage.Reconstruction });
                 // (a ring in the simulation's colour: what was missed is drawn open, in the simulation's colours)
                 chips.Add(new Chip
                 {
@@ -1096,11 +1128,11 @@ namespace RootView.EditorTools
             {
                 var background = new Chip
                 {
-                    Colour = lit.HasValue ? StageColours.Faint : StageColours.Background, Text = q.Compared ? "background " + Said(Reconstructed.Background) : "background",
+                    Colour = lit.Any ? StageColours.Faint : StageColours.Background, Text = q.Compared ? "background " + Said(Reconstructed.Background) : "background",
                     Tooltip = $"Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), or made by the simulation of something the file does not hold: its {q.BackgroundParticles:N0} particles and {q.BackgroundHits:N0} simulated hits"
                               + (q.Compared ? ", and the reconstructed hits and tracks that stand only for it" : "") + ", drawn in this colour. Never counted as wrong or missed. The same switch as Show's Background."
                               + (q.Compared ? Count(Reconstructed.Background, q.Background) : "") + apart
-                              + (lit.HasValue ? greyed : litBackground ? "\n\nHighlighted (Highlight, above): everything else grey and faint under it." : ""),
+                              + (lit.Any ? greyed : litBackground ? "\n\nHighlighted (Highlight, above): everything else grey and faint under it." : ""),
                     Shown = StageColours.ShowBackground, Click = FlipBackground, Set = on => StageColours.ShowBackground = on,
                 };
                 if (q.Compared) chips.Insert(chips.Count - 1, background);
@@ -1140,7 +1172,16 @@ namespace RootView.EditorTools
         // only where something is drawn in it (StageColours.Drawn), or where it is switched off: by collision, right or
         // wrong, or kept and dropped; and the hits it did not score, drawn grey. What they show is chosen in the
         // Segmentation row above; the judgement's colours are switches of what is drawn, the others a key.
-        private static void SegmentationChips(Physics.Event current, List<Chip> chips, Stage? lit)
+        // The stages lit in words: "the reconstruction lit", "the simulation and the reconstruction lit".
+        private static string LitSaid(LitStages lit)
+        {
+            var names = new List<string>();
+            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+                if (lit.Has(stage)) names.Add(stage == Stage.Generator ? "the generator" : stage == Stage.Simulation ? "the simulation" : "the reconstruction");
+            return string.Join(" and ", names) + " lit";
+        }
+
+        private static void SegmentationChips(Physics.Event current, List<Chip> chips, LitStages lit)
         {
             SegmentationColouring? colouring = StageColours.SegmentationOf(current, lit);
             if (colouring == null) return;
@@ -1173,7 +1214,7 @@ namespace RootView.EditorTools
 
         // The segmented hits by whether they were put in the right collision, each colour a switch: named where something is
         // drawn in it, or where it is switched off (to be switched on again).
-        private static void JudgementChips(Physics.Event current, List<Chip> chips, ColoursDrawn drawn, Stage? lit)
+        private static void JudgementChips(Physics.Event current, List<Chip> chips, ColoursDrawn drawn, LitStages lit)
         {
             SegmentationQuality s = SegmentationQuality.Of(current);
             if (s == null) return;
@@ -1216,7 +1257,7 @@ namespace RootView.EditorTools
             // with nothing simulated to hold them against, the hits the segmentation did not score go with these (HitLayer);
             // grey under the highlight, whatever it is on
             int notScored = s.NotScoredNotJudged ? s.NotScored : 0, notJudged = s.NotJudged + notScored;
-            if (notJudged > 0 && (Named(Segmented.Unknown) || (lit.HasValue && drawn.Faint > 0)))
+            if (notJudged > 0 && (Named(Segmented.Unknown) || (lit.Any && drawn.Faint > 0)))
             {
                 // what the chip holds, said of each part it has: segmented hits not judged, hits not scored
                 const string unscored = "reconstructed hits the segmentation did not score: with nothing simulated to hold them against, nothing judges them. Drawn smaller and fainter, under the rest.";
@@ -1225,9 +1266,9 @@ namespace RootView.EditorTools
                     : "Segmented hits with nothing to judge their collision by: their collection holds nothing to hold them against, or they stand for a particle whose collision the truth does not say (it could be any collision's).";
                 chips.Add(new Chip
                 {
-                    Colour = lit.HasValue ? StageColours.Faint : StageColours.NotJudged, Text = $"collision not judged {notJudged:N0}",
+                    Colour = lit.Any ? StageColours.Faint : StageColours.NotJudged, Text = $"collision not judged {notJudged:N0}",
                     Tooltip = (s.NotJudged == 0 ? "The " + unscored : segmentedOnes + (notScored == 0 ? "" : $" Also the {notScored:N0} " + unscored) + quiet)
-                              + (lit.HasValue ? "\n\nGrey and faint while a stage is highlighted." : ""),
+                              + (lit.Any ? "\n\nGrey and faint while a highlight is on." : ""),
                     Shown = r && StageColours.Shows(Segmented.Unknown), Click = () => FlipSegmented(Segmented.Unknown), Set = on => SetSegmented(Segmented.Unknown, on), Under = Stage.Reconstruction,
                 });
             }
