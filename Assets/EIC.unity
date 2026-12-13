@@ -658,12 +658,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EIC.EicEventDisplay
   command: 
   variables: []
+  steps: []
   SimulationFile: var/data/sim/pions.edm4hep.root
   NoiseFile: var/data/sim/noise.edm4hep.root
+  GenerationFile: 
+  SegmentedFile: 
+  GNNModelFile: /Users/marcomeyer/Software/eic-shell/share/models/candidate-gnn-20261209-prod12.onnx
+  shippedModelOffered: 1
   NoiseEvents: 4
-  Frame: 200
+  Frame: 2000
   Seed: 1
   DetectorConfig: 
+  SimulationOptions: 
   Parameters: 
 --- !u!1 &623530512
 GameObject:
@@ -1175,13 +1181,17 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   look:
     On: 1
-    Majestic: 1
+    Light: 0.6
     Background: {r: 0.015, g: 0.02, b: 0.045, a: 1}
     GlassOpacity: 0.35
     GlassTint: {r: 0.32, g: 0.45, b: 0.8, a: 0.85}
     LitGlass: 1
     EdgeGlow: 1
     FaceOpacity: 1
+    Opacity: 0.971
+    Luminosity: 2.47
+    Saturation: 1.75
+    OwnGrade: 1
     Field: 0
     TrackColour: {r: 1, g: 0.82, b: 0.16, a: 0.95}
     TrackWidth: 0.98
@@ -1314,9 +1324,9 @@ MonoBehaviour:
   detailDepth: 4
   triangleBudget: 6000000
   colourSource: 0
-  m_Opacity: 0.971
-  m_Luminosity: 2.47
-  m_Saturation: 1.75
+  m_Opacity: 0.5
+  m_Luminosity: 1
+  m_Saturation: 1
 --- !u!4 &1230392720
 Transform:
   m_ObjectHideFlags: 0
