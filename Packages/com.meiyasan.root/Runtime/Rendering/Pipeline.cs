@@ -184,6 +184,13 @@ namespace RootView.Rendering
         /// <summary>After this long its line is stopped.</summary>
         public int TimeoutSeconds = 3600;
 
+        /// <summary>
+        /// Why it cannot run with the values its line is given, asked before anything of the run starts (a trained model's
+        /// own settings against the line's: what would fail only once the steps before it had run); null: it can. Given the
+        /// variables its line uses, each as it goes in (<see cref="PlannedStep.Uses"/>). Null: nothing asked.
+        /// </summary>
+        public Func<IReadOnlyDictionary<string, string>, string> Check;
+
         /// <summary>Whether it is the experiment's simulation: it takes the generation and makes the simulation.</summary>
         public bool Simulates => Takes == RootView.Physics.Stage.Generator && Makes == RootView.Physics.Stage.Simulation;
 
@@ -1132,6 +1139,11 @@ namespace RootView.Rendering
                         // by the name its line reads it under: {input}, when a step off before it passes the simulation on
                         step.Cannot = step.CannotSaid = $"{title} needs {{{file}}}: {Shown(read.Value)} is not there.";
                         break;
+                    }
+                    if (step.Cannot == null && step.Step.Check?.Invoke(step.Uses) is string refused && refused.Length > 0)
+                    {
+                        step.Cannot = refused;
+                        step.CannotSaid = title + ": " + refused;
                     }
                     if (step.Cannot == null && step.AsItRuns == null) step.Cannot = step.CannotSaid = step.RunInProblem ?? "Its line cannot be run.";
                 }

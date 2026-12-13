@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
 using RootView.Physics;
 using RootView.Rendering;
 using UnityEngine;
@@ -190,8 +192,43 @@ namespace EIC
                 OnlyWith = { "gnn_model" },
                 OffWhy = "No GNN model: choose the event builder's trained model (.onnx) in Files, eic-shell's share/models/candidate-gnn-20261209-prod12.onnx say.",
                 TimeoutSeconds = 6 * 3600,
+                Check = ModelRefuses,
             };
             return new[] { simulate, merge, reconstruct, segment };
+        }
+
+        // The setting of a model's .settings.json the frames' length must be: the event builder refuses another.
+        private const string ModelFrameSetting = "eventbuilder:unfolder:frame_shift_ns";
+
+        /// <summary>
+        /// Why Segment cannot run with its line's values, asked before the run starts: the frames' length (Frame) is not the
+        /// one the GNN model was trained on, as its .settings.json beside it says (EICrecon's event builder refuses it once
+        /// npsim, timeframe_builder and the reconstruction have run). Null: it can, or the model says nothing of it.
+        /// </summary>
+        public static string ModelRefuses(IReadOnlyDictionary<string, string> uses)
+        {
+            if (uses == null || !uses.TryGetValue("gnn_model", out string model) || string.IsNullOrWhiteSpace(model)) return null;
+            if (!uses.TryGetValue("frame", out string written)
+                || !double.TryParse(written, NumberStyles.Float, CultureInfo.InvariantCulture, out double frame)) return null;
+            string settings = ModelSettingsFile(model.Trim());
+            if (settings == null) return null;
+            string text;
+            try { text = File.ReadAllText(settings); }
+            catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException) { return null; }
+            Match match = Regex.Match(text, "\"" + Regex.Escape(ModelFrameSetting) + "\"\\s*:\\s*\"?([-+0-9.eE]+)");
+            if (!match.Success || !double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double trained)) return null;
+            if (Math.Abs(frame - trained) <= 1e-6 * Math.Max(1, Math.Abs(trained))) return null;
+            string Ns(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+            return $"Frame is {Ns(frame)} ns, but the GNN model {Path.GetFileNameWithoutExtension(model)} was trained on frames of {Ns(trained)} ns "
+                + $"({Path.GetFileName(settings)}): set Frame to {Ns(trained)}. Merge lays the noise in frames of that length, and the event builder refuses any other.";
+        }
+
+        // The .settings.json beside a model (x.onnx: x.settings.json); a relative path, from the project's folder. Null: none there.
+        private static string ModelSettingsFile(string model)
+        {
+            if (!Path.IsPathRooted(model)) model = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? string.Empty, model);
+            string settings = Path.Combine(Path.GetDirectoryName(model) ?? string.Empty, Path.GetFileNameWithoutExtension(model) + ".settings.json");
+            return File.Exists(settings) ? settings : null;
         }
 
         // EICrecon's line for the event builder, one option a line, as eic-shell's docs/eicrecon-live-reconstruction.md runs

@@ -242,6 +242,37 @@ namespace EIC.Tests
             Assert.That(EICEventDisplay.FailureSaid(plan["segment"].Step, 1, refused), Does.Contain("Frame").And.Contain("2000"));
         }
 
+        /// <summary>
+        /// A Frame other than the one the GNN model was trained on stops the run before it starts, saying both lengths: the
+        /// event builder would refuse it only once npsim, timeframe_builder and EICrecon had run. The model's own length,
+        /// or a model with no .settings.json beside it, runs.
+        /// </summary>
+        [Test]
+        public void AFrameTheModelWasNotTrainedOnStopsTheRunBeforeItStarts()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string project = TemporaryProject();
+            string simulation = Path.Combine(project, "var", "data", "sim", "pions.edm4hep.root");
+            string noise = Path.Combine(project, "var", "data", "sim", "noise.edm4hep.root");
+            string model = Path.Combine(project, "var", "models", "candidate-gnn-20261209-prod12.onnx");
+            Directory.CreateDirectory(Path.GetDirectoryName(model) ?? project);
+            File.WriteAllText(model, "a model");
+
+            Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise, frame: 200, gnnModel: model));
+            Assert.That(plan.Cannot, Is.Null, "no .settings.json beside it: nothing to hold the line against");
+
+            File.WriteAllText(Path.ChangeExtension(model, null) + ".settings.json",
+                "{\n  \"eventbuilder:unfolder:frame_shift_ns\": \"2000\",\n  \"eventbuilder:cal_time_error\": \"x\"\n}\n");
+            plan = Pipeline.Plan(Declared(project, simulation, noise, frame: 200, gnnModel: model));
+            Assert.That(plan["segment"].Cannot, Does.Contain("Frame is 200 ns").And.Contain("frames of 2000 ns").And.Contain("set Frame to 2000"));
+            Assert.That(plan.Cannot, Does.StartWith("Segment: "), "the run says which step");
+
+            plan = Pipeline.Plan(Declared(project, simulation, noise, frame: 2000, gnnModel: model));
+            Assert.That(plan.Cannot, Is.Null, "the model's own length");
+            Assert.That(EICEventDisplay.ModelRefuses(new Dictionary<string, string> { ["gnn_model"] = model, ["frame"] = "2000.0" }), Is.Null);
+            Assert.That(EICEventDisplay.ModelRefuses(new Dictionary<string, string> { ["frame"] = "200" }), Is.Null, "no model, nothing asked");
+        }
+
         [Test]
         public void MergeAndReconstructJoinedAreTheEICsCommandOfBefore()
         {
