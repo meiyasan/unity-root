@@ -37,6 +37,13 @@ namespace RootView.EditorTools
         public string Purpose;
 
         public bool Required;
+
+        /// <summary>
+        /// The environment it was found in, when that is not the editor's: the login shell's after the user's
+        /// "toolsSetUp" (a conda environment activated), when its override's path was read there. Null: the editor's.
+        /// What it runs (the bridge to ROOT, its build) runs in it, as from a terminal where the set-up was sourced.
+        /// </summary>
+        public Dictionary<string, string> Environment;
     }
 
     /// <summary>
@@ -300,6 +307,8 @@ namespace RootView.EditorTools
             string rootWas = RootFound();
             loginShellPathAsked = false;
             loginShellPath = null;
+            resolvedOverrides.Clear();
+            setUpEnvironments.Clear();
             ToolchainSettings settings = ToolchainSettings.Load();
             var found = new Dictionary<string, Tool>();
             foreach (ToolSpec spec in Specs) found[spec.Key] = Discover(spec, settings);
@@ -351,7 +360,23 @@ namespace RootView.EditorTools
         /// Where the bridge for the discovered ROOT lives. One bridge per ROOT version, side by
         /// side, so switching ROOT can never run a binary built against another one.
         /// </summary>
-        public static string BridgePath => BridgePathFor(Get("root"));
+        public static string BridgePath
+        {
+            get
+            {
+                Tool root = Get("root");
+                string path = BridgePathFor(root);
+                // it runs in the found ROOT's environment, whoever starts it (BridgeClient, BridgeSession): set again
+                // when ROOT was looked for again
+                if (path != null && !ReferenceEquals(root, environmentSetFor))
+                {
+                    BridgeEnvironment.Set(path, RunEnvironment(root));
+                    environmentSetFor = root;
+                }
+                return path;
+            }
+        }
+        private static Tool environmentSetFor;
 
         // Where the bridge for a ROOT lives; null without one found, or without its version.
         private static string BridgePathFor(Tool root) =>
@@ -590,11 +615,13 @@ namespace RootView.EditorTools
             start.ArgumentList.Add(VarDirectory);
             if (runTests) start.ArgumentList.Add("--test");
 
-            // The script finds cmake and ninja on PATH; give it the directories they were found in,
-            // ahead of whatever minimal PATH the editor has.
+            // Built in ROOT's environment (a conda environment's compiler and SDK, as ROOT was built with), the script
+            // finding cmake and ninja on PATH: the directories they were found in first.
+            Dictionary<string, string> environment = RunEnvironment(root);
+            foreach (KeyValuePair<string, string> pair in environment) start.Environment[pair.Key] = pair.Value;
             var path = new List<string> { System.IO.Path.GetDirectoryName(cmake.Path) };
             if (ninja != null && ninja.Found) path.Add(System.IO.Path.GetDirectoryName(ninja.Path));
-            path.Add(Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin");
+            path.AddRange(environment["PATH"].Split(':'));
             start.Environment["PATH"] = string.Join(":", path.Distinct());
 
             return start;
@@ -607,10 +634,16 @@ namespace RootView.EditorTools
         {
             var tool = new Tool { Key = spec.Key, Executable = spec.Executable, Purpose = spec.Purpose, Required = spec.Required };
 
-            if (settings.Overrides.TryGetValue(spec.Key, out string forced) && IsExecutable(forced))
+            if (settings.Overrides.TryGetValue(spec.Key, out string written) && ResolvedOverride(written, settings.ToolsSetUp) is string forced && IsExecutable(forced))
             {
                 tool.Path = forced;
                 tool.FoundVia = "override";
+                // read after the set-up: it runs in the environment the set-up makes (conda's ROOT needs its compiler on PATH)
+                if (written.IndexOf('$') >= 0 && !string.IsNullOrWhiteSpace(settings.ToolsSetUp))
+                {
+                    tool.Environment = SetUpEnvironment(settings.ToolsSetUp);
+                    if (tool.Environment != null) tool.FoundVia = "override, after toolsSetUp";
+                }
             }
             if (!tool.Found && spec.EnvironmentHint != null)
             {
@@ -777,7 +810,148 @@ namespace RootView.EditorTools
         }
 
         private static string MissingHint(string key) =>
-            $"Install it, or point RootView at it by adding \"{key}\": \"/full/path\" under \"overrides\" in {ToolchainSettings.FilePath}.";
+            $"Install it, or point RootView at it by adding \"{key}\": \"/full/path\" under \"overrides\" in {ToolchainSettings.FilePath} "
+            + "(the shell's variables are read: \"$CONDA_PREFIX/bin/…\", after the lines of \"toolsSetUp\").";
+
+        // An override's path as written, with its variables read: once a session of the editor for each path and set-up
+        // (Refresh asks again). Null when the shell gave nothing.
+        private static readonly Dictionary<string, string> resolvedOverrides = new Dictionary<string, string>();
+
+        /// <summary>
+        /// An override's path with its variables read: "~/" is the home folder; $NAME, ${NAME} and ${NAME:-default} are read
+        /// from the editor's own environment when it has them all and no set-up is asked for, else by the login shell, after
+        /// <paramref name="setUp"/> (which may set them: an environment's setup.sh). A path without any is as written.
+        /// Null when the login shell could not be asked or gave nothing.
+        /// </summary>
+        public static string ResolvedOverride(string written, string setUp)
+        {
+            if (string.IsNullOrWhiteSpace(written)) return null;
+            string path = written.Trim();
+            if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal))
+                path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path.Substring(1);
+            if (path.IndexOf('$') < 0) return path;
+            setUp = setUp?.Trim() ?? string.Empty;
+            if (setUp.Length == 0 && ExpandedHere(path) is string here) return here;
+            string key = setUp + "\n" + path;
+            if (resolvedOverrides.TryGetValue(key, out string known)) return known;
+
+            string shell = Environment.GetEnvironmentVariable("SHELL");
+            if (string.IsNullOrEmpty(shell) || !File.Exists(shell)) shell = "/bin/bash";
+            const string open = "__ROOTVIEW_OVERRIDE_BEGIN__", close = "__ROOTVIEW_OVERRIDE_END__";
+            // the path between double quotes: its variables and $(…) are read, its spaces kept
+            string quoted = "\"" + path.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("`", "\\`") + "\"";
+            string script = (setUp.Length > 0 ? setUp + "\n" : string.Empty) + $"printf '{open}%s{close}' {quoted}";
+            string output = Ask(shell, new[] { "-l", "-i", "-c", script }, 30_000);
+            string resolved = null;
+            if (output != null)
+            {
+                int a = output.IndexOf(open, StringComparison.Ordinal), b = output.IndexOf(close, StringComparison.Ordinal);
+                if (a >= 0 && b > a) resolved = output.Substring(a + open.Length, b - a - open.Length).Trim();
+            }
+            if (string.IsNullOrEmpty(resolved)) resolved = null;
+            resolvedOverrides[key] = resolved;
+            return resolved;
+        }
+
+        // The login shell's environment after each set-up, once a session of the editor (Refresh asks again).
+        private static readonly Dictionary<string, Dictionary<string, string>> setUpEnvironments = new Dictionary<string, Dictionary<string, string>>();
+
+        // What the shell keeps for itself, not the environment of what it runs.
+        private static readonly HashSet<string> ShellOwn = new HashSet<string> { "PWD", "OLDPWD", "SHLVL", "_" };
+
+        /// <summary>
+        /// The environment the user's login shell has after <paramref name="setUp"/> (an environment's setup.sh sourced): what a
+        /// terminal where it was sourced would give a program it runs. Null without a set-up, or when the shell gave nothing.
+        /// </summary>
+        public static Dictionary<string, string> SetUpEnvironment(string setUp)
+        {
+            setUp = setUp?.Trim() ?? string.Empty;
+            if (setUp.Length == 0) return null;
+            if (setUpEnvironments.TryGetValue(setUp, out Dictionary<string, string> known)) return known;
+
+            string shell = Environment.GetEnvironmentVariable("SHELL");
+            if (string.IsNullOrEmpty(shell) || !File.Exists(shell)) shell = "/bin/bash";
+            const string open = "__ROOTVIEW_ENVIRONMENT_BEGIN__", close = "__ROOTVIEW_ENVIRONMENT_END__";
+            // each variable ended by a NUL (env -0): a value's own new lines stay in it
+            string script = setUp + $"\nprintf '%s' '{open}'; /usr/bin/env -0; printf '%s' '{close}'";
+            string output = Ask(shell, new[] { "-l", "-i", "-c", script }, 30_000);
+            Dictionary<string, string> environment = null;
+            if (output != null)
+            {
+                int a = output.IndexOf(open, StringComparison.Ordinal), b = output.IndexOf(close, StringComparison.Ordinal);
+                if (a >= 0 && b > a)
+                {
+                    environment = new Dictionary<string, string>();
+                    foreach (string entry in output.Substring(a + open.Length, b - a - open.Length).Split('\0'))
+                    {
+                        int equals = entry.IndexOf('=');
+                        if (equals <= 0) continue;
+                        string name = entry.Substring(0, equals).Trim('\n');
+                        if (ShellOwn.Contains(name)) continue;
+                        environment[name] = entry.Substring(equals + 1);
+                    }
+                    if (environment.Count == 0) environment = null;
+                }
+            }
+            setUpEnvironments[setUp] = environment;
+            return environment;
+        }
+
+        /// <summary>
+        /// The variables a program of a tool runs with, over the editor's: the tool's own environment (<see cref="Tool.Environment"/>)
+        /// and, first on PATH, the folder it was found in, where an environment such as conda's keeps the compiler ROOT's
+        /// interpreter asks for the standard library's headers. Empty for a tool not found.
+        /// </summary>
+        public static Dictionary<string, string> RunEnvironment(Tool tool)
+        {
+            var variables = new Dictionary<string, string>();
+            if (tool == null || !tool.Found) return variables;
+            if (tool.Environment != null)
+                foreach (KeyValuePair<string, string> pair in tool.Environment) variables[pair.Key] = pair.Value;
+            string path = variables.TryGetValue("PATH", out string theirs) ? theirs : Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin";
+            string folder = System.IO.Path.GetDirectoryName(tool.Path);
+            variables["PATH"] = string.Join(":", new[] { folder }.Concat(path.Split(':')).Where(part => part.Length > 0).Distinct());
+            return variables;
+        }
+
+        // $NAME, ${NAME} and ${NAME:-default} read from the editor's environment; null when one of them is not set there
+        // (nor has a default), or the path asks for more of the shell ($(…), ${NAME%…}).
+        private static string ExpandedHere(string path)
+        {
+            var result = new StringBuilder();
+            for (int i = 0; i < path.Length; i++)
+            {
+                char c = path[i];
+                if (c != '$') { result.Append(c); continue; }
+                if (i + 1 >= path.Length) return null;
+                string name, fallback = null;
+                if (path[i + 1] == '{')
+                {
+                    int end = path.IndexOf('}', i + 2);
+                    if (end < 0) return null;
+                    string inside = path.Substring(i + 2, end - i - 2);
+                    int dash = inside.IndexOf(":-", StringComparison.Ordinal);
+                    name = dash >= 0 ? inside.Substring(0, dash) : inside;
+                    if (dash >= 0) fallback = inside.Substring(dash + 2);
+                    i = end;
+                }
+                else
+                {
+                    int start = i + 1, end = start;
+                    while (end < path.Length && (char.IsLetterOrDigit(path[end]) || path[end] == '_')) end++;
+                    if (end == start) return null;
+                    name = path.Substring(start, end - start);
+                    i = end - 1;
+                }
+                foreach (char n in name)
+                    if (!(char.IsLetterOrDigit(n) || n == '_')) return null;
+                string value = Environment.GetEnvironmentVariable(name);
+                if (string.IsNullOrEmpty(value)) value = fallback != null && fallback.IndexOf('$') < 0 ? fallback : null;
+                if (value == null) return null;
+                result.Append(value);
+            }
+            return result.ToString();
+        }
 
         // ---- where an experiment's steps run ---------------------------------------------------
 
@@ -900,9 +1074,20 @@ namespace RootView.EditorTools
     [Serializable]
     public sealed class ToolchainSettings
     {
-        /// <summary>Tool key to full path of its executable, for tools that should not be searched for.</summary>
+        /// <summary>
+        /// Tool key to the path of its executable, for tools that should not be searched for. A path may hold the shell's
+        /// variables ("$CONDA_PREFIX/bin/root-config", "${EIC_SHELL:-$HOME/Software/eic-shell}/…"), read in the login shell
+        /// after <see cref="ToolsSetUp"/>: nothing of this machine need be written in it.
+        /// </summary>
         [JsonProperty("overrides")]
         public Dictionary<string, string> Overrides = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Lines run in the login shell before the overrides' variables are read (source an environment's setup.sh, which
+        /// sets CONDA_PREFIX, say); empty: none.
+        /// </summary>
+        [JsonProperty("toolsSetUp")]
+        public string ToolsSetUp = string.Empty;
 
         /// <summary>The geometry bundle last shown, relative to the project, so it can be put back after a restart.</summary>
         [JsonProperty("lastBundle")]

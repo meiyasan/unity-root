@@ -32,6 +32,56 @@ namespace RootView.Tests
         public void Discover() => Toolchain.Refresh();
 
         /// <summary>
+        /// An override is written with the shell's variables, not this machine's paths: "~/", $NAME, ${NAME:-default} read
+        /// from the editor's environment, and what a set-up sets (an environment's setup.sh: CONDA_PREFIX) read in the login
+        /// shell after it. A path without any is as written.
+        /// </summary>
+        [Test]
+        public void AnOverridesVariablesAreReadAfterTheToolsSetUp()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Assert.That(Toolchain.ResolvedOverride("/opt/tool/bin/tool", ""), Is.EqualTo("/opt/tool/bin/tool"), "nothing to read");
+            Assert.That(Toolchain.ResolvedOverride("~/bin/tool", ""), Is.EqualTo(home + "/bin/tool"));
+            Assert.That(Toolchain.ResolvedOverride("$HOME/bin/tool", ""), Is.EqualTo(home + "/bin/tool"), "from the editor's environment");
+            Assert.That(Toolchain.ResolvedOverride("${ROOTVIEW_NO_SUCH_VARIABLE:-/fallback}/tool", ""), Is.EqualTo("/fallback/tool"), "its default");
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string name = "ROOTVIEW_TEST_PREFIX_" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
+            Assert.That(Toolchain.ResolvedOverride("$" + name + "/bin/root-config", "export " + name + "=\"/an env/of tests\""),
+                Is.EqualTo("/an env/of tests/bin/root-config"), "set by the set-up, read in the login shell, its spaces kept");
+            Assert.That(Toolchain.ResolvedOverride("$" + name + "/bin/root-config", ""), Is.EqualTo("/bin/root-config").Or.Null,
+                "without the set-up the shell has nothing for it");
+        }
+
+        /// <summary>
+        /// A tool found after the set-up runs in the environment the set-up makes (conda's ROOT asks its own compiler for the
+        /// standard library's headers, on the PATH of the environment activated), with the folder it was found in first on
+        /// PATH; one found anywhere else, in the editor's, its folder still first.
+        /// </summary>
+        [Test]
+        public void AToolFoundAfterTheSetUpRunsInTheEnvironmentItMakes()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.Ignore("POSIX shells only.");
+            string name = "ROOTVIEW_TEST_ENV_" + Guid.NewGuid().ToString("N").Substring(0, 8).ToUpperInvariant();
+            Dictionary<string, string> made = Toolchain.SetUpEnvironment("export " + name + "=\"two\nlines\"; export PATH=\"/a set-up/bin:$PATH\"");
+            Assert.That(made, Is.Not.Null, "the login shell answered");
+            Assert.That(made[name], Is.EqualTo("two\nlines"), "a value's own new line kept");
+            Assert.That(made["PATH"], Does.StartWith("/a set-up/bin:"));
+            Assert.That(made.ContainsKey("PWD"), Is.False, "the shell's own left out");
+            Assert.That(Toolchain.SetUpEnvironment("  "), Is.Null, "no set-up, nothing");
+
+            var tool = new Tool { Key = "root", Path = "/an env/bin/root-config", Environment = made };
+            Dictionary<string, string> runs = Toolchain.RunEnvironment(tool);
+            Assert.That(runs[name], Is.EqualTo("two\nlines"));
+            Assert.That(runs["PATH"], Does.StartWith("/an env/bin:/a set-up/bin:"), "its folder first, then the set-up's PATH");
+
+            tool.Environment = null;
+            runs = Toolchain.RunEnvironment(tool);
+            Assert.That(runs.Keys, Is.EquivalentTo(new[] { "PATH" }), "the editor's environment, but PATH");
+            Assert.That(runs["PATH"], Does.StartWith("/an env/bin:"));
+            Assert.That(Toolchain.RunEnvironment(new Tool { Key = "root" }), Is.Empty, "not found: nothing");
+        }
+
+        /// <summary>
         /// A bridge built again — here, or in a terminal — is counted once, and only between the editor's events: a
         /// window reads the count in its layout and again as it draws, and a count that moved in between would draw a
         /// row it had not laid out. No bridge is needed: the file the watch last saw is set to another.

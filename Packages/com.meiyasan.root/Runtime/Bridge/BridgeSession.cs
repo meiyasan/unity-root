@@ -71,6 +71,7 @@ namespace RootView.Bridge
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            BridgeEnvironment.Apply(bridgePath, start);
             foreach (string argument in arguments) start.ArgumentList.Add(argument);
             process = new Process { StartInfo = start, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, e) =>

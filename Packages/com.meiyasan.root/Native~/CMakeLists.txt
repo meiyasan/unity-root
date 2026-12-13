@@ -5,6 +5,9 @@ project(root-bridge VERSION 0.1.0 LANGUAGES CXX)
 # build script sets from `root-config --prefix` (or ROOTSYS). Every ROOT-dependent feature below is
 # a probe, so a ROOT built without a component degrades to a bridge that reports it missing in
 # `capabilities` instead of failing to build.
+# A ROOT built against an nlohmann_json of its own (conda-forge's) names its target in ROOT::ROOTEve's
+# link interface without finding it: found first, when there is one.
+find_package(nlohmann_json CONFIG QUIET)
 find_package(ROOT CONFIG REQUIRED COMPONENTS Core RIO Geom Hist Tree)
 
 # Match ROOT's C++ standard exactly: Cling-generated dictionaries and ROOT's headers are compiled

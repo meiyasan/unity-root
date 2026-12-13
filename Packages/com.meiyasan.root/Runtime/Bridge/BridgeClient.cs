@@ -67,6 +67,7 @@ namespace RootView.Bridge
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
+            BridgeEnvironment.Apply(bridgePath, start);
             var shown = new StringBuilder(bridgePath);
             foreach (string argument in arguments)
             {
