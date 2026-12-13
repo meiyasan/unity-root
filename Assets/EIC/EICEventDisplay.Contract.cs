@@ -108,7 +108,7 @@ namespace EIC
                 Does = "Simulates the generated events in ePIC (npsim: DD4hep's Geant4), into what the detector scored (EDM4hep).",
                 Line = CommandTemplate.Continued("npsim", simulation),
                 Reads = { "generation" },
-                Writes = { { "input", ".simulated.edm4hep.root" } },
+                Writes = { { "input", ".simulated.edm4hep.root", "the generated events simulated in ePIC" } },
                 Takes = Stage.Generator,
                 Makes = Stage.Simulation,
                 OnlyWith = { "generation" },
@@ -120,7 +120,7 @@ namespace EIC
                 Does = "Lays the noise over each event of the simulation at random times within the frame (timeframe_builder), its particles marked as background.",
                 Line = MergeLine(true),
                 Reads = { "input", "noise" },
-                Writes = { { "merged", ".reconstructed.merged.edm4hep.root" } },
+                Writes = { { "merged", ".reconstructed.merged.edm4hep.root", "the simulation with the noise laid over it" } },
                 Takes = Stage.Simulation,
                 Makes = Stage.Simulation,
                 OnlyWith = { "noise", "noise_events" },
@@ -133,7 +133,7 @@ namespace EIC
                 Does = "Reconstructs the events as ePIC does (EICrecon): hits, clusters, tracks and particles, with the calorimeters' simulated hits kept beside them.",
                 Line = ReconstructLine(configured, KeptCalorimeters, parameters),
                 Reads = { "merged" },
-                Writes = { { "output", ".reconstructed.root" } },
+                Writes = { { "output", ".reconstructed.root", "the reconstruction, which Read result reads" } },
                 Takes = Stage.Simulation,
                 Makes = Stage.Reconstruction,
                 CanSwitch = false,
@@ -144,7 +144,7 @@ namespace EIC
                 Does = "The GNN event builder: sorts each frame's hits into the collisions they come from and says each one's class. It runs on the cluster; its file is read here once back.",
                 LineHint = "Write the event builder's line as the cluster runs it: it reads {merged} and writes {segmented}.",
                 Reads = { "merged" },
-                Writes = { { "segmented", ".segmented.edm4eic.root" } },
+                Writes = { { "segmented", ".segmented.edm4eic.root", "each frame's hits sorted into the collisions they come from" } },
                 Takes = Stage.Simulation,
                 Makes = Stage.Reconstruction,
                 Place = StepPlace.Elsewhere,
@@ -196,6 +196,10 @@ namespace EIC
         // The line that gives npsim ROOT's Python in the eic-shell image, whose login shell leaves PYTHONPATH empty.
         private const string RootPython = "export PYTHONPATH=/opt/local/lib/root${PYTHONPATH:+:$PYTHONPATH}";
 
+        // Where Run in and Set up are set, named as the package's own texts name it: the Viewer's Experiment section,
+        // behind its Expand row, in its Pipeline block.
+        private const string PipelineWhere = Where.ViewerExperiment + " > Expand > Pipeline";
+
         /// <summary>
         /// The eic-shell image already on this computer, as Run in's menu offers it: each step's line in a container of
         /// it (Docker), never pulled, the project's folder seen at its own place; Set up gives npsim ROOT's Python.
@@ -212,7 +216,7 @@ namespace EIC
         public override IEnumerable<RunnerSuggestion> SuggestedRunners => new[] { LocalImage };
 
         public override string CommandNote =>
-            "npsim, timeframe_builder and eicrecon must be found: inside eic-shell, or through Run in (Experiment > More > Pipeline).";
+            "npsim, timeframe_builder and eicrecon must be found: inside eic-shell, or through Run in (" + PipelineWhere + ").";
 
         public override string SaidOfFailure(PlannedStep step, int exit, string logEnd) => FailureSaid(step?.Step, exit, logEnd);
 
@@ -227,7 +231,7 @@ namespace EIC
             string log = logEnd ?? string.Empty;
             string program = step?.Program ?? step?.Title ?? "The step";
             if (Holds(log, "No module named 'ROOT'") || Holds(log, "No module named ROOT"))
-                return $"{program} needs ROOT's Python: add to Set up (Experiment > More > Pipeline): {RootPython}";
+                return $"{program} needs ROOT's Python: add to Set up ({PipelineWhere}): {RootPython}";
             if (Holds(log, "Unable to find image") || Holds(log, "No such image"))
                 return "The eic-shell image is not on this computer, and RootView never pulls it: name the image you have in Run in, or get it yourself.";
             if (Holds(log, "Cannot connect to the Docker daemon") || Holds(log, "Is the docker daemon running"))
@@ -235,8 +239,9 @@ namespace EIC
             foreach (string line in log.Split('\n'))
                 if (Holds(line, ".xml") && (Holds(line, "does not exist") || Holds(line, "not found") || Holds(line, "No such file") || Holds(line, "Could not find")))
                     return "The detector's description was not found: set Detector config to one of ePIC's (epic_craterlake_10x100, say), or check DETECTOR_PATH where the step runs.";
+            // said after the package's own text for a program not found, which names where Run in is: not named twice
             if (exit == 127)
-                return "npsim, timeframe_builder and eicrecon are eic-shell's: Run in's menu (Experiment > More > Pipeline) offers the local eic-shell image.";
+                return "npsim, timeframe_builder and eicrecon are eic-shell's: Run in's menu offers the local eic-shell image.";
             return null;
         }
 

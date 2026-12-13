@@ -17,9 +17,10 @@ namespace EIC.Tests
     /// The EIC's pipeline: its steps read as its chain (npsim, timeframe_builder, EICrecon, then the GNN event builder on
     /// the cluster), each on as the files chosen say; Merge and Reconstruct joined, the EIC's command of before; a fired
     /// event simulated from its generation, then merged and reconstructed; the files made where they were made before; the
-    /// shipped setups with the EIC's steps; the Docker line only suggested, never pulled, with ROOT's Python set up; the
-    /// EIC's programs registered with the toolchain; what a failure says; a setup's script running the steps as RootView
-    /// does. Most of it is planned from a declaration built here as the display builds it, so that it runs without a scene.
+    /// shipped setups chosen as they are, with the EIC's steps; the Docker line only suggested, never pulled, with ROOT's
+    /// Python set up; the EIC's programs registered with the toolchain; what a failure says, and where Run in is; a setup's
+    /// script running the steps as RootView does. Most of it is planned from a declaration built here as the display builds
+    /// it, so that it runs without a scene.
     /// </summary>
     public sealed class EICPipelineTests
     {
@@ -138,6 +139,10 @@ namespace EIC.Tests
                 "merged -> output.reconstructed.root",
                 "merged -> segmented.segmented.edm4eic.root",
             }));
+            // and what each file is, which the table's row of a file a step makes says after the step
+            Assert.That(steps.SelectMany(step => step.Writes.Select(file => step.Writes.WhatOf(file.Key) ?? string.Empty)), Has.None.Empty);
+            CommandVariable merged = Pipeline.Plan(Declared(Project, Simulation, Noise)).Variables.First(one => one.Name == "merged");
+            Assert.That(merged.From, Does.Contain("Merge (timeframe_builder)").And.Contain(merge.Writes.WhatOf("merged")));
 
             // generation → simulation → reconstruction: only npsim is the experiment's simulation
             Assert.That(steps.Select(step => (step.Takes, step.Makes)), Is.EqualTo(new[]
@@ -270,7 +275,7 @@ namespace EIC.Tests
             string folder = Path.Combine(project, "var", "cache", "reconstruction");
             string generation = Path.Combine(folder, "fired-13.generation.edm4hep.root");
 
-            // as the Player's Reconstruct asks for it: its generation given, one event, the steps elsewhere left out
+            // as a fired event's Reconstruct (ROOT > Viewer > Events) asks for it: its generation given, one event, the steps elsewhere left out
             var fired = new PipelineRun { Folder = folder, Name = "fired-13", Events = 1, HereOnly = true };
             fired.Given["generation"] = generation;
             Pipeline plan = Pipeline.Plan(Declared(project, simulation, noise, segmented: string.Empty, detectorConfig: "epic_craterlake"), fired);
@@ -372,20 +377,23 @@ namespace EIC.Tests
         public void TheShippedSetupsComeBackWithTheEICsSteps()
         {
             string folder = Path.Combine(Application.dataPath, "EIC", "Setups");
+            var changed = new List<string>();
             foreach (string name in new[] { "pions with noise", "majestic collision" })
             {
                 string file = Path.Combine(folder, name + ".setup.json");
                 string before = File.ReadAllText(file);
-                var said = (JObject)JObject.Parse(before)["reconstruction"];
+                JObject saved = JObject.Parse(before);
+                Assert.That(Parts.Where(part => !(saved[part] is JObject)), Is.Empty, name + ": the parts a setup holds");
                 EICEventDisplay display = Make(out GameObject holder);
                 try
                 {
-                    EventDisplaySetup.ApplyTo(display, said);
+                    // chosen, the whole setup is taken in, then compared with its file as the Setup row compares them
+                    ExperimentScene scene = holder.GetComponent<ExperimentScene>();
+                    JObject now = Chosen(saved, scene, display);
                     Assert.That(display.StepsKept, Is.Empty, name + ": saved before steps, it has the EIC's");
                     Assert.That(display.CommandIsDefault, Is.True, name);
-                    var now = new JObject { ["reconstruction"] = JObject.Parse(JsonUtility.ToJson(display)) };
-                    Assert.That(EventDisplaySetup.Differs(new JObject { ["reconstruction"] = said }, now, null, display.GetType(), display.DefaultCommand, display.FormerDefaultCommands, display.Steps),
-                        Is.False, name + ": not changed by the steps, nor by the files and settings added since");
+                    Func<JObject, JObject, bool> differs = (said, inUse) => EventDisplaySetup.Differs(said, inUse, scene.GetType(), display.GetType(), display.DefaultCommand, display.FormerDefaultCommands, display.Steps);
+                    if (differs(saved, now)) changed.Add(name + ": " + ChangedParts(saved, now, differs));
 
                     bool noise = name == "pions with noise";
                     Pipeline plan = display.PlanFor();
@@ -401,6 +409,55 @@ namespace EIC.Tests
                     UnityEngine.Object.DestroyImmediate(holder);
                 }
             }
+            // a setup shown "(changed)" offers "● Save", which would write over a file shipped as it is
+            Assert.That(changed, Is.Empty, "chosen, a shipped setup is changed: neither the steps nor what was added since it was saved should change it");
+        }
+
+        // The parts of a setup: the scene's files, the generation (the gun), the simulation (Geant4) and the reconstruction.
+        private static readonly string[] Parts = { "scene", "generation", "simulation", "reconstruction" };
+
+        // A setup chosen, taken into the scene's objects as EventDisplaySetup.Choose takes it; then what is in use, as
+        // EventDisplaySetup.Current writes it for Save and for the Setup row's comparison with the file. The gun's settings
+        // and Geant4's are objects of the test's own, taken in as Choose takes them (EventDisplaySetup.TakeIn): the session's,
+        // and the user's files that keep them, stay as they are.
+        private static JObject Chosen(JObject saved, ExperimentScene scene, EventDisplay display)
+        {
+            JsonUtility.FromJsonOverwrite(EventDisplaySetup.UnderNamesOfNow((JObject)saved["scene"], scene.GetType()).ToString(), scene);
+            EventDisplaySetup.ApplyTo(display, (JObject)saved["reconstruction"]);
+            // holding what a setup of the user's chosen first may have left (the scoring surfaces off, among others): what the
+            // file does not hold takes its default, not these
+            var gun = new EventTools.FireSetup { ScoreSurfaces = false, Simulate = 0, Replace = true, Pdg = 11 };
+            EventDisplaySetup.TakeIn((JObject)saved["generation"], gun);
+            var geant4 = new ToolchainSettings.SavedGeant4 { WithoutHidden = false, Threads = 3, MaxTimeNs = 5 };
+            EventDisplaySetup.TakeIn((JObject)saved["simulation"], geant4);
+            JObject generation = JObject.Parse(JsonUtility.ToJson(gun));
+            generation.Remove(nameof(EventTools.FireSetup.GenerationEntry)); // where a Read has got to in the file is the session's
+            return new JObject
+            {
+                ["rootViewSetup"] = 1,
+                ["experiment"] = scene.Experiment,
+                ["scene"] = JObject.Parse(JsonUtility.ToJson(scene)),
+                ["generation"] = generation,
+                ["simulation"] = JObject.FromObject(geant4),
+                ["display"] = display.GetType().FullName,
+                ["reconstruction"] = JObject.Parse(JsonUtility.ToJson(display)),
+            };
+        }
+
+        // The parts of a setup in use that differ from its file, each with the settings it holds that the file does not
+        // (added since the file was saved, or renamed): what a failure says.
+        private static string ChangedParts(JObject saved, JObject now, Func<JObject, JObject, bool> differs)
+        {
+            var said = new List<string>();
+            foreach (string part in Parts)
+            {
+                if (!(saved[part] is JObject file) || !(now[part] is JObject inUse)) continue;
+                if (!differs(new JObject { [part] = file.DeepClone() }, new JObject { [part] = inUse.DeepClone() })) continue;
+                string[] added = inUse.Properties().Where(setting => file[setting.Name] == null)
+                    .Select(setting => setting.Name + " " + setting.Value.ToString(Newtonsoft.Json.Formatting.None)).ToArray();
+                said.Add(part + (added.Length > 0 ? " (not in the file: " + string.Join(", ", added) + ")" : string.Empty));
+            }
+            return said.Count > 0 ? string.Join("; ", said) : "its experiment, display or format";
         }
 
         [Test]
@@ -487,6 +544,31 @@ namespace EIC.Tests
             Assert.That(EICEventDisplay.FailureSaid(reconstruct, 1, "reading geometry from epic.xml\n[ERROR] a collection was not found"), Is.Null,
                 "a line that does not name the description: nothing more to say");
             Assert.That(EICEventDisplay.FailureSaid(null, 2, null), Is.Null);
+        }
+
+        [Test]
+        public void TheEICNamesWhereRunInIsAsThePackageDoes()
+        {
+            // Run in and Set up are behind the Experiment section's Expand row: the EIC's texts name that place as the package's
+            // own do, so that a status saying both names it one way
+            string where = "(" + PipelineRunner.PipelineWhere + ")";
+            IReadOnlyList<PipelineStep> steps = EICEventDisplay.StepsOf(string.Empty, false, false);
+            Assert.That(EICEventDisplay.FailureSaid(steps[0], 1, "ModuleNotFoundError: No module named 'ROOT'"), Does.Contain("Set up " + where));
+            // a program not found: the status is the package's own text, which names the place, then the EIC's, which says
+            // whose the programs are without naming it again (as the runner joins them)
+            const string notFound = "bash: line 1: eicrecon: command not found";
+            string said = PipelineRunner.NotFoundSaid(notFound, steps[2].Program, null) + " " + EICEventDisplay.FailureSaid(steps[2], 127, notFound);
+            Assert.That(said.Split(new[] { where }, StringSplitOptions.None).Length - 1, Is.EqualTo(1), said);
+            Assert.That(said, Does.Contain("Run in's menu offers the local eic-shell image"));
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                Assert.That(display.CommandNote, Does.Contain("Run in " + where), "its note on its programs names Run in's place as the package does");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
         }
 
         [Test]
