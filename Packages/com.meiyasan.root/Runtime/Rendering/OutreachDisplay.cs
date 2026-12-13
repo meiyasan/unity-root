@@ -117,8 +117,8 @@ namespace RootView.Rendering
     /// <summary>
     /// The detector shown as experiments show their events to the public: on black, the detector
     /// as tinted glass, tracks in one bright colour, hits as green points, calorimeter energy as
-    /// blue towers, jets as orange cones, a light where the collision happens — and a caption with
-    /// the experiment's logo and what the event is (process, run and event, when, from which file).
+    /// blue towers, jets as orange cones, a light where the collision happens — and a caption saying
+    /// what the event is (process, run and event, when, from which file), the experiment's logo under it.
     /// What is drawn is what the user's own filter shows, the stage highlighted in its colours
     /// (<see cref="StageColours.Highlight"/>).
     ///
@@ -802,7 +802,7 @@ namespace RootView.Rendering
             return counted = held;
         }
 
-        /// <summary>Draws the logo and the caption in a corner of an area of the screen (IMGUI, points).</summary>
+        /// <summary>Draws the caption in a corner of an area of the screen, the logo under its lines (IMGUI, points).</summary>
         public static void DrawCaption(Rect area, float scale, OutreachLook look)
         {
             if (titleStyle == null)
@@ -845,11 +845,6 @@ namespace RootView.Rendering
             float x = right ? area.xMax - margin - width : area.x + margin;
             float y = bottom ? area.yMax - margin - height : area.y + margin;
 
-            if (picture != null)
-            {
-                GUI.DrawTexture(new Rect(right ? x + width - logoWidth : x, y, logoWidth, logoHeight), picture, ScaleMode.ScaleToFit, true);
-                y += logoHeight + 2f * gap;
-            }
             Color before = GUI.color;
             foreach (var row in rows)
             {
@@ -864,6 +859,12 @@ namespace RootView.Rendering
                 y += rowHeight;
             }
             GUI.color = before;
+            // The logo last, under the lines: the title and what the event is are read first.
+            if (picture != null)
+            {
+                if (rows.Count > 0) y += 2f * gap;
+                GUI.DrawTexture(new Rect(right ? x + width - logoWidth : x, y, logoWidth, logoHeight), picture, ScaleMode.ScaleToFit, true);
+            }
         }
 
         // Of the collisions' line's height: the room before each colour, its square, and the room between the square and its name.
