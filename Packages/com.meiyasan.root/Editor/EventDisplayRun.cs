@@ -53,8 +53,9 @@ namespace RootView.EditorTools
         static EventDisplayRun()
         {
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
-            // the plans take Run in and Set up as the user keeps them on this computer, and ask the runner what runs
-            Pipeline.RunnerOf = PipelineRunner.UsersRunner;
+            // the plans take Run in and Set up as the user keeps them on this computer (an empty Set up, the tools' set-up),
+            // and ask the runner what runs
+            Pipeline.RunnerOf = PipelineRunner.StepsRunner;
             Pipeline.RunningNow = PipelineRunner.IsRunning;
             EditorApplication.update += Poll;
             // A reload forgets the run: the program is not left going on with nobody waiting for it, and its record says so, and why.

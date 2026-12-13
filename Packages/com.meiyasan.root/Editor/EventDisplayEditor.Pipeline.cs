@@ -29,7 +29,7 @@ namespace RootView.EditorTools
 
         private const string PipelineSaid = "The experiment's steps, in order: each a line of its own, run one after another (each the next once the one before ended well), in your login shell or through Run in. Each step's record and log are kept beside the files it makes.";
         private const string RunInSaid = "Each step's line runs in this. Kept for you on this computer, never in a setup. RootView never starts a container by itself: one runs only when you choose this line.";
-        private const string SetUpSaid = "Lines run before each step's line, in the same shell: under set -e, the step's own line under set +e. Kept for you on this computer, never in a setup.";
+        private const string SetUpSaid = "Lines run before each step's line, in the same shell: under set -e, the step's own line under set +e. Kept for you on this computer, never in a setup. Empty: the lines RootView finds its tools after (\"toolsSetUp\" in UserSettings/RootView.json), if any.";
         private const string UsedBySaid = "The steps whose lines use the variable, and the step that makes it.";
 
         // ---- the plans ---------------------------------------------------------------------------------
@@ -545,7 +545,9 @@ namespace RootView.EditorTools
                     GUI.SetNextControlName(SetUpControl);
                     string shown = setUpTyped ?? setUp;
                     string typed = EditorGUILayout.TextArea(shown, PanelStyle.CodeField, GUILayout.MinWidth(0));
-                    Placeholder(GUILayoutUtility.GetLastRect(), shown, SetUpControl, "None: lines to run before each step's line");
+                    string tools = PipelineRunner.ToolsSetUp(experiment);
+                    Placeholder(GUILayoutUtility.GetLastRect(), shown, SetUpControl,
+                        tools.Length > 0 ? "None: toolsSetUp's, " + tools.Replace("\n", "; ") : "None: lines to run before each step's line");
                     // kept once the field is left, never on each key
                     if (GUI.GetNameOfFocusedControl() == SetUpControl)
                     {

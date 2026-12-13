@@ -112,19 +112,44 @@ namespace RootView.EditorTools
             set => Pipeline.RunnerOf = value;
         }
 
-        private static readonly Dictionary<string, (string RunIn, string SetUp, long At)> runners = new Dictionary<string, (string, string, long)>();
+        private static readonly Dictionary<string, (string RunIn, string SetUp, string Tools, long At)> runners = new Dictionary<string, (string, string, string, long)>();
 
         /// <summary>Run in and Set up as the user keeps them for an experiment on this computer (<see cref="Toolchain.Runner"/>), read again at most once a second.</summary>
         public static (string RunIn, string SetUp) UsersRunner(string experiment)
         {
+            (string RunIn, string SetUp, string Tools) kept = Kept(experiment);
+            return (kept.RunIn, kept.SetUp);
+        }
+
+        /// <summary>
+        /// Run in and Set up as an experiment's steps run with them (<see cref="Pipeline.RunnerOf"/>): the user's
+        /// (<see cref="UsersRunner"/>), an empty Set up standing for the lines RootView finds its tools after ("toolsSetUp" in
+        /// the user's settings: an environment's setup.sh), written once for both.
+        /// </summary>
+        public static (string RunIn, string SetUp) StepsRunner(string experiment)
+        {
+            (string RunIn, string SetUp, string Tools) kept = Kept(experiment);
+            return (kept.RunIn, StepsSetUp(kept.SetUp, kept.Tools));
+        }
+
+        /// <summary>The Set up a step runs after: the experiment's own, or, when it has none, <paramref name="tools"/> (the tools' set-up).</summary>
+        public static string StepsSetUp(string own, string tools) =>
+            !string.IsNullOrWhiteSpace(own) ? own : tools?.Trim() ?? string.Empty;
+
+        /// <summary>The lines RootView finds its tools after ("toolsSetUp"), which an experiment's steps run after when its Set up is empty.</summary>
+        public static string ToolsSetUp(string experiment) => Kept(experiment).Tools;
+
+        private static (string RunIn, string SetUp, string Tools) Kept(string experiment)
+        {
             string key = experiment ?? string.Empty;
             long now = Stopwatch.GetTimestamp();
             lock (runners)
-                if (runners.TryGetValue(key, out (string RunIn, string SetUp, long At) kept) && now - kept.At < Stopwatch.Frequency)
-                    return (kept.RunIn, kept.SetUp);
-            ToolchainSettings.SavedRunner saved = Toolchain.Runner(key);
-            (string RunIn, string SetUp) found = (saved.RunIn ?? string.Empty, saved.SetUp ?? string.Empty);
-            lock (runners) runners[key] = (found.RunIn, found.SetUp, now);
+                if (runners.TryGetValue(key, out (string RunIn, string SetUp, string Tools, long At) kept) && now - kept.At < Stopwatch.Frequency)
+                    return (kept.RunIn, kept.SetUp, kept.Tools);
+            ToolchainSettings settings = ToolchainSettings.Load();
+            ToolchainSettings.SavedRunner saved = settings.RunnerOf(key);
+            (string RunIn, string SetUp, string Tools) found = (saved.RunIn ?? string.Empty, saved.SetUp ?? string.Empty, settings.ToolsSetUp?.Trim() ?? string.Empty);
+            lock (runners) runners[key] = (found.RunIn, found.SetUp, found.Tools, now);
             return found;
         }
 

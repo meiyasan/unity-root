@@ -199,6 +199,20 @@ echo ""$name ran in $PWD""
             return chain;
         }
 
+        /// <summary>
+        /// An experiment's Set up left empty, its steps run after the lines RootView finds its tools after ("toolsSetUp"):
+        /// an environment's setup.sh is written once. An own Set up is the one run; neither, nothing.
+        /// </summary>
+        [Test]
+        public void AnEmptySetUpIsTheToolsSetUp()
+        {
+            const string tools = "source \"${EIC_SHELL:-$HOME/Software/eic-shell}/setup.sh\"";
+            Assert.That(PipelineRunner.StepsSetUp(string.Empty, tools), Is.EqualTo(tools));
+            Assert.That(PipelineRunner.StepsSetUp(" \n ", "  " + tools + "\n"), Is.EqualTo(tools), "white space is empty; the tools' lines trimmed");
+            Assert.That(PipelineRunner.StepsSetUp("export A=1", tools), Is.EqualTo("export A=1"), "the experiment's own wins");
+            Assert.That(PipelineRunner.StepsSetUp(string.Empty, null), Is.Empty);
+        }
+
         [Test]
         public void TheStepsRunInOrderAndStopAtAFailure()
         {
