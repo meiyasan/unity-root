@@ -63,5 +63,46 @@ namespace RootView.Tests
                 Cursor.visible = visibleBefore;
             }
         }
+        /// <summary>
+        /// The Orbit camera's wheel brings it nearer toward what the pointer is on, not toward the collision: the point
+        /// under the pointer stays under it, and the camera turns round it after. The pointer at the middle of the picture
+        /// zooms as before; outside the picture, too.
+        /// </summary>
+        [Test]
+        public void TheWheelZoomsTowardWhatThePointerIsOn()
+        {
+            var holder = new GameObject("test camera") { hideFlags = HideFlags.HideAndDontSave };
+            var picture = new RenderTexture(400, 200, 16);
+            try
+            {
+                Camera camera = holder.AddComponent<Camera>();
+                camera.targetTexture = picture;
+                camera.fieldOfView = 60f;
+                Vector3 centre = new Vector3(1f, 2f, 3f);
+                Quaternion look = Quaternion.Euler(18f, 40f, 0f);
+                const float distance = 10f;
+                holder.transform.SetPositionAndRotation(centre - look * Vector3.forward * distance, look);
+
+                var pointer = new Vector2(320f, 60f);
+                Ray ray = camera.ScreenPointToRay(pointer);
+                Vector3 eye = holder.transform.position; // the ray's own origin is on the near plane
+                Vector3 under = eye + ray.direction * (distance / Vector3.Dot(ray.direction, look * Vector3.forward));
+                Vector3 offset = OutreachCamera.ZoomedOffset(centre, Vector3.zero, look, distance, 0.5f, camera, pointer);
+                Assert.That(offset.magnitude, Is.GreaterThan(0.1f), "the pivot moved toward the pointer");
+                holder.transform.SetPositionAndRotation(centre + offset - look * Vector3.forward * distance * 0.5f, look);
+                Vector3 seen = camera.WorldToScreenPoint(under);
+                Assert.That(Vector2.Distance(seen, pointer), Is.LessThan(0.01f), "what was under the pointer still is");
+                Assert.That(Vector3.Distance(holder.transform.position, under), Is.EqualTo(Vector3.Distance(eye, under) * 0.5f).Within(1e-3f), "half as far from it");
+
+                holder.transform.SetPositionAndRotation(centre - look * Vector3.forward * distance, look);
+                Assert.That(OutreachCamera.ZoomedOffset(centre, Vector3.zero, look, distance, 0.5f, camera, new Vector2(200f, 100f)).magnitude, Is.LessThan(1e-3f), "the middle: toward the collision");
+                Assert.That(OutreachCamera.ZoomedOffset(centre, Vector3.one, look, distance, 0.5f, camera, new Vector2(-5f, 50f)), Is.EqualTo(Vector3.one), "outside the picture: unchanged");
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+                Object.DestroyImmediate(picture);
+            }
+        }
     }
 }

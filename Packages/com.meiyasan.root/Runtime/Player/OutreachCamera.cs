@@ -6,7 +6,8 @@ namespace RootView.Player
 {
     /// <summary>
     /// The camera turned round the collision in play (<see cref="PlayControls.CameraMode.Orbit"/>): a drag
-    /// in the picture turns it, the wheel brings it nearer or further, and a click still picks a part. In
+    /// in the picture turns it, the wheel brings it nearer or further toward what the pointer is on (the point under
+    /// the pointer stays under it, and the camera then turns round it), and a click still picks a part. In
     /// attract mode (<see cref="PlayControls.CameraMode.Attract"/>) it turns by itself while the events
     /// follow one another; a drag, the wheel or a key of the walk ends attract mode. Walking the figure
     /// (<see cref="PlayControls.CameraMode.Walk"/>), it leaves the camera to the figure.
@@ -35,6 +36,9 @@ namespace RootView.Player
         [System.NonSerialized] public bool AddedInPlay;
 
         private float azimuth = 40f, elevation = float.NaN, distance;
+        // Where the camera turns round, from the collision: moved by the wheel toward the pointer; none at Home and in
+        // attract mode, which turn round the collision.
+        private Vector3 offset;
         private bool switched, started, dragging, pressedHere;
 
         /// <summary>The look was switched on by an outreach scene's camera (the editor keeps it, and puts its icons away, as for a switch by hand).</summary>
@@ -68,7 +72,11 @@ namespace RootView.Player
         private PlayControls.CameraMode lastMode = PlayControls.CameraMode.Orbit; // (begun in Orbit: from the fitting distance, not the camera's place)
 
         /// <summary>Back to the view it began with: the collision from the fitting distance (the bar's view button, H).</summary>
-        public void Home() => elevation = float.NaN;
+        public void Home()
+        {
+            elevation = float.NaN;
+            offset = Vector3.zero;
+        }
 
         private static DetectorRenderer Detector
         {
@@ -152,16 +160,50 @@ namespace RootView.Player
                 azimuth = Mathf.Repeat(azimuth + input.PointerDelta.x * DragSpeed, 360f);
                 elevation = Mathf.Clamp(elevation - input.PointerDelta.y * DragSpeed, -85f, 85f);
             }
-            if (zoom) distance = input.Zoomed(distance, 0.3f, 400f);
-            if (PlayControls.Camera == PlayControls.CameraMode.Attract)
-                azimuth = Mathf.Repeat(azimuth + DegreesPerSecond * Time.unscaledDeltaTime, 360f);
             Quaternion look = Quaternion.Euler(elevation, azimuth, 0f);
-            transform.SetPositionAndRotation(centre - look * Vector3.forward * distance, look);
+            if (zoom)
+            {
+                float zoomed = input.Zoomed(distance, 0.3f, 400f);
+                offset = ZoomedOffset(centre, offset, look, distance, zoomed / distance, GetComponent<Camera>(), input.Pointer);
+                distance = zoomed;
+            }
+            if (PlayControls.Camera == PlayControls.CameraMode.Attract)
+            {
+                azimuth = Mathf.Repeat(azimuth + DegreesPerSecond * Time.unscaledDeltaTime, 360f);
+                offset = Vector3.zero; // attract mode turns round the collision
+                look = Quaternion.Euler(elevation, azimuth, 0f);
+            }
+            transform.SetPositionAndRotation(centre + offset - look * Vector3.forward * distance, look);
+        }
+
+        /// <summary>
+        /// Where the camera turns round, from <paramref name="centre"/>, after the wheel brings it <paramref name="factor"/>
+        /// times as far (below 1: nearer) toward what is under <paramref name="pointer"/> (screen pixels): the point the
+        /// pointer's ray reaches at the depth of where it turned round, which stays under the pointer as the camera moves
+        /// along that ray. The pointer outside the picture, or no camera: toward where it turned round, as before.
+        /// </summary>
+        public static Vector3 ZoomedOffset(Vector3 centre, Vector3 offset, Quaternion look, float distance, float factor, Camera camera, Vector2 pointer)
+        {
+            if (camera == null || factor <= 0f || Mathf.Approximately(factor, 1f)) return offset;
+            Rect picture = camera.pixelRect;
+            if (!picture.Contains(pointer)) return offset;
+            Vector3 forward = look * Vector3.forward;
+            Vector3 pivot = centre + offset;
+            Vector3 eye = pivot - forward * distance;
+            // the camera is where it is drawn from this frame: its ray, from the place it is about to be set to
+            Ray ray = camera.ScreenPointToRay(pointer);
+            Vector3 direction = Quaternion.Inverse(camera.transform.rotation) * ray.direction;
+            direction = look * direction;
+            float along = Vector3.Dot(direction, forward);
+            if (along < 1e-3f) return offset;
+            Vector3 aimed = eye + direction * (distance / along); // on the plane through the pivot, facing the camera
+            return aimed + (pivot - aimed) * factor - centre;
         }
 
         // Turning round the collision from where the camera stands now.
         private void TakeOver(Vector3 centre, DetectorRenderer detector)
         {
+            offset = Vector3.zero;
             Vector3 from = transform.position - centre;
             float d = from.magnitude;
             if (d < 0.05f) { elevation = Elevation; distance = Fitting(detector); return; }
