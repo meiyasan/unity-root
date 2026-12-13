@@ -148,6 +148,23 @@ namespace RootView.Tests
         // ---- hits ----
 
         [Test]
+        public void AParticleAndWhatItMadeAreOneWhenATrackOrAHitIsJudged()
+        {
+            var b = new EventBuilder();
+            int pion = b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Id = 0, Pdg = -211, Charge = -1, Status = ParticleStatus.Primary, Parent = -1 });
+            int delta = b.Add(new Particle { Stage = Stage.Simulation, Collection = "MCParticles", Id = 1, Pdg = 11, Charge = -1, Status = ParticleStatus.Secondary, Parent = pion });
+            int ofDelta = b.Add(new Particle { Stage = Stage.Simulation, Collection = "MCParticles", Id = 2, Pdg = 22, Charge = 0, Status = ParticleStatus.Secondary, Parent = delta });
+            int other = b.Add(new Particle { Stage = Stage.Generator, Collection = "MCParticles", Id = 3, Pdg = 211, Charge = 1, Status = ParticleStatus.Primary, Parent = -1 });
+            ParticleTable particles = b.Build().Particles;
+            Assert.AreEqual(1, RecoQuality.Families(new HashSet<int> { pion, delta }, particles), "a delta electron the pion knocked out: the pion's track");
+            Assert.AreEqual(1, RecoQuality.Families(new HashSet<int> { pion, ofDelta }, particles), "what its delta made, too");
+            Assert.AreEqual(2, RecoQuality.Families(new HashSet<int> { pion, other }, particles), "two pions: ambiguous");
+            Assert.AreEqual(2, RecoQuality.Families(new HashSet<int> { delta, other }, particles));
+            Assert.AreEqual(2, RecoQuality.Families(new HashSet<int> { pion, delta, other }, particles));
+            Assert.AreEqual(1, RecoQuality.Families(new HashSet<int> { -1, -1 }, particles));
+        }
+
+        [Test]
         public void AHitIsOfTheCollisionItsLinksWeightNamesAndOfNoneWhereTheFileSaysNone()
         {
             using (new Scene())

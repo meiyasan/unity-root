@@ -350,7 +350,7 @@ namespace RootView.Physics
                             seen.Add(hits.Particle[s]);
                             own |= !particles.IsBackground(hits.Particle[s]);
                         }
-                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : Families(seen, particles) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                         comparedIn.Add(hits.Collection[r]);
                         Keep(r, seen);
                         if (throughStep) StandFor(r, seen);
@@ -367,7 +367,7 @@ namespace RootView.Physics
                             seen.Add(hits.Particle[s]);
                             own |= !particles.IsBackground(hits.Particle[s]);
                         }
-                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : seen.Count <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                        q.hit[r] = seen.Count > 0 && !own ? Reconstructed.Background : Families(seen, particles) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                         comparedIn.Add(hits.Collection[r]);
                         Keep(r, seen);
                         continue;
@@ -402,7 +402,7 @@ namespace RootView.Physics
                     q.hit[r] = !anywhere ? (noiseIn != null && noiseIn(e.Collections[hits.Collection[r]]) ? Reconstructed.Noise : Reconstructed.Wrong)
                         : !near ? (ownFar ? Reconstructed.Ambiguous : Reconstructed.Background)
                         : !ownNear ? Reconstructed.Background
-                        : seen.Count + (unowned && seen.Count == 0 ? 1 : 0) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
+                        : Families(seen, particles) + (unowned && seen.Count == 0 ? 1 : 0) <= 1 ? Reconstructed.Good : Reconstructed.Ambiguous;
                     if (anywhere) comparedIn.Add(hits.Collection[r]);
                     if (near) Keep(r, seen);
                     else if (anywhere) Keep(r, seenFar);
@@ -449,7 +449,8 @@ namespace RootView.Physics
                 }
                 for (int t = 0; t < tracks.Count; t++)
                 {
-                    int n = of[t].Count;
+                    // a particle and what it made (a delta electron it knocked out, linked by a hit or two) are one: the track is its
+                    int n = Families(of[t], particles);
                     bool own = false;
                     foreach (int p in of[t]) own |= !particles.IsBackground(p);
                     q.track[t] = n > 0 && !own ? Reconstructed.Background : n == 1 ? Reconstructed.Good : n > 1 ? Reconstructed.Ambiguous
@@ -466,6 +467,30 @@ namespace RootView.Physics
                     if (!found[p] && particles.Charge[p] != 0 && left[p] >= HitsForATrack && !particles.IsBackground(p)) { q.particleMissed[p] = true; q.Missed++; }
             }
             return q;
+        }
+
+        /// <summary>
+        /// How many particles of a set are apart: one whose ancestors (its parent, its parent's…) include another of the set
+        /// counts with it, as what that one made — a delta electron a pion knocked out, sharing a hit of its track. A track or
+        /// a hit of a particle and of its own secondaries is that particle's, not ambiguous.
+        /// </summary>
+        public static int Families(HashSet<int> of, ParticleTable particles)
+        {
+            if (of.Count <= 1) return of.Count;
+            ReadOnlySpan<int> parent = particles.Parent;
+            int apart = 0;
+            foreach (int p in of)
+            {
+                bool madeByAnother = false;
+                int up = p >= 0 && p < parent.Length ? parent[p] : -1;
+                for (int steps = 0; up >= 0 && up < parent.Length && steps < 64; steps++)
+                {
+                    if (of.Contains(up)) { madeByAnother = true; break; }
+                    up = parent[up];
+                }
+                if (!madeByAnother) apart++;
+            }
+            return Math.Max(1, apart);
         }
     }
 }
