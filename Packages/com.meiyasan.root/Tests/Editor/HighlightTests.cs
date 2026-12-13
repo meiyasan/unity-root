@@ -1025,5 +1025,283 @@ namespace RootView.Tests
                 foreach (KeyValuePair<string, bool> one in drawn) Assert.IsTrue(one.Value, one.Key + " drawn again");
             }
         }
+
+        // ---- the categories' looks: Off, Grey or On (no engine) ----
+
+        // Each stage's look, generator, simulation, reconstruction.
+        private static (StageLook, StageLook, StageLook) Looks(EventFilter f) =>
+            (StageColours.LookOf(Stage.Generator, f), StageColours.LookOf(Stage.Simulation, f), StageColours.LookOf(Stage.Reconstruction, f));
+
+        private const StageLook Off = StageLook.Off, Grey = StageLook.Grey, On = StageLook.On;
+        private const int Gen = 1 << (int)Stage.Generator, Sim = 1 << (int)Stage.Simulation, Reco = 1 << (int)Stage.Reconstruction;
+
+        [Test]
+        public void EachCategoryIsOffGreyOrOnAndOneControlSetsBothModels()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                Assert.AreEqual((On, On, On), Looks(f), "nothing highlighted: every stage in its colours");
+
+                Assert.IsTrue(StageColours.SetLook(Stage.Generator, Grey, f, out bool changed));
+                Assert.IsFalse(changed, "greyed, still shown");
+                Assert.AreEqual((Grey, On, On), Looks(f));
+                Assert.AreEqual(Sim | Reco, StageColours.Lit, "the stages lit");
+                Assert.IsTrue(f.Generator);
+                Assert.IsFalse(StageColours.IsLit(Stage.Generator));
+
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, Off, f, out changed));
+                Assert.IsTrue(changed, "off: the filter leaves it out");
+                Assert.IsFalse(f.Simulation);
+                Assert.AreEqual((Grey, Off, On), Looks(f));
+
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, On, f, out changed));
+                Assert.IsTrue(changed && f.Simulation);
+                Assert.AreEqual((Grey, On, On), Looks(f));
+
+                Assert.IsTrue(StageColours.SetLook(Stage.Generator, On, f, out changed));
+                Assert.IsFalse(changed);
+                Assert.AreEqual(0, StageColours.Lit, "every stage in colour: nothing highlighted");
+                Assert.AreEqual((On, On, On), Looks(f));
+
+                // a look picked lets the background's highlight go
+                StageColours.HighlightBackground = true;
+                Assert.IsTrue(StageColours.SetLook(Stage.Reconstruction, On, f, out _));
+                Assert.IsFalse(StageColours.HighlightBackground);
+            }
+        }
+
+        [Test]
+        public void TheLastCategoryInColourCannotBeGreyed()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.AreEqual((Grey, Grey, On), Looks(f));
+                Assert.IsFalse(StageColours.CanSetLook(Stage.Reconstruction, Grey, f));
+                Assert.IsFalse(StageColours.SetLook(Stage.Reconstruction, Grey, f, out bool changed), "refused");
+                Assert.IsFalse(changed);
+                Assert.AreEqual(Reco, StageColours.Lit, "nothing changed");
+                Assert.AreEqual((Grey, Grey, On), Looks(f));
+                Assert.IsTrue(StageColours.CanSetLook(Stage.Generator, Grey, f) && StageColours.CanSetLook(Stage.Reconstruction, Off, f));
+
+                // another On first: then it can
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, On, f, out _));
+                Assert.IsTrue(StageColours.CanSetLook(Stage.Reconstruction, Grey, f));
+                Assert.IsTrue(StageColours.SetLook(Stage.Reconstruction, Grey, f, out _));
+                Assert.AreEqual((Grey, On, Grey), Looks(f));
+                Assert.AreEqual(Sim, StageColours.Lit);
+            }
+        }
+
+        [Test]
+        public void SwitchingOffTheLastInColourLightsTheLatestShown()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.IsTrue(StageColours.SetLook(Stage.Reconstruction, Off, f, out bool changed));
+                Assert.IsTrue(changed && !f.Reconstruction);
+                Assert.AreEqual((Grey, On, Off), Looks(f), "the simulation, the latest shown, in colour");
+
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, Off, f, out _));
+                Assert.AreEqual((On, Off, Off), Looks(f), "then the generator");
+                Assert.AreEqual(0, StageColours.Lit, "every stage shown in colour: nothing highlighted");
+            }
+        }
+
+        [Test]
+        public void ShowingACategoryWithNoneInColourLightsIt()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                f.Reconstruction = f.Simulation = false; // the filter's own switches: the generator shown, none in colour
+                Assert.AreEqual((Grey, Off, Off), Looks(f));
+                Assert.IsTrue(StageColours.CanSetLook(Stage.Simulation, Grey, f), "a stage off can be shown grey");
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, Grey, f, out bool changed));
+                Assert.IsTrue(changed);
+                Assert.AreEqual((Grey, On, Off), Looks(f), "shown grey with none in colour: in colour");
+
+                // every stage off, nothing highlighted: the first shown again is in colour
+                f.Generator = f.Simulation = f.Reconstruction = false;
+                StageColours.Highlight = null;
+                Assert.IsTrue(StageColours.SetLook(Stage.Generator, Grey, f, out _));
+                Assert.AreEqual((On, Off, Off), Looks(f));
+            }
+        }
+
+        [Test]
+        public void AllCategoriesOffDrawsNothing()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
+                    Assert.IsTrue(StageColours.SetLook(stage, Off, f, out bool changed) && changed, stage + " off");
+                Assert.AreEqual((Off, Off, Off), Looks(f));
+                Assert.AreEqual(0, f.StagesShown);
+                Event frame = Frame();
+                for (int i = 0; i < frame.Hits.Count; i++) Assert.IsFalse(f.PassesHit(frame, i), "hit " + i);
+                for (int i = 0; i < frame.Particles.Count; i++) Assert.IsFalse(f.PassesParticle(frame, i), "particle " + i);
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, On, f, out _));
+                Assert.AreEqual((Off, On, Off), Looks(f));
+            }
+        }
+
+        [Test]
+        public void EveryShownCategoryOnIsAllAndGreysNothing()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.IsTrue(StageColours.SetLook(Stage.Generator, On, f, out _));
+                Assert.AreEqual(Gen | Reco, StageColours.Lit);
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, On, f, out _));
+                Assert.AreEqual(0, StageColours.Lit);
+                Assert.IsFalse(StageColours.LitIn(Frame(simulated: true), f).Any, "nothing greyed");
+
+                // the simulation off, the two others in colour: all of what is shown, nothing greyed
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, Off, f, out _));
+                Assert.AreEqual(Reco, StageColours.Lit);
+                Assert.IsTrue(StageColours.SetLook(Stage.Generator, On, f, out _));
+                Assert.AreEqual(0, StageColours.Lit);
+                Assert.IsFalse(StageColours.LitIn(Frame(simulated: true), f).Any);
+                Assert.AreEqual((On, Off, On), Looks(f));
+            }
+        }
+
+        [Test]
+        public void AllInColourLeavesOffCategoriesOffAndLetsTheBackgroundGo()
+        {
+            using (new KeptSession())
+            {
+                EventFilter f = EventFilter.Current;
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, Off, f, out _));
+                StageColours.HighlightBackground = true;
+                StageColours.AllInColour();
+                Assert.AreEqual(0, StageColours.Lit);
+                Assert.IsFalse(StageColours.HighlightBackground, "the background's highlight let go");
+                Assert.IsFalse(f.Simulation, "what is drawn is not its business");
+                Assert.AreEqual((On, Off, On), Looks(f));
+            }
+        }
+
+        [Test]
+        public void TheBackgroundIsOffShownOrHighlighted()
+        {
+            using (new KeptSession())
+            {
+                StageColours.Highlight = Stage.Reconstruction;
+                Assert.AreEqual(BackgroundLook.Shown, StageColours.BackgroundLookNow);
+
+                StageColours.SetBackgroundLook(BackgroundLook.Highlight);
+                Assert.IsTrue(StageColours.HighlightBackground && StageColours.ShowBackground);
+                Assert.AreEqual(BackgroundLook.Highlight, StageColours.BackgroundLookNow);
+
+                StageColours.SetBackgroundLook(BackgroundLook.Off);
+                Assert.IsFalse(StageColours.HighlightBackground || StageColours.ShowBackground);
+                Assert.AreEqual(BackgroundLook.Off, StageColours.BackgroundLookNow);
+                Assert.AreEqual(Reco, StageColours.Lit, "the stages lit as they were");
+
+                StageColours.SetBackgroundLook(BackgroundLook.Highlight);
+                Assert.AreEqual(BackgroundLook.Highlight, StageColours.BackgroundLookNow, "highlighted: drawn too");
+                StageColours.SetBackgroundLook(BackgroundLook.Shown);
+                Assert.IsFalse(StageColours.HighlightBackground);
+                Assert.AreEqual(BackgroundLook.Shown, StageColours.BackgroundLookNow);
+                Assert.AreEqual(Reco, StageColours.Lit);
+
+                // a category's look lets the highlight go, the background still shown
+                StageColours.SetBackgroundLook(BackgroundLook.Highlight);
+                Assert.IsTrue(StageColours.SetLook(Stage.Simulation, On, EventFilter.Current, out _));
+                Assert.AreEqual(BackgroundLook.Shown, StageColours.BackgroundLookNow);
+            }
+        }
+
+        [Test]
+        public void HidingTheGnnsRejectedHitsLeavesThemOutOfHitsTowersAndCounts()
+        {
+            using (var shown = new Shown())
+            {
+                shown.Display();
+                OutreachLayer towers = shown.Host.GetComponent<OutreachLayer>();
+                EventFilter f = EventFilter.Current;
+                Event frame = Frame(), simulated = Geant4();
+                // the frame with a simulation to hold its reconstruction against: what the legend counts
+                Event compared = EventMerge.Combine(frame, simulated, frame.Header);
+                int rejected = 0;
+                for (int i = 0; i < compared.Hits.Count; i++)
+                    if (compared.Hits.Stage[i] == Stage.Reconstruction && Verdict.Of(compared).SlotOf(compared, i) == 0) rejected++;
+                Assert.That(rejected, Is.GreaterThan(0));
+                LegendCounts before = LegendCounts.Of(compared, f);
+                (int counted, int leftOut) = ReconstructedCounted(before);
+                Assert.That(counted, Is.GreaterThan(0), "the reconstructed hits counted");
+                EventQueue.Push(frame);
+                CollectionAssert.Contains(TowersBySlot(towers).Keys, 0, "the calorimeter's rejected hit has its tower");
+
+                f.HideGnnRejected = true;
+                EventFilter.NotifyChanged();
+                Assert.IsFalse(f.IsOpenFor(frame) || f.IsOpenFor(simulated), "something is left out");
+                for (int i = 0; i < frame.Hits.Count; i++)
+                    Assert.AreEqual(Slots[i] != 0, f.PassesHit(frame, i), "hit " + i + " of slot " + Slots[i] + ": rejected left out, not scored kept");
+                for (int i = 0; i < simulated.Hits.Count; i++) Assert.IsTrue(f.PassesHit(simulated, i), "a simulated hit, of no segmentation");
+                CollectionAssert.AreEquivalent(new[] { -1, 1, 2, 3 }, TowersBySlot(towers).Keys, "the rejected hit's tower gone");
+
+                // the legend counted again: the rejected hits left out of what it counts
+                LegendCounts after = LegendCounts.Of(compared, f);
+                Assert.AreNotSame(before, after, "counted again");
+                Assert.AreEqual((counted - rejected, leftOut + rejected), ReconstructedCounted(after), "the rejected hits left out");
+
+                // kept with the filter
+                var again = JsonUtility.FromJson<EventFilter>(JsonUtility.ToJson(f));
+                Assert.IsTrue(again.HideGnnRejected);
+
+                // Show all lets the switch go, and Back sets it again (the filter as it was)
+                const BindingFlags HiddenStatic = BindingFlags.NonPublic | BindingFlags.Static;
+                FieldInfo backCopy = typeof(EventsWindow).GetField("beforeShowAll", HiddenStatic);
+                object backBefore = backCopy.GetValue(null);
+                try
+                {
+                    int rejectedHit = Array.IndexOf(Slots, 0);
+                    Assert.IsTrue((bool)typeof(EventsWindow).GetProperty("SomethingLeftOut", HiddenStatic).GetValue(null), "something is left out: Show all is offered");
+                    typeof(EventsWindow).GetMethod("ShowEverything", HiddenStatic).Invoke(null, null);
+                    Assert.IsFalse(EventFilter.Current.HideGnnRejected, "Show all shows the rejected hits");
+                    Assert.IsTrue(EventFilter.Current.PassesHit(frame, rejectedHit));
+                    typeof(EventsWindow).GetMethod("Back", HiddenStatic).Invoke(null, null);
+                    Assert.IsTrue(EventFilter.Current.HideGnnRejected, "Back leaves them out again");
+                    Assert.IsFalse(EventFilter.Current.PassesHit(frame, rejectedHit));
+                }
+                finally
+                {
+                    backCopy.SetValue(null, backBefore);
+                }
+                f = EventFilter.Current; // Back's own filter, as it was
+
+                f.HideGnnRejected = false;
+                EventFilter.NotifyChanged();
+                for (int i = 0; i < frame.Hits.Count; i++) Assert.IsTrue(f.PassesHit(frame, i), "hit " + i + " back");
+                CollectionAssert.Contains(TowersBySlot(towers).Keys, 0);
+                Assert.AreEqual((counted, leftOut), ReconstructedCounted(LegendCounts.Of(compared, f)), "counted back");
+            }
+        }
+
+        // The reconstructed hits a legend counts, of every quality, and those the filter leaves out.
+        private static (int Counted, int LeftOut) ReconstructedCounted(LegendCounts counts)
+        {
+            int counted = 0, leftOut = 0;
+            foreach (Reconstructed q in Enum.GetValues(typeof(Reconstructed)))
+            {
+                counted += counts.Hits(q);
+                leftOut += counts.LeftOut(q);
+            }
+            return (counted, leftOut);
+        }
     }
 }

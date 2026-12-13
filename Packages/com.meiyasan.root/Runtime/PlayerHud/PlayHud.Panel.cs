@@ -223,10 +223,6 @@ namespace RootView.Player.Hud
         [Hud("Hits", Section = "Events"), Tooltip("The detector's hits drawn")]
         private bool Hits { get => EventDrawing.ShowHits; set => EventDrawing.ShowHits = value; }
 
-        // what was merged into the event from other sources: the same switch as the editor's legend chip and Show > Background
-        [Hud("Background", Section = "Events"), Tooltip(ShowBackgroundTip + ". For an event that holds known background")]
-        private bool ShowBackground { get => StageColours.ShowBackground; set => StageColours.ShowBackground = value; }
-
         [Hud("Charge +", Section = "Events"), Tooltip("Positive particles shown")]
         private bool Positive { get => EventFilter.Current.Positive; set { EventFilter.Current.Positive = value; EventFilter.NotifyChanged(); } }
 
@@ -236,48 +232,21 @@ namespace RootView.Player.Hud
         [Hud("Neutral", Section = "Events"), Tooltip("Neutral particles shown")]
         private bool Neutral { get => EventFilter.Current.Neutral; set { EventFilter.Current.Neutral = value; EventFilter.NotifyChanged(); } }
 
-        [Hud("Generator", Section = "Events"), Tooltip("The generator's particles shown")]
-        private bool Generator { get => EventFilter.Current.Generator; set { EventFilter.Current.Generator = value; EventFilter.NotifyChanged(); } }
+        // The three categories, each off (left out), grey (under the others) or on (in its colours), as the editor's Player
+        // sets them: the filter and the highlight in one (StageColours.LookOf); the last one in colour cannot be greyed.
+        [Hud("Generated", Section = "Events"), Tooltip("What the generator made. Off: left out. Grey: grey and faint under what is in colour. On: in its colours. " + StageColours.LastInColourTip)]
+        private StageLook GeneratedLook { get => StageColours.LookOf(Stage.Generator); set => PlayControls.SetLook(Stage.Generator, value); }
 
-        [Hud("Simulation", Section = "Events"), Tooltip("The simulation's particles and hits shown")]
-        private bool Simulation { get => EventFilter.Current.Simulation; set { EventFilter.Current.Simulation = value; EventFilter.NotifyChanged(); } }
+        [Hud("Simulated", Section = "Events"), Tooltip("What the simulation made of it: its particles and hits. Off: left out. Grey: grey and faint under what is in colour. On: in its colours. " + StageColours.LastInColourTip)]
+        private StageLook SimulatedLook { get => StageColours.LookOf(Stage.Simulation); set => PlayControls.SetLook(Stage.Simulation, value); }
 
-        [Hud("Reconstruction", Section = "Events"), Tooltip("The reconstruction's tracks and clusters shown")]
-        private bool Reconstruction { get => EventFilter.Current.Reconstruction; set { EventFilter.Current.Reconstruction = value; EventFilter.NotifyChanged(); } }
+        [Hud("Reconstructed", Section = "Events"), Tooltip("What the reconstruction made of the detector's hits: its hits, tracks and clusters. Off: left out. Grey: grey and faint under what is in colour. On: in its colours. " + StageColours.LastInColourTip)]
+        private StageLook ReconstructedLook { get => StageColours.LookOf(Stage.Reconstruction); set => PlayControls.SetLook(Stage.Reconstruction, value); }
 
-        /// <summary>
-        /// The stage highlighted, as the Highlight row offers it, or the background (in an event that holds some); None:
-        /// every stage in its own colours.
-        /// </summary>
-        public enum Highlighted { Generated, Simulation, Reconstruction, Background, None }
-
-        [Hud("Highlight", Section = "Events"), Tooltip("The stage drawn in its colours, the other stages shown grey and faint under it; picked, it is shown if it was not. A stage the event does not hold gives way to the latest one it holds. Background: what was merged into the event from other sources in its colour, everything else grey and faint (for an event that holds known background). None: every stage in its own colours")]
-        private Highlighted Highlight
-        {
-            get => StageColours.HighlightBackground ? Highlighted.Background : StageColours.Highlight.HasValue ? (Highlighted)(int)StageColours.Highlight.Value : Highlighted.None;
-            set
-            {
-                // the background: no stage then, and the background drawn if it was not (StageColours.HighlightBackground)
-                if (value == Highlighted.Background)
-                {
-                    StageColours.HighlightBackground = true;
-                    return;
-                }
-                Stage? stage = value == Highlighted.None ? (Stage?)null : (Stage)(int)value;
-                // a stage picked that the filter hides is shown, as the editor's Highlight does: else the pick falls back unseen
-                if (stage.HasValue && !EventFilter.Current.Passes(stage.Value))
-                {
-                    EventFilter.Current.Show(stage.Value);
-                    EventFilter.NotifyChanged();
-                }
-                StageColours.Highlight = stage;
-            }
-        }
-
-        /// <summary>What the colours of a reconstruction's segmentation into collisions show, as the Segmentation row offers it.</summary>
+        /// <summary>What the colours of a reconstruction's segmentation into collisions show, as the Reconstructed row's colours offer it.</summary>
         public enum SegmentationShown { Off, Collisions, [InspectorName("Right / wrong")] RightOrWrong, [InspectorName("Kept / dropped")] KeptOrDropped }
 
-        [Hud("Segmentation", Section = "Events"), Tooltip("What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while the reconstruction is highlighted or nothing is. Off: its stage's own colours. Collisions: each hit in the colour of the collision it was put in, what was rejected grey. Right / wrong: whether each was put in the right collision, held against the truth (where the event holds one): right green, shared orange, wrong red, noise rejected rightly grey. Kept / dropped: what the segmentation kept and what it dropped")]
+        [Hud("  colours", Section = "Events"), Tooltip("What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while Reconstructed is On. Off: its stage's own colours. Collisions: each hit in the colour of the collision it was put in, what was rejected grey. Right / wrong: whether each was put in the right collision, held against the truth (where the event holds one): right green, shared orange, wrong red, noise rejected rightly grey. Kept / dropped: what the segmentation kept and what it dropped")]
         private SegmentationShown Segmentation
         {
             get => !StageColours.SegmentationOn ? SegmentationShown.Off : (SegmentationShown)((int)StageColours.Segmentation + 1);
@@ -287,6 +256,21 @@ namespace RootView.Player.Hud
                 if (value != SegmentationShown.Off) StageColours.Segmentation = (SegmentationColouring)((int)value - 1);
             }
         }
+
+        // what was merged into the event from other sources: the same switches as the editor's Background row
+        [Hud("Background", Section = "Events"), Tooltip("Off: left out. Shown: " + ShowBackgroundTip + ". Highlight: " + HighlightBackgroundTip + " For an event that holds known background.")]
+        private BackgroundLook BackgroundShown { get => StageColours.BackgroundLookNow; set => StageColours.SetBackgroundLook(value); }
+
+        // ---- the Filtering: a time frame's candidates laid over one another, what the classifier and the GNN rejected
+
+        [Hud("Frame overlay", Section = "Events"), Tooltip(PlayControls.FrameOverlayTip)]
+        private bool FrameOverlayOn { get => FrameOverlay.On; set => FrameOverlay.On = value; }
+
+        [Hud("  hide rejected", Section = "Events"), Tooltip(PlayControls.HideRejectedTip)]
+        private bool HideRejected { get => PlayControls.HideRejected; set => PlayControls.HideRejected = value; }
+
+        [Hud("  hide GNN noise", Section = "Events"), Tooltip(PlayControls.HideGnnNoiseTip)]
+        private bool HideGnnNoise { get => PlayControls.HideGnnNoise; set => PlayControls.HideGnnNoise = value; }
 
         [Hud("p above", Section = "Events", Min = 0f, Max = 1f), Tooltip("Particles of less momentum are left out")]
         private float MomentumAbove
@@ -436,6 +420,8 @@ namespace RootView.Player.Hud
         private VisualElement picked, particles, collections, geometry, plots;
         private Label fieldNote, outreachNote, eventsNote;
         private HudSwitches along, grid, views;
+        private HudSwitches candidates, collisionsLit;
+        private Label candidateNote, collisionNote;
 
         private void Build()
         {
@@ -496,7 +482,18 @@ namespace RootView.Player.Hud
             Title("Events");
             eventsNote = Note("");
             Rows("Events", "AtTheEnd", "HoldAtTheEnd", "KeepTime");
-            Rows("Events", "SlowDown", "Tracks", "Hits", "ShowBackground", "Positive", "Negative", "Neutral", "Generator", "Simulation", "Reconstruction", "Highlight", "Segmentation", "MomentumAbove");
+            Rows("Events", "SlowDown", "Tracks", "Hits", "Positive", "Negative", "Neutral", "GeneratedLook", "SimulatedLook", "ReconstructedLook", "Segmentation", "BackgroundShown", "FrameOverlayOn", "HideRejected", "HideGnnNoise", "MomentumAbove");
+            candidates = new HudSwitches();
+            Line("  candidate", candidates);
+            candidateNote = new Label();
+            candidateNote.AddToClassList("rv-note");
+            candidates.parent.Add(candidateNote);
+            collisionsLit = new HudSwitches();
+            Line("  collision", collisionsLit);
+            collisionNote = new Label();
+            collisionNote.AddToClassList("rv-note");
+            collisionsLit.parent.Add(collisionNote);
+            filteringFor = null;
             var end = new VisualElement();
             end.AddToClassList("rv-line");
             Action(end, "To the end", "The event at its end, whole: every track drawn, every hit shown", () => EventPlayer.End());
@@ -645,6 +642,7 @@ namespace RootView.Player.Hud
             // a grace time is for Loop and Next: Stop holds the event at its end for good
             Enable("HoldAtTheEnd", PlayControls.EndChoice != EventPlayer.EndAction.Stop);
             RefreshBackground();
+            RefreshFiltering();
 
             FieldVolume field = Field;
             bool there = field != null && field.Field != null;
@@ -672,29 +670,90 @@ namespace RootView.Player.Hud
             RefreshPlots();
         }
 
-        // The background's switch and its highlight: offered for an event that holds known background, else greyed and said why.
+        // The categories' looks and the background's: a category's Grey refused while it is the last in colour; the
+        // segmentation's colours for an event that holds one, while Reconstructed is On; the background's row for an event
+        // that holds known background.
         private void RefreshBackground()
         {
-            bool merged = StageColours.HasBackground(EventQueue.Current);
-            const string why = " Not for this event. " + StageColours.NoBackgroundTip;
-            VisualElement show = RowOf("ShowBackground");
-            if (show != null)
+            Physics.Event shown = EventQueue.Current;
+            foreach ((string member, Stage stage) in new[] { ("GeneratedLook", Stage.Generator), ("SimulatedLook", Stage.Simulation), ("ReconstructedLook", Stage.Reconstruction) })
             {
-                if (show.enabledSelf != merged) show.SetEnabled(merged);
-                show.tooltip = merged ? ShowBackgroundTip : ShowBackgroundTip + "." + why;
+                VisualElement row = RowOf(member);
+                if (row == null || row.childCount <= (int)StageLook.On) continue;
+                bool can = StageColours.CanSetLook(stage, StageLook.Grey);
+                VisualElement grey = row[(int)StageLook.Grey];
+                if (grey.enabledSelf != can) grey.SetEnabled(can);
+                grey.tooltip = can ? null : StageColours.LastInColourTip;
+                row.tooltip = StageColours.Holds(shown, stage) ? null : "The event shown holds nothing of it.";
             }
-            // the Highlight row's buttons, one a choice in the enum's order
-            VisualElement highlight = RowOf("Highlight");
-            if (highlight != null && highlight.childCount > (int)Highlighted.Background)
+            Show("Segmentation", PlayControls.HasSegmentation(shown));
+            Enable("Segmentation", StageColours.On && StageColours.LookOf(Stage.Reconstruction) == StageLook.On);
+            // Right / wrong: not on a frame overlay, which is not judged
+            VisualElement colours = RowOf("Segmentation");
+            if (colours != null && colours.childCount > (int)SegmentationShown.RightOrWrong)
             {
-                VisualElement background = highlight[(int)Highlighted.Background];
-                if (background.enabledSelf != merged) background.SetEnabled(merged);
-                background.tooltip = merged ? HighlightBackgroundTip : HighlightBackgroundTip + why;
+                bool judged = !FrameOverlay.IsOverlay(shown);
+                VisualElement rightOrWrong = colours[(int)SegmentationShown.RightOrWrong];
+                if (rightOrWrong.enabledSelf != judged) rightOrWrong.SetEnabled(judged);
+                rightOrWrong.tooltip = judged ? null : "Judge a candidate with Frame overlay off.";
             }
+            Show("BackgroundShown", StageColours.HasBackground(shown));
         }
 
+        // The Filtering's rows under the editor Player's conditions; the candidate and collision cursors made again when the
+        // event, its collisions or the candidate lit change.
+        private void RefreshFiltering()
+        {
+            Physics.Event shown = EventQueue.Current;
+            bool offered = PlayControls.FilteringOffered(shown);
+            bool overlay = FrameOverlay.IsOverlay(shown);
+            Show("FrameOverlayOn", offered && PlayControls.OverlayOffered(shown));
+            Show("HideRejected", offered);
+            Show("HideGnnNoise", offered && PlayControls.HasSegmentation(shown));
+            if (RowOf("HideRejected") is Toggle hide)
+            {
+                string said = "  hide rejected (" + PlayControls.Rejected(shown) + ")";
+                if (hide.label != said) hide.label = said;
+            }
+            IReadOnlyList<FrameCollisions.Collision> offeredCollisions = PlayControls.CollisionsOffered(shown);
+            int lit = FrameOverlay.CandidateLitIn(shown);
+            if (!ReferenceEquals(shown, filteringFor) || lit != filteringLit || offeredCollisions.Count != filteringCollisions)
+            {
+                filteringFor = shown;
+                filteringLit = lit;
+                filteringCollisions = offeredCollisions.Count;
+                candidates.Empty();
+                candidates.Add("◀", null, () => FrameOverlay.StepCandidate(EventQueue.Current, -1), "The candidate before; before the first, all of them");
+                candidates.Add("All", () => FrameOverlay.CandidateLitIn(EventQueue.Current) < 0, () => FrameOverlay.LightCandidate(EventQueue.Current, -1), "Every candidate in its colour, none greyed");
+                candidates.Add("▶", null, () => FrameOverlay.StepCandidate(EventQueue.Current, 1), "The next candidate; after the last, all of them");
+                collisionsLit.Empty();
+                collisionsLit.Add("All", () => FrameOverlay.CollisionLitIn(EventQueue.Current) < 1, () => FrameOverlay.LightCollision(EventQueue.Current, 0), "Every collision in its colours, none greyed");
+                for (int k = 1; k <= offeredCollisions.Count; k++)
+                {
+                    int number = k;
+                    collisionsLit.Add(PlayControls.CollisionName(offeredCollisions[k - 1], k), () => FrameOverlay.CollisionLitIn(EventQueue.Current) == number,
+                        () => FrameOverlay.LightCollision(EventQueue.Current, number), "Collision " + k + ". " + PlayControls.CollisionCursorTip);
+                }
+            }
+            candidates.Refresh();
+            collisionsLit.Refresh();
+            candidates.parent.style.display = offered && overlay ? DisplayStyle.Flex : DisplayStyle.None;
+            candidateNote.text = PlayControls.CandidateText(shown);
+            candidateNote.tooltip = PlayControls.CandidateTip(shown);
+            // a candidate's collisions: on an overlay, those of the candidate lit
+            bool collisionsShown = offered && (overlay || offeredCollisions.Count >= 1);
+            collisionsLit.parent.style.display = collisionsShown ? DisplayStyle.Flex : DisplayStyle.None;
+            bool canLight = !overlay || lit >= 0;
+            collisionsLit.SetEnabled(canLight);
+            collisionsLit.tooltip = canLight ? null : PlayControls.LightACandidateFirst;
+            collisionNote.text = canLight ? PlayControls.MultiplicityText(shown) : PlayControls.LightACandidateFirst;
+        }
+
+        private Physics.Event filteringFor;
+        private int filteringLit = -2, filteringCollisions = -1;
+
         private const string ShowBackgroundTip = "What was merged into the event from other sources (beam gas, synchrotron radiation, other collisions) drawn: its tracks, its hits, what was reconstructed of it alone";
-        private const string HighlightBackgroundTip = "Background: what was merged into the event from other sources in its own colour, at every stage; everything else grey and faint under it.";
+        private const string HighlightBackgroundTip = "in its own colour, at every stage; everything else grey and faint under it.";
 
         private void SectionReadouts()
         {

@@ -56,7 +56,9 @@ namespace EIC
         // are the numbers, read whole. Kept here rather than as settings of the display, so that a saved
         // setup does not change with them.
         //   CandidateGNNLabel             [class, P(class), P(fake), collisions (4: four or more), accepted]:
-        //                                 the class (Classes) is weights[0], its probability weights[1].
+        //                                 the class (Classes) is weights[0], its probability weights[1], P(fake)
+        //                                 weights[2], the collisions predicted weights[3] and accepted weights[4]
+        //                                 (0 rejected).
         //   CandidateGNNSegmentation      one number per hit, in the order of SegmentedHits: -1 not scored
         //                                 (the silicon's hits, which the model leaves out, or hits beyond the
         //                                 2048 it takes), 0 rejected, 1, 2, 3+ the candidate's collisions (the
@@ -72,6 +74,8 @@ namespace EIC
         //                                 k-th, the one a raw hit link's slot k names (a weight of 1 000 000 × k +
         //                                 the status). The stream is a status's thousands (StatusStep).
         // (CandidateGNNScores, [P(fake), P(class 0) … P(class 25)], is not read: the label says the class taken.)
+        // The event builder numbers each candidate eventNumber = frame × 1000 + candidate (CandidatesPerFrame):
+        // the candidates of one time frame are laid over one another by the frame overlay.
         private static readonly VerdictLayout CandidateGNN = new VerdictLayout
         {
             Classifier = "GNN",
@@ -79,6 +83,8 @@ namespace EIC
             SegmentationCollection = "CandidateGNNSegmentation", SlotField = "weights", SegmentationHits = SegmentedHits,
             TruthCollection = "CandidateGNNSegmentationTruth", TruthSlotField = "weights",
             CollisionsCollection = "EventBuilderInfo", CollisionsField = "weights[25]", CollisionStatusStep = StatusStep,
+            FakeField = "weights[2]", MultiplicityField = "weights[3]", MultiplicityOrMore = 4,
+            AcceptedField = "weights[4]", SlotOrMore = 3, CandidatesPerFrame = 1000,
         };
 
         public override VerdictLayout Classifier => CandidateGNN;

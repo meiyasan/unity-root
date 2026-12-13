@@ -91,7 +91,7 @@ namespace RootView.EditorTools
         }
 
         /// <summary>After the look was changed in place: shown, kept, redrawn. (What is drawn is what the user's own
-        /// filter shows, the stage highlighted in its colours and the others grey under it: the Player's Highlight.)</summary>
+        /// filter shows, the stage highlighted in its colours and the others grey under it: the Player's categories.)</summary>
         public static void Changed(OutreachDisplay display)
         {
             display.Apply();

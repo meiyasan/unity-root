@@ -665,35 +665,33 @@ namespace RootView.Player
                 filter.Negative = negative;
                 filter.Neutral = neutral;
             }
-            using (new GUILayout.HorizontalScope())
-            {
-                GUILayout.Label("stage", small, GUILayout.Width(40));
-                bool generator = GUILayout.Toggle(filter.Generator, " generator", GUILayout.Width(84));
-                bool simulation = GUILayout.Toggle(filter.Simulation, " simulation", GUILayout.Width(88));
-                bool reconstruction = GUILayout.Toggle(filter.Reconstruction, " reconstruction");
-                changed |= generator != filter.Generator || simulation != filter.Simulation || reconstruction != filter.Reconstruction;
-                filter.Generator = generator;
-                filter.Simulation = simulation;
-                filter.Reconstruction = reconstruction;
-            }
             if (changed) EventFilter.NotifyChanged();
+            // The categories, each off (left out), grey (under what is in colour) or on (in its colours), as the editor's
+            // Player sets them; the reconstruction's segmentation colours under its own.
+            LookRow("gen", Stage.Generator, current);
+            LookRow("sim", Stage.Simulation, current);
+            LookRow("reco", Stage.Reconstruction, current);
+            if (PlayControls.HasSegmentation(current)) SegmentationRow(current);
             using (new GUILayout.HorizontalScope())
             {
-                // What was merged into the event from other sources (the editor's Show and Highlight > Background): drawn or
-                // left out, highlighted or not; for an event that holds known background, else greyed.
+                // What was merged into the event from other sources (the editor's Background row): left out, drawn, or
+                // highlighted; for an event that holds known background, else greyed. All: every category in colour.
                 bool merged = StageColours.HasBackground(current), was = GUI.enabled;
                 GUI.enabled = was && merged;
                 GUILayout.Label(new GUIContent("bkgd", merged ? "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions)" : StageColours.NoBackgroundTip), small, GUILayout.Width(40));
-                bool shown = GUILayout.Toggle(StageColours.ShowBackground, new GUIContent(" shown", "Drawn: its tracks, its hits, what was reconstructed of it alone"), GUILayout.Width(70));
-                if (shown != StageColours.ShowBackground) StageColours.ShowBackground = shown;
-                bool lit = GUILayout.Toggle(StageColours.HighlightBackground, new GUIContent(" highlighted", "In its own colour, everything else grey and faint; off, each event by its latest stage"), GUILayout.Width(110));
-                if (lit != StageColours.HighlightBackground)
+                var looks = new[]
                 {
-                    if (lit) StageColours.HighlightBackground = true;
-                    else StageColours.Highlight = Stage.Reconstruction; // let go: each event by its latest stage, the default
-                }
+                    new GUIContent("off", "Left out"),
+                    new GUIContent("shown", "Drawn: its tracks, its hits, what was reconstructed of it alone"),
+                    new GUIContent("lit", "In its own colour, everything else grey and faint"),
+                };
+                int at = (int)StageColours.BackgroundLookNow, chosen = GUILayout.Toolbar(at, looks, GUILayout.Width(230));
+                if (chosen != at) StageColours.SetBackgroundLook((BackgroundLook)chosen);
+                GUI.enabled = was && !(StageColours.Lit == 0 && !StageColours.HighlightBackground);
+                if (GUILayout.Button(new GUIContent("all", "Every category shown in its own colours, the background and the noise in theirs: nothing greyed."), GUILayout.Width(52))) StageColours.AllInColour();
                 GUI.enabled = was;
             }
+            if (PlayControls.FilteringOffered(current)) Filtering(current);
             using (new GUILayout.HorizontalScope())
             {
                 // The momentum below which particles are left out: the filter's range on p (in play its lower end alone).
@@ -702,6 +700,103 @@ namespace RootView.Player
                 float asked = GUILayout.HorizontalSlider(least, 0f, PlayControls.LargestMomentum, GUILayout.Width(190));
                 GUILayout.Label(asked.ToString("F2") + " GeV", small, GUILayout.Width(60));
                 if (!Mathf.Approximately(asked, least)) PlayControls.MomentumAbove = asked;
+            }
+        }
+
+        // A category's look: off, grey or on; grey refused while it is the last in colour.
+        private void LookRow(string name, Stage stage, Physics.Event current)
+        {
+            using (new GUILayout.HorizontalScope())
+            {
+                bool held = StageColours.Holds(current, stage);
+                GUILayout.Label(new GUIContent(name, held ? StageColours.LastInColourTip : "The event shown holds nothing of it."), small, GUILayout.Width(40));
+                bool canGrey = StageColours.CanSetLook(stage, StageLook.Grey);
+                var looks = new[]
+                {
+                    new GUIContent("off", "Left out"),
+                    new GUIContent("grey", canGrey ? "Grey and faint under what is in colour" : StageColours.LastInColourTip),
+                    new GUIContent("on", "In its colours"),
+                };
+                int at = (int)StageColours.LookOf(stage), chosen = GUILayout.Toolbar(at, looks, GUILayout.Width(286));
+                if (chosen != at && (chosen != (int)StageLook.Grey || canGrey)) PlayControls.SetLook(stage, (StageLook)chosen);
+            }
+        }
+
+        // What the colours of the reconstruction's segmentation into collisions show, while Reconstructed is On; Right /
+        // wrong not on a frame overlay, which is not judged.
+        private void SegmentationRow(Physics.Event current)
+        {
+            using (new GUILayout.HorizontalScope())
+            {
+                bool was = GUI.enabled;
+                GUI.enabled = was && StageColours.On && StageColours.LookOf(Stage.Reconstruction) == StageLook.On;
+                GUILayout.Label(new GUIContent("colours", "What the colours of the reconstruction's segmentation into collisions show, while Reconstructed is On"), small, GUILayout.Width(40));
+                bool judged = !FrameOverlay.IsOverlay(current);
+                var colourings = new[]
+                {
+                    new GUIContent("off", "The reconstruction's own colours"),
+                    new GUIContent("coll.", "Each hit in the colour of the collision it was put in, what was rejected grey"),
+                    new GUIContent("r/w", judged ? "Whether each was put in the right collision, held against the truth" : "Judge a candidate with Frame overlay off."),
+                    new GUIContent("k/d", "What the segmentation kept and what it dropped"),
+                };
+                int at = !StageColours.SegmentationOn ? 0 : (int)StageColours.Segmentation + 1;
+                int chosen = GUILayout.Toolbar(at, colourings, GUILayout.Width(286));
+                if (chosen != at && (chosen != 2 || judged))
+                {
+                    StageColours.SegmentationOn = chosen != 0;
+                    if (chosen != 0) StageColours.Segmentation = (SegmentationColouring)(chosen - 1);
+                }
+                GUI.enabled = was;
+            }
+        }
+
+        // The Filtering, as the editor's Player has it: a time frame's candidates laid over one another, what the
+        // classifier and the GNN rejected left out; a candidate lit, a collision lit.
+        private void Filtering(Physics.Event current)
+        {
+            bool overlay = FrameOverlay.IsOverlay(current);
+            using (new GUILayout.HorizontalScope())
+            {
+                GUILayout.Label("frame", small, GUILayout.Width(40));
+                if (PlayControls.OverlayOffered(current))
+                {
+                    bool on = GUILayout.Toggle(FrameOverlay.On, new GUIContent(" overlay", PlayControls.FrameOverlayTip), GUILayout.Width(72));
+                    if (on != FrameOverlay.On) FrameOverlay.On = on;
+                }
+                bool hide = GUILayout.Toggle(PlayControls.HideRejected, new GUIContent(" rejected (" + PlayControls.Rejected(current) + ")", "Hide rejected. " + PlayControls.HideRejectedTip), GUILayout.Width(110));
+                if (hide != PlayControls.HideRejected) PlayControls.HideRejected = hide;
+                if (PlayControls.HasSegmentation(current))
+                {
+                    bool noise = GUILayout.Toggle(PlayControls.HideGnnNoise, new GUIContent(" GNN noise", "Hide GNN noise. " + PlayControls.HideGnnNoiseTip), GUILayout.Width(96));
+                    if (noise != PlayControls.HideGnnNoise) PlayControls.HideGnnNoise = noise;
+                }
+            }
+            if (overlay)
+                using (new GUILayout.HorizontalScope())
+                {
+                    GUILayout.Label("cand", small, GUILayout.Width(40));
+                    if (GUILayout.Button("◀", GUILayout.Width(30))) FrameOverlay.StepCandidate(current, -1);
+                    GUILayout.Label(new GUIContent(PlayControls.CandidateText(current), PlayControls.CandidateTip(current)), small, GUILayout.Width(180));
+                    if (GUILayout.Button("▶", GUILayout.Width(30))) FrameOverlay.StepCandidate(current, 1);
+                    bool was = GUI.enabled;
+                    GUI.enabled = was && FrameOverlay.CandidateLitIn(current) >= 0;
+                    if (GUILayout.Button(new GUIContent("all", "Every candidate in its colour, none greyed"), GUILayout.Width(40))) FrameOverlay.LightCandidate(current, -1);
+                    GUI.enabled = was;
+                }
+            IReadOnlyList<FrameCollisions.Collision> collisions = PlayControls.CollisionsOffered(current);
+            if (!overlay && collisions.Count < 1) return;
+            using (new GUILayout.HorizontalScope())
+            {
+                bool canLight = !overlay || FrameOverlay.CandidateLitIn(current) >= 0, was = GUI.enabled;
+                GUILayout.Label(new GUIContent("coll", canLight ? PlayControls.CollisionCursorTip : PlayControls.LightACandidateFirst), small, GUILayout.Width(40));
+                GUI.enabled = was && canLight;
+                var names = new GUIContent[collisions.Count + 1];
+                names[0] = new GUIContent("all", "Every collision in its colours, none greyed");
+                for (int k = 1; k <= collisions.Count; k++) names[k] = new GUIContent(PlayControls.CollisionName(collisions[k - 1], k), "Collision " + k + ". " + PlayControls.CollisionCursorTip);
+                int at = FrameOverlay.CollisionLitIn(current), chosen = GUILayout.Toolbar(at, names, GUILayout.Width(Mathf.Min(286f, 36f * names.Length)));
+                if (chosen != at) FrameOverlay.LightCollision(current, chosen);
+                GUI.enabled = was;
+                GUILayout.Label(canLight ? PlayControls.MultiplicityText(current) : PlayControls.LightACandidateFirst, small);
             }
         }
 

@@ -84,8 +84,8 @@ namespace RootView.EditorTools
             EditorGUI.BeginChangeCheck();
             PanelStyle.Pills(new GUIContent("Particles", "Which particles are drawn, and how many paths each one has."), new[]
             {
-                PanelStyle.Pill.Switch("Primaries only", "Only what the generator made: nothing produced in the detector, and no background merged into the event.", filter.PrimariesOnly, () => filter.PrimariesOnly = !filter.PrimariesOnly),
-                PanelStyle.Pill.Switch("One path each", "The simulation takes over from the generator. The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's dashed beside Geant4's.", filter.GeneratorOnlyWhereNotSimulated, () => filter.GeneratorOnlyWhereNotSimulated = !filter.GeneratorOnlyWhereNotSimulated),
+                PanelStyle.Pill.Switch("Primaries only", PrimariesOnlyTip, filter.PrimariesOnly, () => filter.PrimariesOnly = !filter.PrimariesOnly),
+                PanelStyle.Pill.Switch("One path each", OnePathEachTip, filter.GeneratorOnlyWhereNotSimulated, () => filter.GeneratorOnlyWhereNotSimulated = !filter.GeneratorOnlyWhereNotSimulated),
             });
             TimeWindowSpan(current, filter);
             // the everyday row holds every kind when there are no more than it shows
@@ -203,6 +203,10 @@ namespace RootView.EditorTools
             }
         }
 
+        // What the generator's two particle options do: here, and on the Player's Generated row.
+        private const string PrimariesOnlyTip = "Only what the generator made: the simulation's secondaries (what was produced in the detector) and the background merged into the event are hidden too.";
+        private const string OnePathEachTip = "The simulation takes over from the generator. The generator shows the initial interaction — the incoming beams and what leaves the vertex — and the simulation takes over from there: a generator particle that was simulated is drawn as Geant4 transported it, not again as the generator's ideal path. Off: both paths, the theory's dashed beside Geant4's.";
+
         private static string Span((double From, double To) window) => $"{window.From:F0}–{window.To:F0} ns";
 
         private const string CollisionTip = "Which of the event's collisions is shown: All, the whole frame (no time window, its clock free, whatever the time window below says), or one of them. A collision is a group by what belongs to it, as the file says, not by time: the hits the reconstruction put in it, the particles of the true collision matched to it (the one it shares the most hits with; none on a tie; two may be matched to the same one) and what they made, and what the file links to those alone. What the file ties to no collision, or to several, is of none. What belongs to another collision is left out; what is of none stays (the background, the detector's noise, what the reconstruction rejected or did not score), grey under the highlight. The window of time and the clock are the collision's, the outreach light stands at its vertex. Each new event starts at All: a collision's number says nothing of another event's.";
@@ -244,10 +248,13 @@ namespace RootView.EditorTools
             }
         }
 
-        /// <summary>The collisions of an event that can be chosen among: null for an event of one collision or none.</summary>
+        /// <summary>
+        /// The collisions of an event that can be chosen among: null for an event of one collision or none, and for a frame
+        /// overlay (its candidates' collisions are lit, not chosen: the Player's collision cursor).
+        /// </summary>
         internal static IReadOnlyList<FrameCollisions.Collision> CollisionsToChoose(Physics.Event current)
         {
-            if (current == null || current.IsEmpty) return null;
+            if (current == null || current.IsEmpty || FrameOverlay.IsOverlay(current)) return null;
             IReadOnlyList<FrameCollisions.Collision> all = FrameCollisions.Of(current).Collisions;
             return all.Count >= 2 ? all : null;
         }
@@ -257,9 +264,10 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// What a collision is, for a tooltip: whose, the true collision matched to it and its process, when (and where the
-        /// time comes from) and where, what belongs to it, and how many hits the file says are shared.
+        /// time comes from) and where, what belongs to it, and how many hits the file says are shared. Lit (the collision
+        /// cursor): what lighting it does, in place of what choosing it does.
         /// </summary>
-        internal static string CollisionTooltip(Physics.Event current, FrameCollisions.Collision c)
+        internal static string CollisionTooltip(Physics.Event current, FrameCollisions.Collision c, bool lit = false)
         {
             Verdict verdict = Verdict.Of(current);
             // the true collisions: the candidate's, as its file lists or numbers them; else the truth's
@@ -280,7 +288,7 @@ namespace RootView.EditorTools
             }
             string where = c.HasVertex ? $", its vertex at z = {c.Vertex.Z:F1} cm" : " (no primary of its own in the event: its vertex is not known)";
             string shared = c.SharedHits > 0 ? $" {c.SharedHits:N0} hits are shared: the file ties each both to its true collision and to another, and its per-hit truth gives it neither, so they are of none." : "";
-            return whose + what + when + where + $". {c.Hits:N0} hits and {c.Particles:N0} particles belong to it." + shared + " What belongs to another collision is left out, and the window of time is this one's.";
+            return whose + what + when + where + $". {c.Hits:N0} hits and {c.Particles:N0} particles belong to it." + shared + (lit ? "\n\n" + RootView.Player.PlayControls.CollisionCursorTip : " What belongs to another collision is left out, and the window of time is this one's.");
         }
 
         // ", 1480–1620 ns with the collisions found": where the window about the impact reaches further than its

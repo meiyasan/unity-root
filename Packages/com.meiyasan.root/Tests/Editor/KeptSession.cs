@@ -63,6 +63,11 @@ namespace RootView.Tests
         private readonly PipelineRunner.Chain lastChain = PipelineRunner.Last;
         // The user may have tracks or hits switched off: a test's layers draw both.
         private readonly bool showTracks = EventDrawing.ShowTracks, showHits = EventDrawing.ShowHits;
+        // The frame overlay (each frame's candidates laid over one another) and the share of a track's scored hits that makes
+        // it of a collision: a test's events are shown one by one, with the share as it comes, unless it asks otherwise.
+        // (The Filtering's switches go with the filter; its cursors go back to all with every event shown.)
+        private readonly bool frameOverlay = FrameOverlay.On;
+        private readonly double trackPurity = FrameCollisions.TrackPurity;
         // The user's plots hear every event the queue publishes: a test's would be added into their
         // sums (32 "events" in a plot of 6 kept, after a run). They stand aside meanwhile.
         private readonly List<Plots.LiveHistogram> plots = new List<Plots.LiveHistogram>(Plots.PlotBook.Histograms);
@@ -102,6 +107,9 @@ namespace RootView.Tests
             CollectionRoles.SamplingFractionOf = null;
             CollectionRoles.ReadoutMaskOf = null;
             EventDrawing.ShowTracks = EventDrawing.ShowHits = true;
+            FrameOverlay.On = false; // (after the player is cleared: nothing shown again)
+            FrameOverlay.LightCandidate(null, -1);
+            FrameCollisions.TrackPurity = 0.6;
         }
 
         public void Dispose()
@@ -124,6 +132,9 @@ namespace RootView.Tests
             TrackLayer.StyleOverride = styleOverride;
             EventDrawing.ShowTracks = showTracks;
             EventDrawing.ShowHits = showHits;
+            FrameOverlay.On = frameOverlay; // before the user's events are back: they are shown as it says
+            FrameOverlay.LightCandidate(null, -1);
+            FrameCollisions.TrackPurity = trackPurity;
             HitLayer.ColourOverride = hitOverride;
             HitLayer.SkipCollections = skipCollections;
             StageColours.Lit = lit;

@@ -170,6 +170,8 @@ namespace EIC.Tests
                 Assert.That(layout.SegmentationHits, Is.EqualTo(SegmentedHits), "the collections, in the order of the numbers");
                 Assert.That(System.Array.IndexOf(layout.SegmentationHits, "ForwardRomanPotRecHits"), Is.EqualTo(3), "the Roman pots are the GNN's fourth collection (EICrecon db992bd8)");
                 Assert.That(layout.Collections, Is.EqualTo(new[] { "CandidateGNNLabel", "CandidateGNNSegmentation", "CandidateGNNSegmentationTruth", "EventBuilderInfo" }), "what the reader is asked for");
+                Assert.That(layout.CandidatesPerFrame, Is.EqualTo(1000), "eventNumber = frame × 1000 + candidate");
+                Assert.That((layout.MultiplicityOrMore, layout.SlotOrMore), Is.EqualTo((4, 3)), "4: four or more collisions predicted; slot 3: 3+");
                 Assert.That(layout.ClassNames.Length, Is.EqualTo(26));
                 Assert.That((layout.ClassNames[0], layout.ClassNames[7], layout.ClassNames[25]), Is.EqualTo(("ncdisq1", "dvcs", "photoprod")), "the GNN's classes, from 0");
                 var withBackground = new List<string> { "background" };
@@ -183,6 +185,8 @@ namespace EIC.Tests
                     Verdict v = Verdict.Of(e, layout);
                     Assert.That(v, Is.Not.Null, which);
                     Assert.That(v.Line, Is.EqualTo("Classified by the GNN as dvcs (p = 0.95)"), which);
+                    Assert.That((v.Fake, v.Multiplicity, v.Accepted), Is.EqualTo((0.01, 2, (bool?)true)), which + ": P(fake), the collisions predicted, accepted");
+                    Assert.That(Verdict.AcceptedOf(e, layout), Is.True, which);
                     foreach (string collection in SegmentedHits)
                     {
                         if (!romanPots && collection == "ForwardRomanPotRecHits") continue;

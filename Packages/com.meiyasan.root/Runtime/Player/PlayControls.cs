@@ -294,6 +294,176 @@ namespace RootView.Player
             }
         }
 
+        // ---- the categories and the Filtering ----------------------------------------------------
+
+        /// <summary>
+        /// A category shown off, grey or on (<see cref="StageColours.SetLook"/>), the filter told when what it shows changed.
+        /// False: refused (the last category in colour cannot be greyed), nothing changed.
+        /// </summary>
+        public static bool SetLook(Stage stage, StageLook look)
+        {
+            bool done = StageColours.SetLook(stage, look, EventFilter.Current, out bool changed);
+            if (changed) EventFilter.NotifyChanged();
+            return done;
+        }
+
+        /// <summary>The candidates the classifier rejected left out of a frame overlay, its cursor and the stepping (<see cref="EventFilter.HideRejectedCandidates"/>).</summary>
+        public static bool HideRejected
+        {
+            get => EventFilter.Current.HideRejectedCandidates;
+            set
+            {
+                if (EventFilter.Current.HideRejectedCandidates == value) return;
+                EventFilter.Current.HideRejectedCandidates = value;
+                EventFilter.NotifyChanged();
+                EventPlayer.ShowAgain(); // the overlay made again without them, or with them
+            }
+        }
+
+        /// <summary>The reconstructed hits the segmentation rejected (slot 0) left out (<see cref="EventFilter.HideGnnRejected"/>).</summary>
+        public static bool HideGnnNoise
+        {
+            get => EventFilter.Current.HideGnnRejected;
+            set
+            {
+                if (EventFilter.Current.HideGnnRejected == value) return;
+                EventFilter.Current.HideGnnRejected = value;
+                EventFilter.NotifyChanged();
+            }
+        }
+
+        /// <summary>Whether an event is a candidate of a time frame (by the scene's layout) or a frame overlay: the overlay's switch is for it.</summary>
+        public static bool OverlayOffered(Physics.Event shown) => FrameOverlay.IsOverlay(shown) || FrameOverlay.TryFrameOf(shown, out _, out _);
+
+        /// <summary>Whether the Filtering is offered for an event: the scene has a verdict's layout, and the event a verdict, or it is a candidate or an overlay.</summary>
+        public static bool FilteringOffered(Physics.Event shown) =>
+            Verdict.Layout != null && shown != null && !shown.IsEmpty && (Verdict.Of(shown) != null || OverlayOffered(shown));
+
+        /// <summary>Whether an event holds a segmentation into collisions (the GNN's noise can be hidden).</summary>
+        public static bool HasSegmentation(Physics.Event shown) => shown != null && !shown.IsEmpty && Verdict.Of(shown)?.HasSegmentation == true;
+
+        /// <summary>How many candidates the classifier rejected: of the frame shown on an overlay, else of the events kept.</summary>
+        public static int Rejected(Physics.Event shown)
+        {
+            FrameOverlay overlay = FrameOverlay.Of(shown);
+            int n = 0;
+            if (overlay != null)
+            {
+                foreach (Physics.Event candidate in overlay.Candidates)
+                    if (FrameOverlay.IsRejected(candidate)) n++;
+                return n;
+            }
+            foreach (Physics.Event kept in EventPlayer.Events)
+                if (FrameOverlay.IsRejected(kept)) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// The candidate cursor said: "All · 38 kept (c0–c41) · 3 rejected hidden", or the one lit, "c3 · DIS (p 0.87) ·
+        /// P(fake) 0.04 · ✓" (✕ rejected). Empty when the event is not an overlay.
+        /// </summary>
+        public static string CandidateText(Physics.Event shown)
+        {
+            FrameOverlay overlay = FrameOverlay.Of(shown);
+            if (overlay == null) return string.Empty;
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            int lit = FrameOverlay.CandidateLitIn(shown);
+            if (lit < 0)
+            {
+                IReadOnlyList<int> visible = overlay.Visible;
+                string text = "All · " + visible.Count + " kept";
+                if (visible.Count > 0)
+                {
+                    int low = int.MaxValue, high = int.MinValue;
+                    foreach (int place in visible)
+                    {
+                        low = Mathf.Min(low, overlay.CandidateNumber(place));
+                        high = Mathf.Max(high, overlay.CandidateNumber(place));
+                    }
+                    text += low == high ? " (c" + low + ")" : " (c" + low + "–c" + high + ")";
+                }
+                if (overlay.HiddenCount > 0) text += " · " + overlay.HiddenCount + " rejected hidden";
+                return text;
+            }
+            Verdict verdict = Verdict.Of(overlay.Candidates[lit]);
+            string said = "c" + overlay.CandidateNumber(lit);
+            if (verdict == null) return said;
+            if (verdict.HasClass) said += " · " + verdict.Class + (double.IsNaN(verdict.Probability) ? string.Empty : " (p " + verdict.Probability.ToString("0.00", invariant) + ")");
+            if (!double.IsNaN(verdict.Fake)) said += " · P(fake) " + verdict.Fake.ToString("0.00", invariant);
+            if (verdict.Accepted.HasValue) said += verdict.Accepted.Value ? " · ✓" : " · ✕";
+            return said;
+        }
+
+        /// <summary>What the candidate lit is, line by line: its entry, frame and number, class, probabilities, predicted collisions, acceptance.</summary>
+        public static string CandidateTip(Physics.Event shown)
+        {
+            FrameOverlay overlay = FrameOverlay.Of(shown);
+            if (overlay == null) return string.Empty;
+            int lit = FrameOverlay.CandidateLitIn(shown);
+            if (lit < 0) return "Every candidate of the frame laid over the others, each one's reconstruction in its own colour. ◀ ▶ light one, the others grey.";
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            Physics.Event candidate = overlay.Candidates[lit];
+            Verdict verdict = Verdict.Of(candidate);
+            var tip = new System.Text.StringBuilder();
+            tip.Append("Entry ").Append(candidate.Header.Entry).Append(" · frame ").Append(overlay.Frame).Append(" · candidate ").Append(overlay.CandidateNumber(lit));
+            if (verdict != null)
+            {
+                if (verdict.HasClass) tip.Append("\nClass ").Append(verdict.Class);
+                if (!double.IsNaN(verdict.Probability)) tip.Append("\nP(class) ").Append(verdict.Probability.ToString("0.00", invariant));
+                if (!double.IsNaN(verdict.Fake)) tip.Append("\nP(fake) ").Append(verdict.Fake.ToString("0.00", invariant));
+                if (verdict.Multiplicity >= 0) tip.Append("\nCollisions predicted ").Append(MultiplicityWords(verdict.Multiplicity));
+                if (verdict.Accepted.HasValue) tip.Append(verdict.Accepted.Value ? "\nAccepted" : "\nRejected");
+            }
+            return tip.ToString();
+        }
+
+        // a number of collisions predicted, "4+" from the layout's "or more" on
+        private static string MultiplicityWords(int predicted)
+        {
+            int orMore = Verdict.Layout?.MultiplicityOrMore ?? 0;
+            return predicted + (orMore > 0 && predicted >= orMore ? "+" : string.Empty);
+        }
+
+        /// <summary>The collisions the collision cursor offers: those of <see cref="FrameOverlay.Target"/> (none on an overlay with no candidate lit).</summary>
+        public static IReadOnlyList<FrameCollisions.Collision> CollisionsOffered(Physics.Event shown)
+        {
+            Physics.Event target = FrameOverlay.Target(shown);
+            return target != null && !target.IsEmpty ? FrameCollisions.Of(target).Collisions : System.Array.Empty<FrameCollisions.Collision>();
+        }
+
+        /// <summary>A collision's name on the cursor: its place + 1, "3+" for one of the slot that lumps the later ones.</summary>
+        public static string CollisionName(FrameCollisions.Collision c, int number)
+        {
+            int orMore = Verdict.Layout?.SlotOrMore ?? 0;
+            return number + (c.OfSegmentation && orMore > 0 && c.Number >= orMore ? "+" : string.Empty);
+        }
+
+        /// <summary>The collisions predicted held against those found, "GNN 2 · found 2", ⚠ first when they disagree; empty when nothing is predicted nor found.</summary>
+        public static string MultiplicityText(Physics.Event shown)
+        {
+            Physics.Event target = FrameOverlay.Target(shown);
+            if (target == null) return string.Empty;
+            (int predicted, int found, bool orMore, bool agree) = FrameOverlay.MultiplicityOf(target);
+            if (predicted < 0 && found == 0) return string.Empty;
+            string text = (predicted >= 0 ? "GNN " + MultiplicityWords(predicted) + " · " : string.Empty) + "found " + found + (orMore ? "+" : string.Empty);
+            return agree ? text : "⚠ " + text;
+        }
+
+        /// <summary>What the collision cursor does, said on it.</summary>
+        public const string CollisionCursorTip = "Highlights one collision: the rest grey. The Filter's Collision slider leaves the others out instead.";
+
+        /// <summary>Why the collision cursor is off on a frame overlay with every candidate shown.</summary>
+        public const string LightACandidateFirst = "Light a candidate first: a collision is a candidate's.";
+
+        /// <summary>The Hide rejected switch's tip.</summary>
+        public const string HideRejectedTip = "Candidates the GNN rejected (accepted = 0) are left out of the frame, the cursor, the list and ◀ ▶.";
+
+        /// <summary>The Hide GNN noise switch's tip.</summary>
+        public const string HideGnnNoiseTip = "Hides the hits the GNN rejected (slot 0), in every colouring, wrongly rejected ones too under Right / wrong; hits it did not score are never touched.";
+
+        /// <summary>The Frame overlay switch's tip.</summary>
+        public const string FrameOverlayTip = "The candidates of the event's time frame laid over one another, each one's reconstruction in its own colour; ◀ ▶ go frame by frame.";
+
         // ---- the detector ------------------------------------------------------------------------
 
         /// <summary>How far a section or a cut is worth reaching from the detector's middle, m: across it, not along its longest extent.</summary>

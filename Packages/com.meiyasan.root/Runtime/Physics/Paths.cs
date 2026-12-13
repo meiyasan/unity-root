@@ -117,7 +117,8 @@ namespace RootView.Physics
         /// <summary>
         /// The events kept (<see cref="EventPlayer.Events"/>) and the one shown, each placed again where its impact moved
         /// (<see cref="PlaceAgain"/>): put in its place in the list, the one shown shown again at the same time. To call once
-        /// what the impact is looked for with changed. How many were placed again.
+        /// what the impact is looked for with changed. How many were placed again. A frame overlay shown is not placed itself: it
+        /// is made again of its candidates placed again.
         /// </summary>
         public static int FollowImpact()
         {
@@ -129,7 +130,11 @@ namespace RootView.Physics
                 if (!ReferenceEquals(again, e) && EventPlayer.Replace(e, again)) moved++;
             }
             Event shown = EventQueue.Current;
-            if (!kept.Contains(shown))
+            if (FrameOverlay.IsOverlay(shown))
+            {
+                if (moved > 0) EventPlayer.ShowAgain();
+            }
+            else if (!kept.Contains(shown))
             {
                 Event again = PlaceAgain(shown);
                 if (!ReferenceEquals(again, shown))

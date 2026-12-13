@@ -369,6 +369,7 @@ namespace RootView.EditorTools
             var number = CultureInfo.InvariantCulture;
             var words = ReadCommand();
             words.AddRange(new[] { "--first", first.ToString(number), "--count", count.ToString(number), "--out", path });
+            if (!string.IsNullOrWhiteSpace(where)) words.AddRange(new[] { "--where", where });
             try
             {
                 BridgeResult result = Toolchain.RunBridge(words.ToArray());
@@ -395,9 +396,11 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// Some entries of any podio file (not only the one chosen), whole, read at once; null and why
-        /// if they cannot be. What Fire's collisions are taken from (<see cref="Collisions"/>).
+        /// if they cannot be. What Fire's collisions are taken from (<see cref="Collisions"/>). With
+        /// <paramref name="where"/>, an RDataFrame selection on the file's own columns: the first
+        /// <paramref name="count"/> entries it keeps from <paramref name="first"/> on.
         /// </summary>
-        public static List<Event> ReadEntries(string file, long first, int count, out string problem)
+        public static List<Event> ReadEntries(string file, long first, int count, out string problem, string where = null)
         {
             problem = null;
             if (string.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) { problem = "No such file: " + file; return null; }
@@ -408,6 +411,7 @@ namespace RootView.EditorTools
             words.AddRange(ValuesArguments());
             words.AddRange(SourceArguments());
             words.AddRange(new[] { "--first", first.ToString(number), "--count", count.ToString(number), "--out", path });
+            if (!string.IsNullOrWhiteSpace(where)) words.AddRange(new[] { "--where", where });
             try
             {
                 BridgeResult result = Toolchain.RunBridge(words.ToArray());
@@ -418,6 +422,44 @@ namespace RootView.EditorTools
             {
                 if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
             }
+        }
+
+        /// <summary>
+        /// An event as read, made ready to draw and play: the file keeps each particle's vertex and end, not its steps,
+        /// and a track's fit at the vertex, so paths are traced through the field in use (<see cref="Paths.Fill"/>).
+        /// </summary>
+        internal static Event Filled(Event one, IField field, out int traced, out int ended)
+        {
+            Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm; // the file's beams are seen from as far as the gun's
+            return Paths.Fill(one, field, out traced, out ended);
+        }
+
+        /// <summary>The same, without the counts.</summary>
+        internal static Event Filled(Event one, IField field) => Filled(one, field, out _, out _);
+
+        /// <summary>
+        /// Every candidate of a time frame a file holds, read at once and made ready to draw: the entries whose
+        /// EventHeader.eventNumber is frame × <paramref name="k"/> + a candidate below <paramref name="k"/>. Null and why
+        /// if they cannot be read. Said in <see cref="Status"/>.
+        /// </summary>
+        public static List<Event> ReadFrame(string file, long frame, int k, out string problem)
+        {
+            problem = null;
+            if (k <= 0) { problem = "The scene's layout says its events are no candidates of time frames."; return null; }
+            Status = $"Reading frame {frame}…";
+            // the header is one item per event: its number the first of the column (none in a file without a header)
+            string where = string.Format(CultureInfo.InvariantCulture, "EventHeader.eventNumber.size() > 0 && EventHeader.eventNumber[0] / {0} == {1}", k, frame);
+            List<Event> read = ReadEntries(file, 0, k, out problem, where);
+            if (read == null)
+            {
+                Status = $"Frame {frame} could not be read: {problem}";
+                return null;
+            }
+            IField field = FieldTools.Current;
+            var filled = new List<Event>(read.Count);
+            foreach (Event one in read) filled.Add(Filled(one, field));
+            Status = $"Frame {frame}: {filled.Count} candidate" + (filled.Count == 1 ? "" : "s") + " read";
+            return filled;
         }
 
         /// <summary>Reads events of the chosen file into the player, off the main thread. False if one is being read or none is chosen.</summary>
@@ -498,7 +540,7 @@ namespace RootView.EditorTools
         /// the event holds it and the filter hides it: the reconstruction, the default, stands for the latest stage each
         /// event holds, and an event builder's frame read after a Geant4 event (which left the filter at the generator and
         /// the simulation) was otherwise highlighted by the simulation its file holds, its reconstruction hidden; a stage
-        /// picked by hand likewise. As the Player's Highlight does when it is clicked. Nothing changes with nothing
+        /// picked by hand likewise. As the Player's categories do when they are clicked. Nothing changes with nothing
         /// highlighted (nor with the background highlighted in an event that holds it), or every stage switched off (the
         /// user's choice).
         /// </summary>
@@ -620,8 +662,7 @@ namespace RootView.EditorTools
                 IField field = FieldTools.Current;
                 foreach (Event one in read)
                 {
-                    Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm; // the file's beams are seen from as far as the gun's
-                    Event filled = Paths.Fill(one, field, out int some, out int ended);
+                    Event filled = Filled(one, field, out int some, out int ended);
                     EventPlayer.Add(filled);
                     lastRead.Add(filled);
                     traced += some;

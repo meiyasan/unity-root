@@ -116,8 +116,8 @@ namespace RootView.EditorTools
         }
 
         // What stays in sight above the sections: the one thing missing, what Read and Fire take from (or
-        // what runs, or what failed), the event shown and what is drawn of it, playing it, the stage highlighted
-        // (and the segmentation's colours), its legend and what of it is shown.
+        // what runs, or what failed), the event shown and what is drawn of it, playing it, its categories
+        // (each Off, Grey or On, its legend's colours under each), the Filtering, and what of it is shown.
         protected override bool TopRows()
         {
             NextStep();
@@ -129,8 +129,7 @@ namespace RootView.EditorTools
             EventsWindow.PlayRow(current, ref playingOpen);
             if (playingOpen) EventsWindow.PlayingOptions(current);
             EditorGUILayout.Space(2);
-            EventsWindow.HighlightRows(current);
-            EventsWindow.StageSwitches(current);
+            EventsWindow.CategoryRows(current);
             EventsWindow.ShowSwitches();
             return true;
         }

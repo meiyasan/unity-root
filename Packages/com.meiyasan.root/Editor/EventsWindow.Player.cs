@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RootView.Physics;
+using RootView.Player;
 using RootView.Rendering;
 using UnityEditor;
 using UnityEngine;
@@ -66,12 +67,28 @@ namespace RootView.EditorTools
             {
                 (int at, int of) = EventPlayer.InItsList;
                 bool gun = FireRun.OfTheGun(current);
+                FrameOverlay overlay = FrameOverlay.Of(current);
+                string unit = overlay != null || FrameOverlay.On && FrameOverlay.TryFrameOf(current, out _, out _) ? "frame" : "event";
                 GUILayout.Label(new GUIContent($"{at + 1} / {of} " + (gun ? "fired" : "read"),
-                        (EventPlayer.Playing ? "Playing" : "Shown") + $": event {at + 1} of the {of} " + (gun ? "the particle gun fired" : "read from the event file") + " (" + Where.ViewerEvents + "). Stepping stays within that list."),
+                        (EventPlayer.Playing ? "Playing" : "Shown") + $": {unit} {at + 1} of the {of} " + (gun ? "the particle gun fired" : "read from the event file") + " (" + Where.ViewerEvents + "). Stepping stays within that list" + (unit == "frame" ? ", frame by frame (Frame overlay)." : ".")),
                     PanelStyle.HeaderStyle, GUILayout.ExpandWidth(false));
                 string holds = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "");
-                GUILayout.Label(new GUIContent("· " + LineName(current), holds + "\n\n" + Described(current)), PanelStyle.Clipped, GUILayout.MinWidth(0));
+                GUILayout.Label(new GUIContent("· " + (overlay != null ? OverlayLine(overlay) : LineName(current)), holds + "\n\n" + Described(current)), PanelStyle.Clipped, GUILayout.MinWidth(0));
             }
+        }
+
+        // A frame overlay in the event line: "Frame 12 · 38 candidates kept (3 rejected hidden) · entries 1200–1241".
+        private static string OverlayLine(FrameOverlay overlay)
+        {
+            int shown = overlay.Visible.Count;
+            long first = long.MaxValue, last = long.MinValue;
+            foreach (Physics.Event c in overlay.Candidates)
+            {
+                first = Math.Min(first, c.Header.Entry);
+                last = Math.Max(last, c.Header.Entry);
+            }
+            return $"Frame {overlay.Frame} · {shown} candidate" + (shown == 1 ? "" : "s") + " kept" + (overlay.HiddenCount > 0 ? $" ({overlay.HiddenCount} rejected hidden)" : "")
+                   + (first == last ? $" · entry {first}" : $" · entries {first}–{last}");
         }
 
         /// <summary>
@@ -214,7 +231,8 @@ namespace RootView.EditorTools
         /// of the reconstruction the experiment leaves off at first is not (<see cref="EventFilter.LeavesNothingOut"/>): only
         /// once switched on and off again.
         /// </summary>
-        internal static bool SomethingLeftOut => !EventFilter.Current.LeavesNothingOut || StageColours.AnyHidden || !EventDrawing.ShowTracks || !EventDrawing.ShowHits;
+        internal static bool SomethingLeftOut => !EventFilter.Current.LeavesNothingOut || StageColours.AnyHidden || !EventDrawing.ShowTracks || !EventDrawing.ShowHits
+                                                 || EventFilter.Current.HideRejectedCandidates;
 
         /// <summary>
         /// Show all: nothing filtered out (the filter's settings kept, its switches all open), every colour of
@@ -239,13 +257,16 @@ namespace RootView.EditorTools
             open.HiddenCollections.Clear();
             open.Selection = string.Empty;
             open.TimeWindow = false;
+            open.HideRejectedCandidates = open.HideGnnRejected = false; // the Filtering's switches too (Back sets them again)
             foreach (QuantityRange range in open.Ranges)
                 if (range != null) range.On = false;
+            bool candidatesBack = EventFilter.Current.HideRejectedCandidates;
             EventFilter.Current = open;
             StageColours.ShowAll();
             EventDrawing.ShowTracks = true;
             EventDrawing.ShowHits = true;
             EventFilter.NotifyChanged();
+            if (candidatesBack) EventPlayer.ShowAgain(); // the overlay with its rejected candidates
             SceneView.RepaintAll();
             RootViewWindow.RepaintAll();
             was.After = ShownState();
@@ -272,6 +293,7 @@ namespace RootView.EditorTools
             if (was == null) return;
             var filter = new EventFilter();
             JsonUtility.FromJsonOverwrite(was.Filter, filter);
+            bool candidatesOut = filter.HideRejectedCandidates != EventFilter.Current.HideRejectedCandidates;
             EventFilter.Current = filter;
             foreach (Reconstructed quality in (Reconstructed[])Enum.GetValues(typeof(Reconstructed)))
                 StageColours.Show(quality, !was.Hidden.Contains(quality));
@@ -281,6 +303,7 @@ namespace RootView.EditorTools
             EventDrawing.ShowTracks = was.Tracks;
             EventDrawing.ShowHits = was.Hits;
             EventFilter.NotifyChanged();
+            if (candidatesOut) EventPlayer.ShowAgain();
             SceneView.RepaintAll();
             RootViewWindow.RepaintAll();
         }
@@ -305,12 +328,27 @@ namespace RootView.EditorTools
         private List<int> Rows(bool ofTheGun, out IReadOnlyList<Physics.Event> kept)
         {
             kept = EventPlayer.Events;
-            var rows = new List<int>();
-            for (int i = 0; i < kept.Count; i++)
-                if (FireRun.OfTheGun(kept[i]) == ofTheGun) rows.Add(i);
+            List<int> rows = RowsOf(kept, ofTheGun, out _);
             var all = kept;
             fileList.Picked.RemoveWhere(one => !Contains(all, one));
             gunList.Picked.RemoveWhere(one => !Contains(all, one));
+            return rows;
+        }
+
+        /// <summary>
+        /// The rows of one list (read, or fired) among the events kept: the candidates left out (Hide rejected) not among
+        /// them, but for the one shown; <paramref name="hidden"/>, how many were left out.
+        /// </summary>
+        internal static List<int> RowsOf(IReadOnlyList<Physics.Event> kept, bool ofTheGun, out int hidden)
+        {
+            var rows = new List<int>();
+            hidden = 0;
+            for (int i = 0; i < kept.Count; i++)
+            {
+                if (FireRun.OfTheGun(kept[i]) != ofTheGun) continue;
+                if (i != EventPlayer.Index && FrameOverlay.Hidden(kept[i])) hidden++;
+                else rows.Add(i);
+            }
             return rows;
         }
 
@@ -368,7 +406,9 @@ namespace RootView.EditorTools
                 string tip = ofTheGun
                     ? "Events the particle gun fired (Fire, at the top), simulated here as " + Where.ViewerGun + " says. Simulate, Reconstruct and Write work on them."
                     : "Events read from the event file (Read, at the top), as the file has them: its generation, its own simulation and its reconstruction. Nothing is run on them here.";
-                GUILayout.Label(new GUIContent((ofTheGun ? "FIRED" : "READ") + " · " + (rows.Count == 0 ? "none" : rows.Count.ToString("N0")), tip), EditorStyles.miniBoldLabel, GUILayout.ExpandWidth(false));
+                RowsOf(kept, ofTheGun, out int hidden);
+                if (hidden > 0) tip += $"\n\n{hidden:N0} candidates the classifier rejected are not listed: Hide rejected is on (Filtering, at the top).";
+                GUILayout.Label(new GUIContent((ofTheGun ? "FIRED" : "READ") + " · " + (rows.Count == 0 ? "none" : rows.Count.ToString("N0")) + (hidden > 0 ? $" · {hidden:N0} rejected hidden" : ""), tip), EditorStyles.miniBoldLabel, GUILayout.ExpandWidth(false));
                 GUILayout.FlexibleSpace();
                 bool replace = GUILayout.Toggle(ofTheGun ? replaceOnFire : replaceOnRead, new GUIContent("Replace", "On: the events of the next " + (ofTheGun ? "Fire" : "Read") + " take the place of this list's. Off: they are added after them."), GUILayout.ExpandWidth(false));
                 if (ofTheGun) replaceOnFire = replace;
@@ -587,6 +627,7 @@ namespace RootView.EditorTools
         private const string HighlightBackgroundPref = "RootView.HighlightBackground"; // the background highlighted (the stage's then -1)
         private const string SegmentationOnPref = "RootView.SegmentationColours";
         private const string SegmentationPref = "RootView.Segmentation";
+        private const string FrameOverlayPref = "RootView.FrameOverlay"; // a time frame's candidates laid over one another
 
         [InitializeOnLoadMethod]
         private static void RecallStageColours()
@@ -610,85 +651,345 @@ namespace RootView.EditorTools
             StageColours.SegmentationOn = EditorPrefs.GetBool(SegmentationOnPref, true);
             int chosen = EditorPrefs.GetInt(SegmentationPref, EditorPrefs.GetBool(JudgeSegmentationPref, true) ? (int)SegmentationColouring.RightOrWrong : (int)SegmentationColouring.Collisions);
             StageColours.Segmentation = chosen >= 0 && chosen <= 2 ? (SegmentationColouring)chosen : SegmentationColouring.RightOrWrong;
+            FrameOverlay.On = EditorPrefs.GetBool(FrameOverlayPref, false);
         }
 
-        // The stages as the highlight's buttons name them.
-        private static readonly string[] HighlightNames = { "Generated", "Simulation", "Reconstruction" };
+        // ---- The categories: Colours, Generated, Simulated, Reconstructed, Background; then the Filtering ----------
+
+        // The categories, by stage, as their rows name them, and what each is.
+        private static readonly Stage[] CategoryStages = { Stage.Generator, Stage.Simulation, Stage.Reconstruction };
+        private static readonly string[] CategoryNames = { "Generated", "Simulated", "Reconstructed" };
+        private static readonly string[] CategoryTips =
+        {
+            "What the generator made: the collision itself, before any detector.",
+            "What the simulation made of it in the detector: its particles and the hits they left.",
+            "What the reconstruction concluded: its hits, tracks and clusters.",
+        };
+        private const string LooksTip = " Off: left out. Grey: drawn grey and faint under what is in colour. On: in its own colours. The categories On add up, and whenever one is shown, one is On.";
+        private static readonly string[] LookNames = { "Off", "Grey", "On" };
+        private static readonly string[] LookTips =
+        {
+            "Left out: not drawn.",
+            "Drawn grey and faint, under the categories in colour.",
+            "In its own colours.",
+        };
+
+        /// <summary>What the Colours row's All does.</summary>
+        internal const string AllInColourTip = "Every category shown in its own colours, the background and the noise in theirs: nothing greyed.";
+        /// <summary>Why the segmentation's colours wait.</summary>
+        internal const string ReconstructedNotOnTip = "Reconstructed is not On: put it On to see these colours.";
+        /// <summary>Why Right / wrong is not offered on a frame overlay.</summary>
+        internal const string JudgeWithOverlayOffTip = "Not on a frame overlay: judge a candidate with Frame overlay off.";
+        /// <summary>What the background is, for its row.</summary>
+        internal const string BackgroundTip = "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), drawn in its own colour at every stage.";
+        /// <summary>The background's three looks.</summary>
+        internal static readonly string[] BackgroundLookNames = { "Off", "Shown", "Highlight" };
+        internal static readonly string[] BackgroundLookTips =
+        {
+            "Left out: its particles' tracks, their hits, what was reconstructed of it alone and the towers of those hits.",
+            "Drawn in its own colour, beside the rest.",
+            "In its own colour, everything else grey and faint under it. Picking a category's look lets it go.",
+        };
+        /// <summary>What the Filtering rows are.</summary>
+        internal const string FilteringTip = "What is left out or lit beyond the categories: a time frame's candidates laid over one another, what the classifier and the segmentation rejected, one candidate or one collision lit (the rest grey).";
 
         /// <summary>
-        /// Which stage is highlighted — drawn in its colours, the other stages shown grey and faint under it — and, for a
-        /// reconstruction segmented into collisions, what the segmentation's colours show, and which collision is shown. Above
-        /// the legend.
+        /// The categories of the event shown, a row each, its legend's colours on the line under it while the stage colours
+        /// are on: Colours (All), Generated, Simulated, Reconstructed (with its segmentation's colours), Background; then the
+        /// Filtering. Under the play row of the ROOT Viewer.
         /// </summary>
-        public static void HighlightRows(Physics.Event current)
+        public static void CategoryRows(Physics.Event current)
         {
-            HighlightRow(current);
-            SegmentationRow(current);
-            CollisionRow(current);
+            List<Chip> chips = StageColours.On ? LegendChips(current) : null;
+            ColoursRow();
+            foreach (Stage stage in CategoryStages)
+            {
+                CategoryRow(current, stage);
+                Stage mine = stage;
+                if (chips != null) DrawChips(chips, c => (c.Of ?? c.Under) == mine);
+            }
+            if (StageColours.HasBackground(current)) BackgroundRow();
+            if (chips != null) DrawChips(chips, c => c.Of == null && c.Under == null);
+            if (PlayControls.FilteringOffered(current)) FilteringRows(current);
         }
 
-        // Which collision of an event of several is shown: All, or one (its window of time, what belongs to another left
-        // out), as the Filter's slider sets it; how far about its time is set there. Nothing for an event of one collision.
-        private static void CollisionRow(Physics.Event current)
+        // A click's work, then the window drawn again from the start (what it was drawn from has changed).
+        private static void Then(Action work)
         {
-            IReadOnlyList<FrameCollisions.Collision> all = CollisionsToChoose(current);
-            if (all == null) return;
+            work();
+            GUIUtility.ExitGUI();
+        }
+
+        private static void RepaintViews()
+        {
+            SceneView.RepaintAll();
+            RootViewWindow.RepaintAll(); // the Player's rows and the Scene band, wherever they were not clicked
+        }
+
+        // Colours: All, every category shown in its colours.
+        private static void ColoursRow()
+        {
+            bool all = StageColours.Lit == 0 && !StageColours.HighlightBackground;
+            PanelStyle.Pills(new GUIContent("Colours", "Which categories are in their colours: each one's On, below. All: every category shown in them."), new List<PanelStyle.Pill>
+            {
+                PanelStyle.Pill.Switch("All", AllInColourTip, all, () => Then(SetAllInColour)),
+            });
+        }
+
+        // A category: Off, Grey or On; the generator's particle options, the reconstruction's segmentation colours.
+        private static void CategoryRow(Physics.Event current, Stage stage)
+        {
             EventFilter filter = EventFilter.Current;
-            int chosen = filter.CollisionOf(current);
+            StageLook look = StageColours.LookOf(stage, filter);
+            string holds = StageColours.Holds(current, stage) ? string.Empty : " The event shown holds nothing of it.";
+            var pills = new List<PanelStyle.Pill>();
+            for (int k = 0; k < LookNames.Length; k++)
+            {
+                var one = (StageLook)k;
+                bool can = StageColours.CanSetLook(stage, one, filter);
+                pills.Add(PanelStyle.Pill.Switch(LookNames[k], (can ? LookTips[k] : StageColours.LastInColourTip) + holds, look == one, () => Then(() => SetLook(stage, one)), can));
+            }
+            if (stage == Stage.Generator)
+            {
+                bool shown = look != StageLook.Off;
+                string off = shown ? string.Empty : " Generated is Off: show it to use this.";
+                pills.Add(PanelStyle.Pill.Note("·", null));
+                pills.Add(PanelStyle.Pill.Switch("Primaries only", PrimariesOnlyTip + off, filter.PrimariesOnly, () => Then(() =>
+                {
+                    filter.PrimariesOnly = !filter.PrimariesOnly;
+                    FilterChanged(filter);
+                    RepaintViews();
+                }), shown));
+                pills.Add(PanelStyle.Pill.Switch("One path each", OnePathEachTip + off, filter.GeneratorOnlyWhereNotSimulated, () => Then(() =>
+                {
+                    filter.GeneratorOnlyWhereNotSimulated = !filter.GeneratorOnlyWhereNotSimulated;
+                    FilterChanged(filter);
+                    RepaintViews();
+                }), shown));
+            }
+            else if (stage == Stage.Reconstruction) SegmentationPills(current, pills, look);
+            PanelStyle.Pills(new GUIContent(CategoryNames[(int)stage], CategoryTips[(int)stage] + LooksTip), pills);
+        }
+
+        // What the colours of the reconstruction's segmentation into collisions show: off (its stage's own colours), each
+        // hit's collision, right or wrong against the truth, or what was kept and dropped. For an event with a segmentation
+        // alone; usable while Reconstructed is On (and not under the background highlighted, which greys it).
+        private static void SegmentationPills(Physics.Event current, List<PanelStyle.Pill> pills, StageLook look)
+        {
+            Verdict verdict = Verdict.Of(current);
+            if (verdict == null || !verdict.HasSegmentation) return;
+            bool litBackground = StageColours.BackgroundHighlightedIn(current);
+            bool open = look == StageLook.On && !litBackground;
+            SegmentationColouring? drawn = StageColours.SegmentationOf(current, StageColours.LitIn(current));
+            bool canJudge = StageColours.CanJudgeSegmentation(current);
+            string maker = !string.IsNullOrEmpty(verdict.By) ? "the " + verdict.By : "the reconstruction";
+            string greyed = open ? "" : "\n\n" + (look != StageLook.On ? ReconstructedNotOnTip : "The reconstruction is drawn grey under the background highlighted: show the background without its highlight to see these colours.");
+            const string Unscored = " What was not scored: grey and faint, under the rest.";
+            pills.Add(PanelStyle.Pill.Note("· colours", "What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while Reconstructed is On. The legend under the row names what is drawn." + greyed, open));
+            pills.Add(PanelStyle.Pill.Switch("Off", "The segmented hits and towers in their stage's own colours, as if there were no segmentation." + greyed, open && !StageColours.SegmentationOn, () => Then(() => SetSegmentation(null)), open));
+            pills.Add(PanelStyle.Pill.Switch("Collisions", $"Each segmented hit in the colour of the collision {maker} put it in, its towers alike; what it rejected grey." + Unscored + greyed,
+                open && drawn == SegmentationColouring.Collisions, () => Then(() => SetSegmentation(SegmentationColouring.Collisions)), open));
+            pills.Add(PanelStyle.Pill.Switch("Right / wrong", (canJudge
+                    ? $"Each segmented hit by whether {maker} put it in the right collision, held against the truth: right green, shared orange, wrong red; what it rejected smaller and fainter, and what it rejected rightly (noise) grey."
+                    : FrameOverlay.IsOverlay(current) ? JudgeWithOverlayOffTip
+                    : "Not for this event: it holds no truth to hold the segmentation against (the true collision of each hit, or simulated hits and a ground truth); its collisions' colours instead.") + greyed,
+                open && drawn == SegmentationColouring.RightOrWrong, () => Then(() => SetSegmentation(SegmentationColouring.RightOrWrong)), open && canJudge));
+            pills.Add(PanelStyle.Pill.Switch("Kept / dropped", $"The filtering of {maker}: what it kept in a collision bright, what it rejected in a quiet colour of its own, smaller and fainter, under the rest." + Unscored + greyed,
+                open && drawn == SegmentationColouring.KeptOrDropped, () => Then(() => SetSegmentation(SegmentationColouring.KeptOrDropped)), open));
+        }
+
+        // The background: Off, Shown or Highlight. For an event that holds some.
+        private static void BackgroundRow()
+        {
+            BackgroundLook now = StageColours.BackgroundLookNow;
+            var pills = new List<PanelStyle.Pill>();
+            for (int k = 0; k < BackgroundLookNames.Length; k++)
+            {
+                var one = (BackgroundLook)k;
+                pills.Add(PanelStyle.Pill.Switch(BackgroundLookNames[k], BackgroundLookTips[k], now == one, () => Then(() => SetBackgroundLook(one))));
+            }
+            PanelStyle.Pills(new GUIContent("Background", BackgroundTip), pills);
+        }
+
+        // ---- the Filtering: a frame's candidates laid over one another, what was rejected left out, the cursors ----
+
+        // The frames whose every candidate was read (Read whole frame): their source, run and number.
+        private static readonly HashSet<(string Source, long Run, long Frame)> framesReadWhole = new HashSet<(string, long, long)>();
+
+        private static void FilteringRows(Physics.Event current)
+        {
+            FrameOverlay overlay = FrameOverlay.Of(current);
+            var pills = new List<PanelStyle.Pill>();
+            if (PlayControls.OverlayOffered(current))
+                pills.Add(PanelStyle.Pill.Switch("Frame overlay", PlayControls.FrameOverlayTip, FrameOverlay.On, () => Then(() => SetFrameOverlay(!FrameOverlay.On))));
+            pills.Add(PanelStyle.Pill.Switch($"Hide rejected ({PlayControls.Rejected(current)})", PlayControls.HideRejectedTip + (overlay != null ? " Counted: the frame shown's." : " Counted: the events kept."),
+                PlayControls.HideRejected, () => Then(() => SetHideRejected(!PlayControls.HideRejected))));
+            if (PlayControls.HasSegmentation(current))
+                pills.Add(PanelStyle.Pill.Switch("Hide GNN noise", PlayControls.HideGnnNoiseTip, PlayControls.HideGnnNoise, () => Then(() => SetHideGnnRejected(!PlayControls.HideGnnNoise))));
+            PanelStyle.Pills(new GUIContent("Filtering", FilteringTip), pills);
+            CandidateRow(current, overlay);
+            CollisionCursorRow(current, overlay);
+        }
+
+        // The candidate lit on a frame overlay: before, which, after, all; and every candidate of the frame read. A
+        // candidate alone in its frame with the overlay on: that, and the read.
+        private static void CandidateRow(Physics.Event current, FrameOverlay overlay)
+        {
+            bool alone = overlay == null && FrameOverlay.On && FrameOverlay.TryFrameOf(current, out _, out _);
+            if (overlay == null && !alone) return;
+            var pills = new List<PanelStyle.Pill>();
+            if (overlay != null)
+            {
+                int lit = FrameOverlay.CandidateLitIn(current);
+                pills.Add(PanelStyle.Pill.Switch("◀", "The candidate before: from All the last, from the first All.", false, () => Then(() => StepCandidate(-1))));
+                pills.Add(PanelStyle.Pill.Note(PlayControls.CandidateText(current), PlayControls.CandidateTip(current)));
+                pills.Add(PanelStyle.Pill.Switch("▶", "The candidate after: from All the first, from the last All.", false, () => Then(() => StepCandidate(1))));
+                pills.Add(PanelStyle.Pill.Switch("All", "Every candidate lit, each one's reconstruction in its own colour.", lit < 0, () => Then(() => LightCandidate(-1))));
+            }
+            else pills.Add(PanelStyle.Pill.Note("alone in its frame", "No other candidate of its time frame is kept: nothing to lay over it. Read whole frame reads them."));
+            string cannot = CannotReadWholeFrame(current, overlay);
+            pills.Add(PanelStyle.Pill.Switch("Read whole frame", cannot ?? "Reads every candidate of the frame from the event file, and keeps those not kept yet beside the others: one read, the file's event headers scanned.",
+                false, () => Then(() => ReadWholeFrame(current, overlay)), cannot == null));
+            PanelStyle.Pills(new GUIContent("Candidate", "The candidate lit, the others grey; All: each in its own colour. A click on a row of the list lights its candidate too."), pills);
+        }
+
+        // Why the frame's candidates cannot be read now; null: they can.
+        private static string CannotReadWholeFrame(Physics.Event current, FrameOverlay overlay)
+        {
+            Physics.Event one = overlay != null ? overlay.Candidates[0] : current;
+            int k = Verdict.Layout?.CandidatesPerFrame ?? 0;
+            if (k <= 0 || !FrameOverlay.TryFrameOf(one, out long frame, out _)) return "The scene's layout says its events are no candidates of time frames.";
+            if (PodioTools.Reading) return "Busy: events are being read.";
+            if (framesReadWhole.Contains((one.Header.Source ?? string.Empty, one.Header.Run, frame))) return "Every candidate of the frame is kept.";
+            if (string.IsNullOrEmpty(PodioTools.File) || PodioTools.Provider != "podio" || !System.IO.File.Exists(PodioTools.File)
+                || !string.Equals(System.IO.Path.GetFileName(PodioTools.File), one.Header.Source, StringComparison.Ordinal))
+                return "The frame's file is not the event file chosen (" + Where.ViewerEventFile + "): choose it there to read the frame.";
+            return null;
+        }
+
+        // Every candidate of the frame read, those not kept yet kept after the frame's last; the overlay made again.
+        private static void ReadWholeFrame(Physics.Event current, FrameOverlay overlay)
+        {
+            Physics.Event one = overlay != null ? overlay.Candidates[0] : current;
+            if (!FrameOverlay.TryFrameOf(one, out long frame, out _)) return;
+            List<Physics.Event> read = PodioTools.ReadFrame(PodioTools.File, frame, Verdict.Layout.CandidatesPerFrame, out string problem);
+            if (read == null)
+            {
+                Debug.LogWarning("RootView: " + problem);
+                RepaintViews();
+                return;
+            }
+            IReadOnlyList<Physics.Event> kept = EventPlayer.Events;
+            Physics.Event last = null;
+            foreach (Physics.Event e in kept)
+                if (FrameOverlay.SameFrame(one, e)) last = e;
+            foreach (Physics.Event e in read)
+            {
+                bool known = false;
+                foreach (Physics.Event k in kept)
+                    if (k.Header.Number == e.Header.Number && string.Equals(k.Header.Source, e.Header.Source, StringComparison.Ordinal)) { known = true; break; }
+                if (known) continue;
+                EventPlayer.InsertAfter(last, e);
+                last = e;
+            }
+            framesReadWhole.Add((one.Header.Source ?? string.Empty, one.Header.Run, frame));
+            EventTools.LayerOnDetector();
+            EventTools.HitsOnDetector();
+            EventPlayer.ShowAgain();
+            RepaintViews();
+        }
+
+        // The collision lit: All, or one of the target's (the candidate lit on an overlay, else the event); the collisions
+        // the GNN predicted held against those found.
+        private static void CollisionCursorRow(Physics.Event current, FrameOverlay overlay)
+        {
+            IReadOnlyList<FrameCollisions.Collision> all = PlayControls.CollisionsOffered(current);
+            if (overlay == null && all.Count < 1) return;
+            bool canLight = overlay == null || FrameOverlay.CandidateLitIn(current) >= 0;
+            string wait = canLight ? null : PlayControls.LightACandidateFirst;
+            Physics.Event target = FrameOverlay.Target(current);
+            int lit = FrameOverlay.CollisionLitIn(current);
             var pills = new List<PanelStyle.Pill>
             {
-                PanelStyle.Pill.Switch("All", $"All {all.Count} collisions: the whole frame, its clock free (the Filter's time window is for events of one collision).", chosen < 1, () => PickCollision(current, 0)),
+                PanelStyle.Pill.Switch("All", wait ?? "Every collision in its colours, none greyed.", lit < 1, () => Then(() => LightCollision(0)), canLight),
             };
             for (int k = 1; k <= all.Count; k++)
             {
                 int mine = k;
-                FrameCollisions.Collision c = all[k - 1];
-                pills.Add(PanelStyle.Pill.Switch(k.ToString(System.Globalization.CultureInfo.InvariantCulture), CollisionTooltip(current, c) + " How far about its time the window reaches: Filter > Around it.", chosen == k, () => PickCollision(current, mine)));
+                pills.Add(PanelStyle.Pill.Switch(PlayControls.CollisionName(all[k - 1], k), CollisionTooltip(target, all[k - 1], true), lit == k, () => Then(() => LightCollision(mine)), canLight));
             }
-            PanelStyle.Pills(new GUIContent("Collision", CollisionTip), pills);
+            string said = canLight ? PlayControls.MultiplicityText(current) : PlayControls.LightACandidateFirst;
+            if (said.Length > 0)
+                pills.Add(PanelStyle.Pill.Note(said, canLight ? "The collisions the classifier predicted for it, held against those found (N+: that many or more). ⚠: the two disagree." : said));
+            PanelStyle.Pills(new GUIContent("Collision", (wait != null ? wait + " " : string.Empty) + "One collision highlighted, the rest grey: what is of no collision too. " + PlayControls.CollisionCursorTip), pills);
         }
 
-        private static void PickCollision(Physics.Event current, int number)
+        // ---- the setters: every control of the categories and the Filtering, here or in the Scene band, goes through these ----
+
+        /// <summary>Gives a category a look (Off, Grey, On), the filter told when what it shows changed; kept for the next session. False: refused, nothing changed.</summary>
+        public static bool SetLook(Stage stage, StageLook look)
         {
-            EventFilter.Current.ChooseCollision(current, number);
-            EventFilter.NotifyChanged();
-            SceneView.RepaintAll();
-            RootViewWindow.RepaintAll(); // the Filter's slider, wherever it was not set
-            GUIUtility.ExitGUI();
+            bool done = PlayControls.SetLook(stage, look);
+            if (done) KeepHighlight();
+            return done;
         }
 
-        // The stages lit, adding up, or the background: a stage the event shown does not hold greyed out, the background
-        // where it holds none; All: every stage in its own colours.
-        private static void HighlightRow(Physics.Event current)
+        /// <summary>Every category shown in its colours (<see cref="StageColours.AllInColour"/>); kept for the next session.</summary>
+        public static void SetAllInColour()
         {
-            EventFilter filter = EventFilter.Current;
-            LitStages lit = StageColours.LitIn(current, filter);
-            bool litBackground = StageColours.BackgroundHighlightedIn(current), pickedBackground = StageColours.HighlightBackground;
-            bool all = StageColours.Lit == 0 && !pickedBackground;
-            var pills = new List<PanelStyle.Pill>();
-            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
-            {
-                Stage mine = stage;
-                bool held = StageColours.Holds(current, stage);
-                bool on = !litBackground && (!lit.Any || lit.Has(stage));
-                bool picked = StageColours.IsLit(stage);
-                string tip = HighlightNames[(int)stage] + ": in its own colours. The stages lit add up; those not lit are drawn grey and faint under them. ";
-                if (!held) tip += "The event shown holds nothing of it.";
-                else if (on && picked)
-                    tip += (StageColours.Lit != 0 && (StageColours.Lit & (StageColours.Lit - 1)) == 0 ? "Lit, alone: light another to add its colours." : "Lit. Click: grey it.");
-                else if (on)
-                    tip += "Lit: the latest stage this event holds, none of those picked being " + (pickedBackground ? "shown (Background, picked, is not in it)" : "in it or shown") + ".";
-                else tip += "Click: light it too" + (filter.Passes(stage) ? "." : ", and show it (it is not shown now).") + " It stays for the events that hold it.";
-                pills.Add(PanelStyle.Pill.Switch(HighlightNames[(int)stage], tip, on, () => PickHighlight(mine), held));
-            }
-            bool merged = StageColours.HasBackground(current);
-            string backgroundTip = "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), drawn in its own colour at every stage, and everything else grey and faint under it. "
-                + (!merged ? "Not for this event. " + StageColours.NoBackgroundTip
-                    : litBackground ? "Highlighted. Click a stage to light it instead."
-                    : "Click: highlight it" + (StageColours.ShowBackground ? "." : ", and show it (it is not shown now).") + " It stays for the events that hold background; the others are shown by their latest stage.");
-            pills.Add(PanelStyle.Pill.Switch("Background", backgroundTip, litBackground, PickHighlightBackground, merged));
-            pills.Add(PanelStyle.Pill.Switch("All", "Every stage in its own colours, the background and the detector's noise in theirs: nothing greyed.", all, () => PickHighlight(null)));
-            PanelStyle.Pills(new GUIContent("Highlight", "The stages drawn in their colours, adding up: those lit. The stages shown that are not lit are drawn grey and faint under them, with what was merged into the event from other sources (background), the detector's noise, and what a segmentation did not score. All three lit (All): nothing greyed. By default the reconstruction, or the latest stage an event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint. Which stages are shown at all: the legend's stage colours below (or Show stages)."), pills);
+            StageColours.AllInColour();
+            KeepHighlight();
+        }
+
+        /// <summary>The background left out, shown, or highlighted; kept for the next session.</summary>
+        public static void SetBackgroundLook(BackgroundLook look)
+        {
+            StageColours.SetBackgroundLook(look);
+            EditorPrefs.SetBool(HighlightBackgroundPref, look == BackgroundLook.Highlight);
+            RepaintViews();
+        }
+
+        /// <summary>A time frame's candidates laid over one another, or not (<see cref="FrameOverlay.On"/>); kept for the next session.</summary>
+        public static void SetFrameOverlay(bool on)
+        {
+            FrameOverlay.On = on;
+            EditorPrefs.SetBool(FrameOverlayPref, on);
+            RepaintViews();
+        }
+
+        /// <summary>The candidates the classifier rejected left out, or not (<see cref="EventFilter.HideRejectedCandidates"/>, kept with the filter).</summary>
+        public static void SetHideRejected(bool on)
+        {
+            PlayControls.HideRejected = on;
+            RepaintViews();
+        }
+
+        /// <summary>The hits the segmentation rejected left out, or not (<see cref="EventFilter.HideGnnRejected"/>, kept with the filter).</summary>
+        public static void SetHideGnnRejected(bool on)
+        {
+            PlayControls.HideGnnNoise = on;
+            RepaintViews();
+        }
+
+        /// <summary>Lights a candidate of the overlay shown by its place (-1: all of them).</summary>
+        public static void LightCandidate(int place)
+        {
+            FrameOverlay.LightCandidate(EventQueue.Current, place);
+            RepaintViews();
+        }
+
+        /// <summary>Lights the candidate after (or before) the one lit, through All.</summary>
+        public static void StepCandidate(int step)
+        {
+            FrameOverlay.StepCandidate(EventQueue.Current, step);
+            RepaintViews();
+        }
+
+        /// <summary>Lights a collision of the event shown, or of the candidate lit (its place + 1; 0: all of them).</summary>
+        public static void LightCollision(int number)
+        {
+            FrameOverlay.LightCollision(EventQueue.Current, number);
+            RepaintViews();
         }
 
         /// <summary>Lights a stage too, or greys it (the last lit stays); null: all of them. A stage lit is shown if it is not; the background's highlight let go. Kept for the next session.</summary>
@@ -726,63 +1027,14 @@ namespace RootView.EditorTools
             EditorPrefs.SetInt(LitPref, StageColours.Lit);
             EditorPrefs.DeleteKey(HighlightPref);
             EditorPrefs.SetBool(HighlightBackgroundPref, false);
-            SceneView.RepaintAll();
-            RootViewWindow.RepaintAll(); // the Player's buttons and the legend, wherever they were not clicked
+            RepaintViews();
         }
 
         /// <summary>
         /// Highlights the background (<see cref="StageColours.HighlightBackground"/>): in its colour, everything else grey and
         /// faint; no stage then, and the background drawn if it was left out. Kept for the next session.
         /// </summary>
-        public static void SetHighlightBackground()
-        {
-            StageColours.HighlightBackground = true;
-            EditorPrefs.SetBool(HighlightBackgroundPref, true);
-            SceneView.RepaintAll();
-            RootViewWindow.RepaintAll();
-        }
-
-        private static void PickHighlight(Stage? stage)
-        {
-            SetHighlight(stage);
-            GUIUtility.ExitGUI();
-        }
-
-        private static void PickHighlightBackground()
-        {
-            SetHighlightBackground();
-            GUIUtility.ExitGUI();
-        }
-
-        // What the colours of the reconstruction's segmentation into collisions show: off (its stage's own colours), each
-        // hit's collision, right or wrong against the truth, or what was kept and dropped. For an event with a
-        // segmentation alone; greyed while another stage is highlighted, whose picture draws the reconstruction grey.
-        private static void SegmentationRow(Physics.Event current)
-        {
-            Verdict verdict = Verdict.Of(current);
-            if (verdict == null || !verdict.HasSegmentation) return;
-            LitStages lit = StageColours.LitIn(current);
-            // (the background highlighted draws the reconstruction grey too, but for what stands for the background alone)
-            bool open = !StageColours.BackgroundHighlightedIn(current) && (!lit.Any || lit.Has(Stage.Reconstruction));
-            SegmentationColouring? drawn = StageColours.SegmentationOf(current, lit);
-            bool canJudge = StageColours.CanJudgeSegmentation(current);
-            string maker = !string.IsNullOrEmpty(verdict.By) ? "the " + verdict.By : "the reconstruction";
-            string greyed = open ? "" : "\n\nThe reconstruction is drawn grey: light it (Highlight) to see these colours.";
-            const string Unscored = " What was not scored: grey and faint, under the rest, while the reconstruction is highlighted.";
-            var pills = new List<PanelStyle.Pill>
-            {
-                PanelStyle.Pill.Switch("Off", "The segmented hits and towers in their stage's own colours, as if there were no segmentation." + greyed, open && !StageColours.SegmentationOn, () => PickSegmentation(null), open),
-                PanelStyle.Pill.Switch("Collisions", $"Each segmented hit in the colour of the collision {maker} put it in, its towers alike; what it rejected grey." + Unscored + greyed,
-                    open && drawn == SegmentationColouring.Collisions, () => PickSegmentation(SegmentationColouring.Collisions), open),
-                PanelStyle.Pill.Switch("Right / wrong", (canJudge
-                        ? $"Each segmented hit by whether {maker} put it in the right collision, held against the truth: right green, shared orange, wrong red; what it rejected smaller and fainter, and what it rejected rightly (noise) grey. What nothing can judge: grey and faint while the reconstruction is highlighted."
-                        : "Not for this event: it holds no truth to hold the segmentation against (the true collision of each hit, or simulated hits and a ground truth); its collisions' colours instead.") + greyed,
-                    open && drawn == SegmentationColouring.RightOrWrong, () => PickSegmentation(SegmentationColouring.RightOrWrong), open && canJudge),
-                PanelStyle.Pill.Switch("Kept / dropped", $"The filtering of {maker}: what it kept in a collision bright, what it rejected in a quiet colour of its own, smaller and fainter, under the rest." + Unscored + greyed,
-                    open && drawn == SegmentationColouring.KeptOrDropped, () => PickSegmentation(SegmentationColouring.KeptOrDropped), open),
-            };
-            PanelStyle.Pills(new GUIContent("Segmentation", "What the colours of the reconstruction's segmentation into collisions show, in both looks, the towers alike: while the reconstruction is highlighted, or nothing is. The legend below names what is drawn."), pills);
-        }
+        public static void SetHighlightBackground() => SetBackgroundLook(BackgroundLook.Highlight);
 
         /// <summary>What the segmentation's colours show (null: off, the stage's own colours); kept for the next session.</summary>
         public static void SetSegmentation(SegmentationColouring? choice)
@@ -792,14 +1044,7 @@ namespace RootView.EditorTools
             EditorPrefs.SetBool(SegmentationOnPref, StageColours.SegmentationOn);
             EditorPrefs.SetInt(SegmentationPref, (int)StageColours.Segmentation);
             EditorPrefs.SetBool(JudgeSegmentationPref, StageColours.JudgeSegmentation);
-            SceneView.RepaintAll();
-            RootViewWindow.RepaintAll();
-        }
-
-        private static void PickSegmentation(SegmentationColouring? choice)
-        {
-            SetSegmentation(choice);
-            GUIUtility.ExitGUI();
+            RepaintViews();
         }
 
         private static GUIStyle swatchOn, swatchOff;
@@ -852,44 +1097,38 @@ namespace RootView.EditorTools
             return clicked;
         }
 
-        // A stage's switch of the filter, flipped from the legend.
-        private static void FlipStage(Stage stage)
+        // A stage's colour clicked in the legend: Off, or shown again as it was picked (On where it is lit, else Grey).
+        private static void FlipStage(Stage stage) =>
+            SetLook(stage, StageColours.LookOf(stage) == StageLook.Off ? (StageColours.IsLit(stage) ? StageLook.On : StageLook.Grey) : StageLook.Off);
+
+        // A category shown again from one of its colours: as it was picked, so that one shown stays in colour.
+        private static void ShowStage(Stage stage)
         {
-            EventFilter filter = EventFilter.Current;
-            if (stage == Stage.Generator) filter.Generator = !filter.Generator;
-            else if (stage == Stage.Simulation) filter.Simulation = !filter.Simulation;
-            else filter.Reconstruction = !filter.Reconstruction;
-            EventFilter.NotifyChanged();
-            SceneView.RepaintAll();
+            if (StageColours.LookOf(stage) == StageLook.Off) SetLook(stage, StageColours.IsLit(stage) ? StageLook.On : StageLook.Grey);
         }
 
         private static void FlipQuality(Reconstructed quality)
         {
-            EventFilter filter = EventFilter.Current;
-            if (!filter.Reconstruction)
+            if (!EventFilter.Current.Reconstruction)
             {
                 // drawn off because its stage is off: the click draws this colour, stage and all
-                filter.Reconstruction = true;
                 StageColours.Show(quality, true);
+                ShowStage(Stage.Reconstruction);
                 EventFilter.NotifyChanged();
             }
             else StageColours.Show(quality, !StageColours.Shows(quality));
             SceneView.RepaintAll();
         }
 
-        private static void FlipBackground()
-        {
-            StageColours.ShowBackground = !StageColours.ShowBackground;
-            SceneView.RepaintAll();
-        }
+        private static void FlipBackground() =>
+            SetBackgroundLook(StageColours.BackgroundLookNow == BackgroundLook.Off ? BackgroundLook.Shown : BackgroundLook.Off);
 
         private static void FlipMissed()
         {
-            EventFilter filter = EventFilter.Current;
-            if (!filter.Simulation)
+            if (!EventFilter.Current.Simulation)
             {
-                filter.Simulation = true;
                 StageColours.ShowMissed = true;
+                ShowStage(Stage.Simulation);
                 EventFilter.NotifyChanged();
             }
             else StageColours.ShowMissed = !StageColours.ShowMissed;
@@ -1017,11 +1256,12 @@ namespace RootView.EditorTools
         }
 
         /// <summary>
-        /// The legend of the event shown: what each colour stands for, with how many there are, and a click on
-        /// a colour draws it or leaves it out — a stage (the filter's own switch) or, of the reconstruction,
-        /// how well it stands against the simulation. Under the highlight, what is drawn grey is shown grey.
+        /// The legend of the event shown: what each colour stands for, with how many there are, and what a click on it
+        /// does — a stage (its look), or, of the reconstruction, how well it stands against the simulation. What is drawn
+        /// grey is shown grey. Each colour goes under its category's row (<see cref="CategoryRows"/>): its stage, the stage
+        /// it is drawn with, or neither (the background).
         /// </summary>
-        public static void ColourLegend(Physics.Event current)
+        private static List<Chip> LegendChips(Physics.Event current)
         {
             RecoQuality q = RecoQuality.Of(current);
             EventFilter filter = EventFilter.Current;
@@ -1043,8 +1283,8 @@ namespace RootView.EditorTools
             LitStages lit = StageColours.LitIn(current, filter);
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
             bool Grey(Stage stage) => litBackground || lit.Greys(stage);
-            string greyed = lit.Any ? "\n\nDrawn grey and faint, under " + LitSaid(lit) + " (Highlight, above)."
-                : litBackground ? "\n\nDrawn grey and faint, under the background highlighted (Highlight, above)." : "";
+            string greyed = lit.Any ? "\n\nDrawn grey and faint, under " + LitSaid(lit) + " (the categories' Grey and On, above)."
+                : litBackground ? "\n\nDrawn grey and faint, under the background highlighted (Background, above)." : "";
             var chips = new List<Chip>
             {
                 new Chip
@@ -1130,29 +1370,62 @@ namespace RootView.EditorTools
                 {
                     Colour = lit.Any ? StageColours.Faint : StageColours.Background, Text = q.Compared ? "background " + Said(Reconstructed.Background) : "background",
                     Tooltip = $"Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), or made by the simulation of something the file does not hold: its {q.BackgroundParticles:N0} particles and {q.BackgroundHits:N0} simulated hits"
-                              + (q.Compared ? ", and the reconstructed hits and tracks that stand only for it" : "") + ", drawn in this colour. Never counted as wrong or missed. The same switch as Show's Background."
+                              + (q.Compared ? ", and the reconstructed hits and tracks that stand only for it" : "") + ", drawn in this colour. Never counted as wrong or missed. Click: Off, or Shown (the Background row)."
                               + (q.Compared ? Count(Reconstructed.Background, q.Background) : "") + apart
-                              + (lit.Any ? greyed : litBackground ? "\n\nHighlighted (Highlight, above): everything else grey and faint under it." : ""),
+                              + (lit.Any ? greyed : litBackground ? "\n\nHighlighted (Background, above): everything else grey and faint under it." : ""),
                     Shown = StageColours.ShowBackground, Click = FlipBackground, Set = on => StageColours.ShowBackground = on,
                 };
                 if (q.Compared) chips.Insert(chips.Count - 1, background);
                 else chips.Add(background);
             }
-            // the reconstruction's segmentation into collisions, in the colours its hits and towers are drawn in
-            SegmentationChips(current, chips, lit);
-            // as many on a line as the window's width takes
+            // the reconstruction's segmentation into collisions, in the colours its hits and towers are drawn in; on a frame
+            // overlay with no candidate lit, each candidate's colour in their place (its reconstruction is drawn in it)
+            if (!CandidateChips(current, chips, filter)) SegmentationChips(current, chips, lit);
+            return chips;
+        }
+
+        // A key colour of each candidate shown of a frame overlay with none lit, while Reconstructed is On: what its
+        // reconstruction is drawn in. A click lights it. False: not such an overlay.
+        private static bool CandidateChips(Physics.Event current, List<Chip> chips, EventFilter filter)
+        {
+            FrameOverlay overlay = FrameOverlay.Of(current);
+            if (overlay == null || FrameOverlay.CandidateLitIn(current) >= 0 || StageColours.LookOf(Stage.Reconstruction, filter) != StageLook.On) return false;
+            foreach (int place in overlay.Visible)
+            {
+                int mine = place, number = overlay.CandidateNumber(place);
+                bool rejected = FrameOverlay.IsRejected(overlay.Candidates[place]);
+                chips.Add(new Chip
+                {
+                    Colour = StageColours.CandidateColour(place), Text = "c" + number + (rejected ? " ✕" : string.Empty),
+                    Tooltip = $"Candidate {number}: its reconstructed hits and tracks, in this colour" + (rejected ? ". Rejected by the classifier, shown while Hide rejected is off." : "."),
+                    Shown = true, ClickSays = "Click: light it, the other candidates grey.", Click = () => LightCandidate(mine), Under = Stage.Reconstruction,
+                });
+            }
+            return true;
+        }
+
+        // The legend's colours that go under one category, as many on a line as the window's width takes, starting under
+        // the row's first pill. An Alt click still walks every colour of the legend (Solo).
+        private static void DrawChips(List<Chip> chips, Func<Chip, bool> inCategory)
+        {
             SwatchStyles();
-            float room = PanelStyle.LineWidth - 4f, used = 0f;
-            EditorGUILayout.BeginHorizontal();
+            float indent = PanelStyle.NameWidth, room = PanelStyle.LineWidth - indent - 8f, used = 0f;
+            bool open = false;
             for (int k = 0; k < chips.Count; k++)
             {
                 Chip chip = chips[k];
+                if (!inCategory(chip)) continue;
                 float width = swatchOn.CalcSize(new GUIContent(chip.Text)).x + swatchOn.margin.horizontal + 4f; // its margins and the gap after it
-                if (used > 0f && used + width > room)
+                if (!open || (used > 0f && used + width > room))
                 {
-                    GUILayout.FlexibleSpace();
-                    EditorGUILayout.EndHorizontal();
+                    if (open)
+                    {
+                        GUILayout.FlexibleSpace();
+                        EditorGUILayout.EndHorizontal();
+                    }
                     EditorGUILayout.BeginHorizontal();
+                    PanelStyle.PillIndent(indent);
+                    open = true;
                     used = 0f;
                 }
                 used += width;
@@ -1161,9 +1434,11 @@ namespace RootView.EditorTools
                 {
                     if (UnityEngine.Event.current.alt && chip.Set != null) Solo(chips, k);
                     else chip.Click();
+                    RepaintViews();
                     GUIUtility.ExitGUI();
                 }
             }
+            if (!open) return;
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
         }
@@ -1171,7 +1446,7 @@ namespace RootView.EditorTools
         // The colours the reconstruction's segmentation into collisions is drawn in (StageColours.SegmentationOf), each named
         // only where something is drawn in it (StageColours.Drawn), or where it is switched off: by collision, right or
         // wrong, or kept and dropped; and the hits it did not score, drawn grey. What they show is chosen in the
-        // Segmentation row above; the judgement's colours are switches of what is drawn, the others a key.
+        // Reconstructed row above (colours); the judgement's colours are switches of what is drawn, the others a key.
         // The stages lit in words: "the reconstruction lit", "the simulation and the reconstruction lit".
         private static string LitSaid(LitStages lit)
         {
@@ -1188,7 +1463,8 @@ namespace RootView.EditorTools
             ColoursDrawn drawn = StageColours.Drawn(current);
             string by = Verdict.Of(current)?.By;
             string maker = !string.IsNullOrEmpty(by) ? "the " + by : "the reconstruction";
-            const string Chosen = "Click: what these colours show is chosen in the Segmentation row above.";
+            const string Chosen = "Click: what these colours show is chosen in the Reconstructed row above (colours).";
+            bool noiseNamed = false;
             if (colouring == SegmentationColouring.RightOrWrong) JudgementChips(current, chips, drawn, lit);
             else
                 foreach (OutreachDisplay.KeyColour c in OutreachDisplay.SegmentationKey(current))
@@ -1199,8 +1475,21 @@ namespace RootView.EditorTools
                         : c.Name == "dropped" ? $"Reconstructed hits {maker} rejected, in none of its collisions, and their towers: what its filtering drops. Drawn smaller and fainter, under what it kept."
                         : c.Slot == 0 ? $"Reconstructed hits {maker} rejected: in none of the collisions it separated the event into, and their towers, drawn grey."
                         : $"Reconstructed hits {maker} put in its {which} collision, and the calorimeter towers they make, drawn in this colour.";
-                    chips.Add(new Chip { Colour = c.Colour, Text = text + $" {c.Hits:N0}", Tooltip = tooltip, Shown = true, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction });
+                    if (c.Name == "dropped" || c.Slot == 0)
+                    {
+                        // what it rejected: the switch of Hide GNN noise (Filtering)
+                        noiseNamed = true;
+                        chips.Add(NoiseChip(c.Colour, text + $" {c.Hits:N0}", tooltip));
+                    }
+                    else chips.Add(new Chip { Colour = c.Colour, Text = text + $" {c.Hits:N0}", Tooltip = tooltip, Shown = true, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction });
                 }
+            // hidden, what it rejected draws nothing to name: named still, to be shown again
+            if (!noiseNamed && EventFilter.Current.HideGnnRejected && colouring != SegmentationColouring.RightOrWrong)
+            {
+                bool dropped = colouring == SegmentationColouring.KeptOrDropped;
+                chips.Add(NoiseChip(dropped ? StageColours.Dropped : HitLayer.SlotColour(0), dropped ? "dropped" : "rejected",
+                    $"Reconstructed hits {maker} rejected, in none of its collisions, and their towers."));
+            }
             // (with nothing simulated, what was not scored is not judged either: the judgement's chip counts it)
             bool counted = colouring == SegmentationColouring.RightOrWrong && SegmentationQuality.Of(current)?.NotScoredNotJudged == true;
             if (drawn.NotScored > 0 && !counted)
@@ -1211,6 +1500,14 @@ namespace RootView.EditorTools
                     Shown = true, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction,
                 });
         }
+
+        // The hits the segmentation rejected, as a colour of the legend: shown, or left out (Hide GNN noise, Filtering).
+        private static Chip NoiseChip(Color colour, string text, string tooltip) => new Chip
+        {
+            Colour = colour, Text = text, Tooltip = tooltip + " Left out with Hide GNN noise (Filtering, below): a click on this colour does the same.",
+            Shown = !EventFilter.Current.HideGnnRejected, Click = () => SetHideGnnRejected(!EventFilter.Current.HideGnnRejected),
+            Set = on => EventFilter.Current.HideGnnRejected = !on, Under = Stage.Reconstruction,
+        };
 
         // The segmented hits by whether they were put in the right collision, each colour a switch: named where something is
         // drawn in it, or where it is switched off (to be switched on again).
@@ -1293,12 +1590,11 @@ namespace RootView.EditorTools
 
         private static void FlipSegmented(Segmented judged)
         {
-            EventFilter filter = EventFilter.Current;
-            if (!filter.Reconstruction)
+            if (!EventFilter.Current.Reconstruction)
             {
                 // drawn off because its stage is off: the click draws this colour, stage and all
-                filter.Reconstruction = true;
                 StageColours.Show(judged, true);
+                ShowStage(Stage.Reconstruction);
                 EventFilter.NotifyChanged();
             }
             else StageColours.Show(judged, !StageColours.Shows(judged));
@@ -1321,16 +1617,6 @@ namespace RootView.EditorTools
                 EditorPrefs.SetBool(StageColoursPref, on);
                 SceneView.RepaintAll();
             }
-        }
-
-        /// <summary>
-        /// What is drawn of the event shown, in a line or two that stay in sight: the colours' legend, each
-        /// colour a switch; with the stage colours off, the three stages as plain switches.
-        /// </summary>
-        public static void StageSwitches(Physics.Event current)
-        {
-            if (StageColours.On) ColourLegend(current);
-            else StagesRow(current);
         }
 
         /// <summary>What of the event is drawn besides its stages: tracks, hits, collections; Show all, or Back.</summary>
@@ -1434,11 +1720,6 @@ namespace RootView.EditorTools
             {
                 PanelStyle.Pill.Switch("Tracks", "The tracks, the incoming beams among them.", EventDrawing.ShowTracks, () => { EventDrawing.ShowTracks = !EventDrawing.ShowTracks; SceneView.RepaintAll(); GUIUtility.ExitGUI(); }),
                 PanelStyle.Pill.Switch("Hits", "The hits. (Calorimeter towers, made of hits, are the outreach look's own switch.)", EventDrawing.ShowHits, () => { EventDrawing.ShowHits = !EventDrawing.ShowHits; SceneView.RepaintAll(); GUIUtility.ExitGUI(); }),
-                // what was merged into the event from other sources: the legend's background chip, the same switch
-                PanelStyle.Pill.Switch("Background", StageColours.HasBackground(current)
-                        ? "What was merged into the event from other sources (beam gas, synchrotron radiation, other collisions): its particles' tracks, their hits, what was reconstructed of it alone and the towers of those hits. Off: all of it left out. The same switch as the legend's background."
-                        : "Background: what was merged into the event from other sources, drawn or left out. Not for this event. " + StageColours.NoBackgroundTip,
-                    StageColours.ShowBackground, () => { FlipBackground(); GUIUtility.ExitGUI(); }, StageColours.HasBackground(current)),
                 PanelStyle.Pill.MenuButton(CollectionsOff(current, filter), "Show or hide the event's collections — one detector's hits, one algorithm's tracks — grouped by the part of the detector they lie in. A step of the reconstruction or a repeat of another collection, as the experiment declares them, is off until switched on.", () => CollectionMenu.Of(current, filter).ShowAsContext(), !current.IsEmpty),
             };
             if (CanGoBack) pills.Add(PanelStyle.Pill.Switch("Back", "What was left out before Show all, left out again.", false, () => { Back(); GUIUtility.ExitGUI(); }));
@@ -1461,31 +1742,6 @@ namespace RootView.EditorTools
                 PanelStyle.Pill.Switch("Outside detector", "What a simulation follows beyond the detector — escaping muons, neutrons, photons, through the world's air for tens of metres — and the energy it leaves there. Nothing measures it. Off: tracks end at the detector's box, hits in no part are left out; on: all of it, those hits grey.", EventDrawing.OutsideDetector, () => { EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector; SceneView.RepaintAll(); }),
                 PanelStyle.Pill.Switch("Passive material", "Hits in parts that hold no sensitive detector (magnets, beam pipe, supports). A simulation that scores every volume, as RootView's Geant4 run does, leaves most of the energy there; no detector measures it.", EventDrawing.PassiveMaterial, () => { EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial; SceneView.RepaintAll(); }),
             });
-        }
-
-        // The three stages shown or not, with what the event holds of each; the same switches as the player bar's (not the
-        // highlight's, which picks the one drawn in its colours).
-        private static void StagesRow(Physics.Event current)
-        {
-            EventFilter filter = EventFilter.Current;
-            var pills = new List<PanelStyle.Pill>();
-            foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
-            {
-                Stage mine = stage;
-                bool on = filter.Passes(stage);
-                int particles = CountOf(current, ItemKind.Particle, stage), hits = CountOf(current, ItemKind.Hit, stage), tracks = CountOf(current, ItemKind.Track, stage);
-                bool any = particles + hits + tracks > 0;
-                string holds = (any ? $"{particles:N0} particles, {hits:N0} hits" + (tracks > 0 ? $", {tracks:N0} tracks" : "") : "Nothing in the event shown; the switch is for every event.") + (StageColours.On ? "" : "\n\nDrawn in the particle style's colours: the stages are not told apart by colour (Stage colours, under Style).");
-                pills.Add(PanelStyle.Pill.Switch(stage.ToString(), holds, on, () =>
-                {
-                    if (mine == Stage.Generator) filter.Generator = !on;
-                    else if (mine == Stage.Simulation) filter.Simulation = !on;
-                    else filter.Reconstruction = !on;
-                    EventFilter.NotifyChanged();
-                    SceneView.RepaintAll();
-                })); // always to press: greyed with an event that had none of the stage, it could not be switched for the next
-            }
-            PanelStyle.Pills(new GUIContent("Show stages", "Which stages are drawn at all. Generator: the initial interaction. Simulation: the transport through the detector (Geant4), which takes over from the generator. Reconstruction: what the algorithms concluded. Which of them is drawn in its colours, the others grey under it: Highlight, above."), pills);
         }
 
         /// <summary>One list of events as it stands in the window: how far it is scrolled, how tall the user made it.</summary>
@@ -1544,20 +1800,34 @@ namespace RootView.EditorTools
             }
             // (narrower, with a shorter title, in a narrow window: the event's name keeps most of the room)
             bool narrow = EditorGUIUtility.currentViewWidth < 400f;
-            // the counts' columns as wide as their widest count, and a gap before it, so that two never run together
+            // the counts' columns as wide as their widest count, and a gap before it, so that two never run together;
+            // candidates of time frames by their frame and number ("12·3"), the file's entry in the tooltip
+            VerdictLayout layout = Verdict.Layout;
+            bool candidates = layout != null && layout.CandidatesPerFrame > 0;
+            bool accepted = candidates && !string.IsNullOrEmpty(layout.AcceptedField);
             int mostParticles = 0, mostHits = 0;
             long mostEntry = 0;
+            string widestIndex = string.Empty;
             foreach (int i in rows)
             {
                 mostParticles = Mathf.Max(mostParticles, kept[i].Particles.Count);
                 mostHits = Mathf.Max(mostHits, kept[i].Hits.Count);
                 mostEntry = Math.Max(mostEntry, kept[i].Header.Entry);
+                string said = candidates ? CandidateIndex(kept[i]) : null;
+                if (said != null && said.Length > widestIndex.Length) widestIndex = said;
             }
+            if (widestIndex.Length > mostEntry.ToString().Length) widestIndex = widestIndex + " ";
+            else widestIndex = mostEntry.ToString();
+            // on a frame overlay: its candidates' rows tinted, the one lit's as the one shown
+            FrameOverlay overlay = FrameOverlay.Of(EventQueue.Current);
+            int litPlace = FrameOverlay.CandidateLitIn(EventQueue.Current);
+            Physics.Event litOne = overlay != null && litPlace >= 0 ? overlay.Candidates[litPlace] : null;
             const float Gap = 8f;
             float Wide(int most) => cellRight.CalcSize(new GUIContent(most.ToString("N0"))).x + Gap;
             // the first column: the row in its list (fired), or the file's own entry (read), as wide as the largest
-            float Index = fired ? (narrow ? 20f : 30f) : Mathf.Max(narrow ? 30f : 38f, cellIndex.CalcSize(new GUIContent(mostEntry.ToString())).x + 4f), Particles = Mathf.Max(narrow ? 40f : 70f, Wide(mostParticles)), HitsWidth = Mathf.Max(narrow ? 40f : 62f, Wide(mostHits));
-            const float Badges = 54f, Forget = 20f;
+            float Index = fired ? (narrow ? 20f : 30f) : Mathf.Max(narrow ? 30f : 38f, cellIndex.CalcSize(new GUIContent(widestIndex)).x + 4f), Particles = Mathf.Max(narrow ? 40f : 70f, Wide(mostParticles)), HitsWidth = Mathf.Max(narrow ? 40f : 62f, Wide(mostHits));
+            float Badges = accepted ? 73f : 54f;
+            const float Forget = 20f;
             // the columns, right to left, within a row's rect
             void Columns(Rect r, out Rect index, out Rect name, out Rect stages, out Rect particles, out Rect hits, out Rect forget)
             {
@@ -1573,9 +1843,11 @@ namespace RootView.EditorTools
             Rect head = EditorGUILayout.GetControlRect(false, HeaderHeight);
             head.xMin += 4f; head.xMax -= 4f + 14f; // the box's edge and its scrollbar
             Columns(head, out Rect hIndex, out Rect hName, out Rect hStages, out Rect hParticles, out Rect hHits, out _);
-            GUI.Label(hIndex, fired ? new GUIContent("#", "The row in the list.") : new GUIContent(narrow ? "Ent." : "Entry", "The file's own entry: what Read took."), PanelStyle.ColumnTitleRight);
+            GUI.Label(hIndex, fired ? new GUIContent("#", "The row in the list.")
+                : candidates ? new GUIContent(narrow ? "Fr." : "Frame", "Of a candidate of a time frame: its frame and its number in it (12·3); its entry in the file in the tooltip. Else the file's own entry: what Read took.")
+                : new GUIContent(narrow ? "Ent." : "Entry", "The file's own entry: what Read took."), PanelStyle.ColumnTitleRight);
             GUI.Label(hName, new GUIContent("Event", fired ? "What was fired, and what simulated it." : "What the file says of the event besides its name (the file's is the list's): its source, else its process."), PanelStyle.ColumnTitle);
-            GUI.Label(hStages, new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds."), PanelStyle.ColumnTitle);
+            GUI.Label(hStages, new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds." + (accepted ? " ✓ / ✕: the candidate accepted or rejected by the classifier." : "")), PanelStyle.ColumnTitle);
             GUI.Label(hParticles, new GUIContent(narrow ? "Part." : "Particles", "Particles"), PanelStyle.ColumnTitleRight);
             GUI.Label(hHits, "Hits", PanelStyle.ColumnTitleRight);
 
@@ -1609,16 +1881,19 @@ namespace RootView.EditorTools
                 float rowTop = row * RowHeight;
                 if (rowTop + RowHeight < list.Scroll.y || rowTop > list.Scroll.y + view) continue;
                 Physics.Event one = kept[i];
-                bool isShown = i == EventPlayer.Index;
+                bool inFrame = overlay != null && overlay.PlaceOf(one) >= 0;
+                bool isShown = overlay != null ? ReferenceEquals(one, litOne) : i == EventPlayer.Index;
                 Columns(r, out Rect index, out Rect name, out Rect stages, out Rect particles, out Rect hits, out Rect cross);
                 if (e.type == EventType.Repaint)
                 {
                     if (isShown) EditorGUI.DrawRect(r, selected);
-                    else if (picked.Contains(one)) EditorGUI.DrawRect(r, pickedColour);
+                    else if (inFrame || picked.Contains(one)) EditorGUI.DrawRect(r, pickedColour);
                     else if (r.Contains(e.mousePosition)) EditorGUI.DrawRect(r, hover);
                     else if (row % 2 == 1) EditorGUI.DrawRect(r, stripe);
                 }
-                GUI.Label(index, fired ? (row + 1).ToString() : one.Header.Entry.ToString(), cellIndex);
+                string candidate = candidates ? CandidateIndex(one) : null;
+                if (candidate != null) GUI.Label(index, new GUIContent(candidate, $"Frame {candidate.Replace("·", ", candidate ")}; entry {one.Header.Entry} of the file."), cellIndex);
+                else GUI.Label(index, fired ? (row + 1).ToString() : one.Header.Entry.ToString(), cellIndex);
                 GUI.Label(name, new GUIContent(ShortName(one), Described(one)), isShown ? cellBold : cell);
                 // a badge per stage: lit in the stage's colour when the event holds some of it
                 float x = stages.x;
@@ -1647,6 +1922,21 @@ namespace RootView.EditorTools
                             : "\n\nAn experiment's own algorithms, not run here: it comes with an event file, beside the file's own simulation.";
                     GUI.Label(b, new GUIContent(letter, tip), badge);
                     GUI.contentColor = was;
+                }
+                if (accepted)
+                {
+                    // the classifier's word on the candidate: accepted, rejected, or none
+                    bool? said = Verdict.AcceptedOf(one, layout);
+                    var b = new Rect(x, r.y + 3f, 16f, r.height - 6f);
+                    if (said.HasValue && e.type == EventType.Repaint)
+                    {
+                        Color c = said.Value ? StageColours.Good : StageColours.Wrong;
+                        EditorGUI.DrawRect(b, new Color(c.r * 0.62f, c.g * 0.62f, c.b * 0.62f, 1f));
+                    }
+                    double fake = Verdict.FakeOf(one, layout);
+                    string tip = (said == null ? "The classifier says nothing of this candidate." : said.Value ? "Accepted by the classifier." : "Rejected by the classifier.")
+                                 + (double.IsNaN(fake) ? "" : " P(fake) " + fake.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ".");
+                    GUI.Label(b, new GUIContent(said == null ? "" : said.Value ? "✓" : "✕", tip), badge);
                 }
                 GUI.Label(particles, one.Particles.Count.ToString("N0"), cellRight);
                 GUI.Label(hits, one.Hits.Count.ToString("N0"), cellRight);
@@ -1688,9 +1978,24 @@ namespace RootView.EditorTools
                 picked.Clear();
                 Shown();
             }
-            if (show >= 0 && show != EventPlayer.Index && EventPlayer.Show(show)) Shown();
+            if (show >= 0)
+            {
+                // on a frame overlay, the row's candidate lit too (within the frame shown, nothing pushed again)
+                Physics.Event clicked = kept[show];
+                bool moved = show != EventPlayer.Index && EventPlayer.Show(show);
+                if (FrameOverlay.IsOverlay(EventQueue.Current))
+                {
+                    FrameOverlay.LightCandidateOf(EventQueue.Current, clicked);
+                    moved = true;
+                }
+                if (moved) Shown();
+            }
             if (e.type == EventType.MouseMove) RootViewWindow.RepaintAll(); // the hover follows the pointer
         }
+
+        // A candidate of a time frame as the list says it, "12·3"; null for any other event.
+        private static string CandidateIndex(Physics.Event one) =>
+            FrameOverlay.TryFrameOf(one, out long frame, out int candidate) ? frame.ToString(System.Globalization.CultureInfo.InvariantCulture) + "·" + candidate.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
 
         // "Process: DIS  ·  Reconstructed as: DIS (p = 0.87)": what is known of the two, empty if neither.
         internal static string ProcessLine(Physics.Event one)

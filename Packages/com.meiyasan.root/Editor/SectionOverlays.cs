@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using RootView.Physics;
+using RootView.Player;
 using RootView.Rendering;
 using UnityEditor;
 using UnityEditor.Overlays;
@@ -9,39 +10,27 @@ using UnityEngine.UIElements;
 namespace RootView.EditorTools
 {
     /// <summary>
-    /// What is drawn, in the Scene view: which stages of the event, the one highlighted, what of it is
-    /// shown, the magnetic field, the outreach look, its light and attract mode (as the Viewer's Filter,
-    /// Style, Outreach and Field sections and the Player have them).
+    /// What is drawn, in the Scene view: the event's categories (each Off, Grey or On), its background, the
+    /// Filtering, what of it is shown, the magnetic field, the outreach look, its light and attract mode (as the
+    /// Viewer's Filter, Style, Outreach and Field sections and the Player have them).
     /// </summary>
     // Opened from the ROOT band (RootBand): no longer an overlay of its own.
     public sealed class DisplayOverlay : Overlay
     {
         public const float WidestPx = 520f;
 
-        private static readonly string[] StageNames = { "Generator", "Simulation", "Reconstruction" };
-        private static readonly string[] StageTips =
+        // The categories as their lines name them, and their three looks.
+        private static readonly string[] CategoryWords = { "generated", "simulated", "reconstructed" };
+        private static readonly string[] CategoryTips =
         {
-            "Generator: the event as the generator made it — its final-state particles (and the beams).",
-            "Simulation: what Geant4 (RootView's run, or the experiment's own) made of it — the particles in the detector and the hits they left.",
-            "Reconstruction: what the experiment's reconstruction found — its hits, clusters and particles.",
+            "Generated: what the generator made, the collision itself before any detector.",
+            "Simulated: what the simulation made of it in the detector, its particles and the hits they left.",
+            "Reconstructed: what the reconstruction concluded, its hits, tracks and clusters.",
         };
-
-        // The stages as the highlight names them.
-        private static readonly string[] HighlightNames = { "Generated", "Simulation", "Reconstruction" };
-
-        // What the background's highlight and switch do.
-        private const string BackgroundHighlightTip = "Background: what was merged into the event from other sources (beam gas, synchrotron radiation, other collisions), drawn in its own colour at every stage, and everything else grey and faint under it.";
-        private const string ShowBackgroundTip = "Draw what was merged into the event from other sources: its particles' tracks, their hits, what was reconstructed of it alone, the towers of those hits. The same switch as the legend's background.";
-
-        /// <summary>A stage's switch pressed: the stage shown or hidden, in either look. (Which one is drawn in its colours, the others grey under it, is the highlight's.)</summary>
-        public static void ToggleStage(Stage stage)
-        {
-            EventFilter f = EventFilter.Current;
-            if (stage == Stage.Generator) f.Generator = !f.Generator;
-            else if (stage == Stage.Simulation) f.Simulation = !f.Simulation;
-            else f.Reconstruction = !f.Reconstruction;
-            EventFilter.NotifyChanged();
-        }
+        private static readonly string[] LookNames = { "Off", "Grey", "On" };
+        private static readonly string[] LookTips = { "Left out: not drawn.", "Drawn grey and faint, under the categories in colour.", "In its own colours." };
+        private const int CollisionPills = 6;
+        private const string RightOrWrongTip = "Whether each segmented hit was put in the right collision, held against the truth: right green, shared orange, wrong red; noise rejected rightly grey.";
 
         public override VisualElement CreatePanelContent()
         {
@@ -49,40 +38,67 @@ namespace RootView.EditorTools
             var rows = new OverlayRows(controls);
 
             // Three sections: the event, the field, the outreach look.
-            VisualElement stagesRow = rows.Row("Event", "The event drawn: its stages, the one highlighted, and what of it and of the detector is shown.");
-            OverlayRows.SubWord(stagesRow, "show", "Which stages of the event are drawn at all.");
-            var stageButtons = new Button[3];
+            // The categories, each Off, Grey or On, as the Player's rows set them (every click through EventsWindow's setters).
+            VisualElement coloursRow = rows.Row("Event", "The event drawn: its categories, each Off, Grey or On, its background, the Filtering, and what of it and of the detector is shown.");
+            OverlayRows.SubWord(coloursRow, "colours", "Which categories are in their colours: each one's On.");
+            Button allInColour = OverlayRows.Pill(coloursRow, "All", EventsWindow.AllInColourTip, EventsWindow.SetAllInColour);
+            var lookButtons = new Button[3][];
+            var segmentationPills = new List<VisualElement>();
+            Button segmentationOff = null, byCollision = null, rightOrWrong = null, keptOrDropped = null;
             for (int k = 0; k < 3; k++)
             {
-                Stage mine = (Stage)k;
-                stageButtons[k] = OverlayRows.Pill(stagesRow, StageNames[k], StageTips[k], () => ToggleStage(mine));
+                var stage = (Stage)k;
+                VisualElement row = rows.SubRow(CategoryWords[k], CategoryTips[k] + " Off: left out. Grey: grey and faint under what is in colour. On: in its own colours.");
+                lookButtons[k] = new Button[3];
+                for (int l = 0; l < 3; l++)
+                {
+                    var look = (StageLook)l;
+                    lookButtons[k][l] = OverlayRows.Pill(row, LookNames[l], LookTips[l], () => EventsWindow.SetLook(stage, look));
+                }
+                if (stage != Stage.Reconstruction) continue;
+                // what the colours of a reconstruction's segmentation into collisions show, while Reconstructed is On
+                var gap = new Label("· colours") { tooltip = "What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while Reconstructed is On.", style = { opacity = 0.55f, unityTextAlign = TextAnchor.MiddleLeft } };
+                row.Add(gap);
+                segmentationOff = OverlayRows.Pill(row, "Off", "The segmented hits and towers in their stage's own colours.", () => EventsWindow.SetSegmentation(null));
+                byCollision = OverlayRows.Pill(row, "Collisions", "Each segmented hit in the colour of the collision it was put in; what was rejected grey.", () => EventsWindow.SetSegmentation(SegmentationColouring.Collisions));
+                rightOrWrong = OverlayRows.Pill(row, "Right / wrong", RightOrWrongTip, () => EventsWindow.SetSegmentation(SegmentationColouring.RightOrWrong));
+                keptOrDropped = OverlayRows.Pill(row, "Kept / dropped", "The segmentation's filtering: what it kept in a collision, and what it dropped.", () => EventsWindow.SetSegmentation(SegmentationColouring.KeptOrDropped));
+                segmentationPills.AddRange(new VisualElement[] { gap, segmentationOff, byCollision, rightOrWrong, keptOrDropped });
             }
 
-            // the stage drawn in its colours, the others shown grey and faint under it (the Player's Highlight)
-            VisualElement highlightRow = rows.SubRow("highlight", "The stages drawn in their colours, adding up: the other stages shown are drawn grey and faint under them, with the background, the detector's noise and what a segmentation did not score. All: nothing greyed. By default the reconstruction, or the latest stage an event holds. Or the background, in an event that holds some: in its colour, everything else grey and faint.");
-            var highlightButtons = new Button[4];
-            for (int k = 0; k < 3; k++)
+            // the background, for an event that holds some: left out, shown, or highlighted
+            VisualElement backgroundRow = rows.SubRow("background", EventsWindow.BackgroundTip);
+            var backgroundButtons = new Button[3];
+            for (int l = 0; l < 3; l++)
             {
-                Stage mine = (Stage)k;
-                highlightButtons[k] = OverlayRows.Pill(highlightRow, HighlightNames[k], HighlightNames[k] + ": in its own colours, or grey (click). The stages lit add up; the last one lit stays.", () => EventsWindow.SetHighlight(mine));
+                var look = (BackgroundLook)l;
+                backgroundButtons[l] = OverlayRows.Pill(backgroundRow, EventsWindow.BackgroundLookNames[l], EventsWindow.BackgroundLookTips[l], () => EventsWindow.SetBackgroundLook(look));
             }
-            // the background, in an event that holds some (the Player's Highlight > Background)
-            Button highlightBackground = OverlayRows.Pill(highlightRow, "Background", BackgroundHighlightTip, EventsWindow.SetHighlightBackground);
-            highlightButtons[3] = OverlayRows.Pill(highlightRow, "All", "Every stage in its own colours: nothing greyed.", () => EventsWindow.SetHighlight(null));
 
-            // what the colours of a reconstruction's segmentation into collisions show (the Player's Segmentation)
-            VisualElement segmentationRow = rows.SubRow("segmentation", "What the colours of the reconstruction's segmentation into collisions show, hits and towers alike, while the reconstruction is highlighted or nothing is. For an event with a segmentation.");
-            Button segmentationOff = OverlayRows.Pill(segmentationRow, "Off", "The segmented hits and towers in their stage's own colours.", () => EventsWindow.SetSegmentation(null));
-            Button byCollision = OverlayRows.Pill(segmentationRow, "Collisions", "Each segmented hit in the colour of the collision it was put in; what was rejected grey.", () => EventsWindow.SetSegmentation(SegmentationColouring.Collisions));
-            Button rightOrWrong = OverlayRows.Pill(segmentationRow, "Right / wrong", "Whether each segmented hit was put in the right collision, held against the truth: right green, shared orange, wrong red; noise rejected rightly grey.", () => EventsWindow.SetSegmentation(SegmentationColouring.RightOrWrong));
-            Button keptOrDropped = OverlayRows.Pill(segmentationRow, "Kept / dropped", "The segmentation's filtering: what it kept in a collision, and what it dropped.", () => EventsWindow.SetSegmentation(SegmentationColouring.KeptOrDropped));
+            // the Filtering: a time frame's candidates laid over one another, what was rejected left out, the cursors
+            VisualElement filteringRow = rows.SubRow("filtering", EventsWindow.FilteringTip);
+            Button frameOverlay = OverlayRows.Pill(filteringRow, "Overlay", PlayControls.FrameOverlayTip, () => EventsWindow.SetFrameOverlay(!FrameOverlay.On));
+            Button hideRejected = OverlayRows.Pill(filteringRow, "Hide rejected", PlayControls.HideRejectedTip, () => EventsWindow.SetHideRejected(!PlayControls.HideRejected));
+            Button gnnNoise = OverlayRows.Pill(filteringRow, "GNN noise", "Hide GNN noise. " + PlayControls.HideGnnNoiseTip, () => EventsWindow.SetHideGnnRejected(!PlayControls.HideGnnNoise));
+            VisualElement candidateRow = rows.SubRow("candidate", "The candidate of the frame overlay lit, the others grey; All: each in its own colour.");
+            OverlayRows.Pill(candidateRow, "◀", "The candidate before: from All the last, from the first All.", () => EventsWindow.StepCandidate(-1));
+            Label candidateNote = OverlayRows.Note(candidateRow);
+            OverlayRows.Pill(candidateRow, "▶", "The candidate after: from All the first, from the last All.", () => EventsWindow.StepCandidate(1));
+            Button allCandidates = OverlayRows.Pill(candidateRow, "All", "Every candidate lit, each one's reconstruction in its own colour.", () => EventsWindow.LightCandidate(-1));
+            VisualElement collisionRow = rows.SubRow("collision", "One collision highlighted, the rest grey. " + PlayControls.CollisionCursorTip);
+            Button allCollisions = OverlayRows.Pill(collisionRow, "All", "Every collision in its colours, none greyed.", () => EventsWindow.LightCollision(0));
+            var collisionButtons = new Button[CollisionPills];
+            for (int k = 0; k < CollisionPills; k++)
+            {
+                int mine = k + 1;
+                collisionButtons[k] = OverlayRows.Pill(collisionRow, mine.ToString(System.Globalization.CultureInfo.InvariantCulture), PlayControls.CollisionCursorTip, () => EventsWindow.LightCollision(mine));
+            }
+            Label multiplicity = OverlayRows.Note(collisionRow);
 
             // what of it is shown
             VisualElement showRow = rows.SubRow("draw", "What of the event and the detector is drawn.");
             Button tracks = OverlayRows.Pill(showRow, "Tracks", "Draw the tracks, the incoming beams among them.", () => EventDrawing.ShowTracks = !EventDrawing.ShowTracks);
             Button hits = OverlayRows.Pill(showRow, "Hits", "Draw the hits. (Calorimeter towers are the outreach look's.)", () => EventDrawing.ShowHits = !EventDrawing.ShowHits);
-            // what was merged into the event from other sources: the legend's background chip, the same switch
-            Button background = OverlayRows.Pill(showRow, "Background", ShowBackgroundTip, () => StageColours.ShowBackground = !StageColours.ShowBackground);
             Button passive = OverlayRows.Pill(showRow, "Passive material", "Hits in passive material: parts that hold no sensitive detector (magnets, beam pipe, supports). Off: only hits in parts that measure.", () => EventDrawing.PassiveMaterial = !EventDrawing.PassiveMaterial);
             Button outside = OverlayRows.Pill(showRow, "Outside detector", "What a simulation follows beyond the detector, and the energy left in the air round it. Off: tracks end at the detector's box, hits in no part are left out.", () => EventDrawing.OutsideDetector = !EventDrawing.OutsideDetector);
             Button smooth = OverlayRows.Pill(showRow, "Smooth edges", "Anti-aliasing of the Scene view's picture (FXAA): no stairs on edges, no shimmer of fine detail as one zooms.", () => EdgeSmoothingPreference.On = !EdgeSmoothingPreference.On);
@@ -166,31 +182,83 @@ namespace RootView.EditorTools
                 if (!anything) return;
 
                 EventFilter f = EventFilter.Current;
-                bool[] on = { f.Generator, f.Simulation, f.Reconstruction };
+                // the categories, lit and greyed as the Player's rows are
+                OverlayRows.Light(allInColour, StageColours.Lit == 0 && !StageColours.HighlightBackground);
                 for (int k = 0; k < 3; k++)
                 {
                     var stage = (Stage)k;
-                    int items = EventsWindow.ItemsOf(current, stage);
-                    OverlayRows.Light(stageButtons[k], on[k], items > 0);
-                    stageButtons[k].tooltip = StageTips[k] + (items > 0 ? (on[k] ? " Shown: click to hide." : " Hidden: click to show.") : " The event shown has none.");
+                    StageLook look = StageColours.LookOf(stage, f);
+                    string holds = StageColours.Holds(current, stage) ? string.Empty : " The event shown holds nothing of it.";
+                    for (int l = 0; l < 3; l++)
+                    {
+                        bool can = StageColours.CanSetLook(stage, (StageLook)l, f);
+                        OverlayRows.Light(lookButtons[k][l], (int)look == l, can);
+                        lookButtons[k][l].tooltip = (can ? LookTips[l] : StageColours.LastInColourTip) + holds;
+                    }
                 }
-                LitStages lit = StageColours.LitIn(current, f);
-                bool litBackgroundHere = StageColours.BackgroundHighlightedIn(current);
-                for (int k = 0; k < 3; k++) OverlayRows.Light(highlightButtons[k], !litBackgroundHere && (!lit.Any || lit.Has((Stage)k)), StageColours.Holds(current, (Stage)k));
-                // the background's highlight and switch: only for an event that holds known background, else greyed and said why
-                bool merged = StageColours.HasBackground(current);
-                OverlayRows.Light(highlightBackground, StageColours.BackgroundHighlightedIn(current), merged);
-                highlightBackground.tooltip = merged ? BackgroundHighlightTip : BackgroundHighlightTip + " Not for this event. " + StageColours.NoBackgroundTip;
-                OverlayRows.Light(highlightButtons[3], StageColours.Lit == 0 && !StageColours.HighlightBackground);
-                OverlayRows.Light(background, StageColours.ShowBackground, merged);
-                background.tooltip = merged ? ShowBackgroundTip : ShowBackgroundTip + " Not for this event. " + StageColours.NoBackgroundTip;
                 Verdict verdict = current.IsEmpty ? null : Verdict.Of(current);
                 bool segmented = verdict != null && verdict.HasSegmentation;
-                bool coloured = StageColours.SegmentationOn;
-                OverlayRows.Light(segmentationOff, !coloured, segmented);
-                OverlayRows.Light(byCollision, coloured && StageColours.Segmentation == SegmentationColouring.Collisions, segmented);
-                OverlayRows.Light(rightOrWrong, coloured && StageColours.Segmentation == SegmentationColouring.RightOrWrong, segmented && StageColours.CanJudgeSegmentation(current));
-                OverlayRows.Light(keptOrDropped, coloured && StageColours.Segmentation == SegmentationColouring.KeptOrDropped, segmented);
+                foreach (VisualElement one in segmentationPills) one.style.display = segmented ? DisplayStyle.Flex : DisplayStyle.None;
+                if (segmented)
+                {
+                    // usable while Reconstructed is On (and not greyed under the background highlighted)
+                    bool open = StageColours.LookOf(Stage.Reconstruction, f) == StageLook.On && !StageColours.BackgroundHighlightedIn(current);
+                    bool coloured = StageColours.SegmentationOn;
+                    string wait = open ? string.Empty : " " + EventsWindow.ReconstructedNotOnTip;
+                    OverlayRows.Light(segmentationOff, !coloured, open);
+                    OverlayRows.Light(byCollision, coloured && StageColours.Segmentation == SegmentationColouring.Collisions, open);
+                    bool canJudge = StageColours.CanJudgeSegmentation(current);
+                    OverlayRows.Light(rightOrWrong, coloured && StageColours.Segmentation == SegmentationColouring.RightOrWrong, open && canJudge);
+                    rightOrWrong.tooltip = (canJudge ? RightOrWrongTip : FrameOverlay.IsOverlay(current) ? EventsWindow.JudgeWithOverlayOffTip : RightOrWrongTip + " Not for this event: it holds no truth to hold the segmentation against.") + wait;
+                    OverlayRows.Light(keptOrDropped, coloured && StageColours.Segmentation == SegmentationColouring.KeptOrDropped, open);
+                }
+                // the background's row: only for an event that holds known background
+                bool merged = StageColours.HasBackground(current);
+                backgroundRow.parent.style.display = merged ? DisplayStyle.Flex : DisplayStyle.None;
+                BackgroundLook background = StageColours.BackgroundLookNow;
+                for (int l = 0; l < 3; l++) OverlayRows.Light(backgroundButtons[l], (int)background == l);
+                // the Filtering, under the Player's conditions
+                bool filtering = PlayControls.FilteringOffered(current);
+                FrameOverlay overlay = FrameOverlay.Of(current);
+                filteringRow.parent.style.display = filtering ? DisplayStyle.Flex : DisplayStyle.None;
+                if (filtering)
+                {
+                    frameOverlay.style.display = PlayControls.OverlayOffered(current) ? DisplayStyle.Flex : DisplayStyle.None;
+                    OverlayRows.Light(frameOverlay, FrameOverlay.On);
+                    hideRejected.text = $"Hide rejected ({PlayControls.Rejected(current)})";
+                    OverlayRows.Light(hideRejected, PlayControls.HideRejected);
+                    gnnNoise.style.display = PlayControls.HasSegmentation(current) ? DisplayStyle.Flex : DisplayStyle.None;
+                    OverlayRows.Light(gnnNoise, PlayControls.HideGnnNoise);
+                }
+                candidateRow.parent.style.display = filtering && overlay != null ? DisplayStyle.Flex : DisplayStyle.None;
+                int litCandidate = FrameOverlay.CandidateLitIn(current);
+                if (filtering && overlay != null)
+                {
+                    int shown = overlay.Visible.Count;
+                    candidateNote.text = litCandidate < 0 ? $"All {shown}" : $"c{overlay.CandidateNumber(litCandidate)} / {shown}";
+                    candidateNote.tooltip = PlayControls.CandidateText(current) + "\n" + PlayControls.CandidateTip(current);
+                    OverlayRows.Light(allCandidates, litCandidate < 0);
+                }
+                IReadOnlyList<FrameCollisions.Collision> collisionsOffered = filtering ? PlayControls.CollisionsOffered(current) : System.Array.Empty<FrameCollisions.Collision>();
+                bool collisionsShown = filtering && (overlay != null || collisionsOffered.Count >= 1);
+                collisionRow.parent.style.display = collisionsShown ? DisplayStyle.Flex : DisplayStyle.None;
+                if (collisionsShown)
+                {
+                    bool canLight = overlay == null || litCandidate >= 0;
+                    int litCollision = FrameOverlay.CollisionLitIn(current);
+                    OverlayRows.Light(allCollisions, litCollision < 1, canLight);
+                    allCollisions.tooltip = canLight ? "Every collision in its colours, none greyed." : PlayControls.LightACandidateFirst;
+                    for (int k = 0; k < CollisionPills; k++)
+                    {
+                        bool used = k < collisionsOffered.Count;
+                        collisionButtons[k].style.display = used ? DisplayStyle.Flex : DisplayStyle.None;
+                        if (!used) continue;
+                        collisionButtons[k].text = PlayControls.CollisionName(collisionsOffered[k], k + 1);
+                        OverlayRows.Light(collisionButtons[k], litCollision == k + 1, canLight);
+                    }
+                    multiplicity.text = canLight ? PlayControls.MultiplicityText(current) : PlayControls.LightACandidateFirst;
+                    multiplicity.tooltip = canLight ? "The collisions the classifier predicted, held against those found (N+: that many or more). ⚠: the two disagree." : string.Empty;
+                }
                 OverlayRows.Light(tracks, EventDrawing.ShowTracks);
                 OverlayRows.Light(hits, EventDrawing.ShowHits);
                 OverlayRows.Light(passive, EventDrawing.PassiveMaterial);

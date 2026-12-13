@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace RootView.Physics
 {
@@ -15,13 +16,34 @@ namespace RootView.Physics
         /// The two as one, under <paramref name="header"/>. What was left out of each as exact repeats when it was read
         /// (<see cref="EventHeader.Repeats"/>) goes with its hits: the record is theirs, not the header's.
         /// </summary>
-        public static Event Combine(Event first, Event second, EventHeader header)
+        public static Event Combine(Event first, Event second, EventHeader header) => CombineAll(new[] { first, second }, header);
+
+        /// <summary>
+        /// Several events as one, in their order, under <paramref name="header"/>: each item's index is its index in its event plus the
+        /// counts of the events before it. What was left out of each as exact repeats goes with its hits, as in <see cref="Combine"/>.
+        /// </summary>
+        public static Event CombineAll(IReadOnlyList<Event> events, EventHeader header)
         {
-            header.Repeats = RepeatsLeftOut.Joined(first.Header.Repeats, second.Header.Repeats);
-            // what was placed at an impact keeps the record of it (the first's, where both have one)
-            var builder = new EventBuilder { Header = header, PlacedAt = first.HasPlacedTimes ? first.PlacedAt : second.PlacedAt };
-            Append(builder, first, 0, 0, 0, 0, 0);
-            Append(builder, second, first.Particles.Count, first.TrackPoints.Count, first.Hits.Count, first.Clusters.Count, first.Tracks.Count);
+            RepeatsLeftOut repeats = null;
+            double placedAt = double.NaN;
+            foreach (Event e in events)
+            {
+                repeats = RepeatsLeftOut.Joined(repeats, e.Header.Repeats);
+                // what was placed at an impact keeps the record of it (the first's, where several have one)
+                if (double.IsNaN(placedAt) && e.HasPlacedTimes) placedAt = e.PlacedAt;
+            }
+            header.Repeats = repeats;
+            var builder = new EventBuilder { Header = header, PlacedAt = placedAt };
+            int particles = 0, points = 0, hits = 0, clusters = 0, tracks = 0;
+            foreach (Event e in events)
+            {
+                Append(builder, e, particles, points, hits, clusters, tracks);
+                particles += e.Particles.Count;
+                points += e.TrackPoints.Count;
+                hits += e.Hits.Count;
+                clusters += e.Clusters.Count;
+                tracks += e.Tracks.Count;
+            }
             return builder.Build();
         }
 

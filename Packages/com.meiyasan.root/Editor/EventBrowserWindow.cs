@@ -16,7 +16,7 @@ namespace RootView.EditorTools
     /// The ROOT Viewer's Particles &amp; hits section shows these tables (<see cref="DrawContent"/>):
     /// the particles' everyday columns, and every column once the section is expanded. Events are
     /// read and fired at the Viewer's top, and filtered in its Filter section. A particle the filter,
-    /// the legend or Show's Background leaves out of the scene is listed greyed, or not listed with
+    /// the legend or the Background row leaves out of the scene is listed greyed, or not listed with
     /// Drawn only. (A <see cref="HostedPage"/>, not a window, whatever its name says.)
     /// </summary>
     public sealed class EventBrowserWindow : HostedPage
@@ -312,13 +312,13 @@ namespace RootView.EditorTools
             }
 
             PanelStyle.Note($"{particles.Count:N0} particles" + (current.HasBackground ? $" ({current.BackgroundParticles:N0} background)" : "") + (filtering ? $", {byFilter:N0} shown by the filter" : "") + $"; {current.Hits.Count:N0} hits; {current.TimeMin:F2} to {current.TimeMax:F2} ns.",
-                "Units: GeV/c, rad, ns. " + (listedDrawnOnly ? "Drawn only: what the filter (" + Where.ViewerFilter + "), the legend or Show's Background leaves out is not listed." : "Greyed: left out by the filter (" + Where.ViewerFilter + "), the legend or Show's Background.")
+                "Units: GeV/c, rad, ns. " + (listedDrawnOnly ? "Drawn only: what the filter (" + Where.ViewerFilter + "), the legend or the Background row leaves out is not listed." : "Greyed: left out by the filter (" + Where.ViewerFilter + "), the legend or the Background row.")
                 + (current.HasBackground ? " A square in the background's colour: merged into the event from another source, or made by the simulation of something the file does not hold." : ""));
             if (laidOutPick >= 0 && laidOutPick < particles.Count) Details(current, laidOutPick);
         }
 
         // Whether a colour of the legend that is off leaves a particle out of the scene, as its path is drawn
-        // (TrackLayer): the background's (the legend's chip, Show's Background), the stages told apart by colour or
+        // (TrackLayer): the background's (the legend's chip, the Background row), the stages told apart by colour or
         // not; or the missed particles', only where they are (quality not null).
         private static bool LegendLeavesOut(Physics.Event e, int i, RecoQuality quality) =>
             (!StageColours.ShowBackground && e.Particles.IsBackground(i)) || (quality != null && !StageColours.ShowMissed && quality.ParticleMissed(i));
@@ -354,12 +354,12 @@ namespace RootView.EditorTools
         {
             bool on = DrawnOnly;
             string left = leftOut == 0
-                ? "The filter (" + Where.ViewerFilter + "), the legend and Show's Background leave none of this event's particles out."
-                : $"{leftOut:N0} of {count:N0} particles are left out by the filter (" + Where.ViewerFilter + "), the legend or Show's Background: " + (listedDrawnOnly ? "not listed." : "listed greyed.")
+                ? "The filter (" + Where.ViewerFilter + "), the legend and the Background row leave none of this event's particles out."
+                : $"{leftOut:N0} of {count:N0} particles are left out by the filter (" + Where.ViewerFilter + "), the legend or the Background row: " + (listedDrawnOnly ? "not listed." : "listed greyed.")
                   + (onePath ? " With One path each (" + Where.ViewerFilter + ", Particles, behind Expand), the generator's particles that were simulated are among them: drawn as the simulation transported them." : string.Empty);
             using (new EditorGUILayout.HorizontalScope())
             {
-                var content = new GUIContent("Drawn only", "List only the particles drawn in the scene: those the filter (" + Where.ViewerFilter + "), the legend or Show's Background leaves out are not listed. Off: they are listed greyed.");
+                var content = new GUIContent("Drawn only", "List only the particles drawn in the scene: those the filter (" + Where.ViewerFilter + "), the legend or the Background row leaves out are not listed. Off: they are listed greyed.");
                 if (PanelStyle.Switch(on, content, GUILayout.Width(EditorStyles.miniButton.CalcSize(content).x + 8f)))
                 {
                     DrawnOnly = !on;

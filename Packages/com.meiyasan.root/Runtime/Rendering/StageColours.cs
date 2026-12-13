@@ -15,6 +15,28 @@ namespace RootView.Rendering
         KeptOrDropped = 2,
     }
 
+    /// <summary>How a category (a stage) is shown (<see cref="StageColours.LookOf"/>): left out, grey under the others, or in its colours.</summary>
+    public enum StageLook : byte
+    {
+        /// <summary>Not drawn: the filter leaves the stage out.</summary>
+        Off,
+        /// <summary>Drawn grey and faint under the stages in colour.</summary>
+        Grey,
+        /// <summary>Drawn in its colours (lit).</summary>
+        On,
+    }
+
+    /// <summary>How the background is shown (<see cref="StageColours.BackgroundLookNow"/>): left out, drawn, or highlighted (everything else grey).</summary>
+    public enum BackgroundLook : byte
+    {
+        /// <summary>Not drawn (<see cref="StageColours.ShowBackground"/> off).</summary>
+        Off,
+        /// <summary>Drawn in its colour, beside the rest.</summary>
+        Shown,
+        /// <summary>Highlighted: everything else grey (<see cref="StageColours.HighlightBackground"/>).</summary>
+        Highlight,
+    }
+
     /// <summary>
     /// The stages drawn in their colours in an event (<see cref="StageColours.LitIn(Event, EventFilter)"/>), adding up: the
     /// others grey and faint under them. None (<see cref="Any"/> false): nothing highlighted, every stage in its colours.
@@ -187,6 +209,95 @@ namespace RootView.Rendering
             (mask & 1) != 0 && (mask & 2) == 0 ? Stage.Generator : Single(mask);
 
         private static Stage? Single(int mask) => mask == 1 ? Stage.Generator : mask == 2 ? Stage.Simulation : mask == 4 ? Stage.Reconstruction : (Stage?)null;
+
+        // ---- the looks: each category Off, Grey or On, over the filter's stages and the stages lit ----
+
+        /// <summary>
+        /// How a stage is shown: Off where the filter leaves it out; else On where it is lit (with nothing highlighted, every
+        /// stage is), Grey where it is not. The look picked: the background's highlight is not asked.
+        /// </summary>
+        public static StageLook LookOf(Stage s, EventFilter f = null)
+        {
+            if (!(f ?? EventFilter.Current).Passes(s)) return StageLook.Off;
+            return lit == 0 || (lit & (1 << (int)s)) != 0 ? StageLook.On : StageLook.Grey;
+        }
+
+        /// <summary>Whether a stage can be given a look: false only for Grey on the last stage shown in colour (another must be put On first).</summary>
+        public static bool CanSetLook(Stage s, StageLook look, EventFilter f = null)
+        {
+            if (look != StageLook.Grey) return true;
+            int bit = 1 << (int)s, picked = lit == 0 ? AllStages : lit, shown = ShownMask(f ?? EventFilter.Current);
+            return (shown & bit) == 0 || (picked & bit) == 0 || (picked & shown & ~bit) != 0;
+        }
+
+        /// <summary>Why a stage cannot be greyed (<see cref="CanSetLook"/>), for a tooltip.</summary>
+        public const string LastInColourTip = "The last category in colour stays in colour: put another On first.";
+
+        /// <summary>
+        /// Gives a stage a look, through the filter (Off: left out) and the stages lit (Grey, On). Whenever a stage is shown,
+        /// one shown is in colour: switching off the last in colour puts the latest other shown On (the reconstruction, the
+        /// simulation, the generator), and showing a stage Grey while none shown is in colour shows it On. Every stage shown
+        /// in colour is nothing highlighted (<see cref="Lit"/> 0). The background's highlight is let go. False, and nothing
+        /// changed: Grey on the last stage shown in colour. <paramref name="filterChanged"/>: whether the filter's stages
+        /// changed (to say with <see cref="EventFilter.NotifyChanged"/>).
+        /// </summary>
+        public static bool SetLook(Stage s, StageLook look, EventFilter f, out bool filterChanged)
+        {
+            filterChanged = false;
+            if (f == null) f = EventFilter.Current;
+            if (!CanSetLook(s, look, f)) return false;
+            int bit = 1 << (int)s, picked = lit == 0 ? AllStages : lit, shown = ShownMask(f);
+            int shownNow = look != StageLook.Off ? shown | bit : shown & ~bit;
+            int pickedNow = look == StageLook.On ? picked | bit : look == StageLook.Grey ? picked & ~bit : picked;
+            if (shownNow != 0 && (pickedNow & shownNow) == 0)
+            {
+                if (look == StageLook.Grey) pickedNow |= bit;
+                else
+                    foreach (Stage latest in Latest)
+                        if ((shownNow & (1 << (int)latest)) != 0) { pickedNow |= 1 << (int)latest; break; }
+            }
+            int litNow = (pickedNow & shownNow) == shownNow ? 0 : pickedNow;
+            f.Show(s, look != StageLook.Off);
+            filterChanged = ShownMask(f) != shown;
+            Lit = litNow;
+            return true;
+        }
+
+        /// <summary>Every stage shown in its colours, the background and the noise in theirs: nothing greyed. Stages left out stay out.</summary>
+        public static void AllInColour() => Lit = 0;
+
+        /// <summary>How the background is shown: Off where it is left out, Highlight where it is highlighted, else Shown.</summary>
+        public static BackgroundLook BackgroundLookNow =>
+            !ShowBackground ? BackgroundLook.Off : highlightBackground ? BackgroundLook.Highlight : BackgroundLook.Shown;
+
+        /// <summary>Shows the background so: Off and Shown let its highlight go (the stages lit as they were).</summary>
+        public static void SetBackgroundLook(BackgroundLook look)
+        {
+            if (look == BackgroundLook.Highlight)
+            {
+                HighlightBackground = true;
+                return;
+            }
+            if (highlightBackground) Lit = lit; // lets the highlight go
+            ShowBackground = look == BackgroundLook.Shown;
+        }
+
+        // The stages the filter shows, one bit each.
+        private static int ShownMask(EventFilter f) =>
+            (f.Generator ? 1 << (int)Stage.Generator : 0) | (f.Simulation ? 1 << (int)Stage.Simulation : 0) | (f.Reconstruction ? 1 << (int)Stage.Reconstruction : 0);
+
+        /// <summary>
+        /// The colours a frame overlay's candidates are drawn in with none lit (<see cref="CandidateLight"/>), by their place:
+        /// Tableau's ten, without its grey and brown.
+        /// </summary>
+        public static readonly Color[] CandidateColours =
+        {
+            new Color32(0x4E, 0x79, 0xA7, 0xFF), new Color32(0xF2, 0x8E, 0x2B, 0xFF), new Color32(0xE1, 0x57, 0x59, 0xFF), new Color32(0x76, 0xB7, 0xB2, 0xFF),
+            new Color32(0x59, 0xA1, 0x4F, 0xFF), new Color32(0xED, 0xC9, 0x48, 0xFF), new Color32(0xB0, 0x7A, 0xA1, 0xFF), new Color32(0xFF, 0x9D, 0xA7, 0xFF),
+        };
+
+        /// <summary>A candidate's colour by its place in its overlay; past the last, they come round again.</summary>
+        public static Color CandidateColour(int place) => CandidateColours[(place % CandidateColours.Length + CandidateColours.Length) % CandidateColours.Length];
 
         /// <summary>
         /// The stage highlighted: drawn in its own colours, and under it, grey and faint (<see cref="Faint"/>), the
@@ -568,7 +679,7 @@ namespace RootView.Rendering
         /// <summary>
         /// Draw what was merged into the event from other sources: its particles and their simulated hits, and
         /// what was reconstructed of it alone (<see cref="Reconstructed.Background"/>), the towers of those hits too;
-        /// with the stages told apart by colour or not. One switch for all of it: Show's Background and the legend's
+        /// with the stages told apart by colour or not. One switch for all of it: the Background row and the legend's
         /// background chip are this one.
         /// </summary>
         public static bool ShowBackground

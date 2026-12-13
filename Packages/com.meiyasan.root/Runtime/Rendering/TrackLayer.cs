@@ -289,6 +289,9 @@ namespace RootView.Rendering
             LitStages lit = StageColours.LitIn(current, filter);
             // Or the background (StageColours.BackgroundHighlightedIn): in its colour, everything else grey and faint.
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
+            // The Filtering's cursors (FrameOverlay): another candidate's tracks, or what is not of the collision lit, grey; in
+            // a frame overlay with no candidate lit, each candidate's reconstructed tracks in its colour.
+            CandidateLight light = CandidateLight.For(current);
             // What stands for the background alone, known wherever it is left out or highlighted, the stages told apart
             // by colour or not: a particle merged from another source, a track reconstructed of it alone (the file's links).
             RecoQuality known = quality ?? (StageColours.HasBackground(current) && (litBackground || !StageColours.ShowBackground) ? RecoQuality.Of(current) : null);
@@ -336,7 +339,7 @@ namespace RootView.Rendering
                     // a colour of the legend switched off: a track reconstructed that well (or not judged), or a particle that was missed
                     else if (quality != null && ((owner.Kind == ItemKind.Track && quality.TracksLinked && !StageColours.Shows(quality.OfTrack(owner.Index)))
                                                  || (owner.Kind == ItemKind.Particle && !StageColours.ShowMissed && quality.ParticleMissed(owner.Index)))) Hidden++;
-                    // what was merged into the event from other sources, left out (Show's Background, the legend's chip)
+                    // what was merged into the event from other sources, left out (the Background row, the legend's chip)
                     else if (!StageColours.ShowBackground && OfBackground(owner)) Hidden++;
                     else
                     {
@@ -399,6 +402,16 @@ namespace RootView.Rendering
                         {
                             faint = !OfBackground(owner);
                             colour = faint ? StageColours.Faded(colour) : StageColours.AsBackground(colour);
+                        }
+                        // The Filtering's cursors: grey what they leave out of the light, or the candidate's colour in a frame overlay.
+                        if (!faint && light.Active)
+                        {
+                            if (light.Greys(owner.Kind, owner.Index))
+                            {
+                                faint = true;
+                                colour = StageColours.Faded(colour);
+                            }
+                            else if (light.Paints(owner.Kind, owner.Index, table.Stage[start], out Color own)) colour = new Color(own.r, own.g, own.b, colour.a);
                         }
                         // A particle picked out is drawn heavier, and the rest fainter; so is the track
                         // reconstructed from it.

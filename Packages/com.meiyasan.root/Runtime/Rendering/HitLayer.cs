@@ -373,6 +373,9 @@ namespace RootView.Rendering
             segmentationJudged = segmented != null;
             // What was simulated in the one colour of its stage, where the reconstruction is held against it.
             bool keySimulation = StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle && byQuantity == null;
+            // The Filtering's cursors (FrameOverlay): another candidate's hits, or what is not of the collision lit, grey; in a
+            // frame overlay with no candidate lit, each candidate's reconstructed hits in its colour.
+            CandidateLight light = CandidateLight.For(current);
             // The collections the experiment says are steps of the reconstruction on its way (roles, above): neither the
             // simulation nor what was made of it, grey and faint under any highlight, never lit as its stage.
             for (int i = 0; i < table.Count; i++)
@@ -455,11 +458,16 @@ namespace RootView.Rendering
                     || (reconstructed && colouring != null && slot < 0)
                     || (judged && judgement == Segmented.Unknown)
                     || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && made == Reconstructed.Unknown)))
-                    || (litBackground && (!ofBackground || step)); // the background highlighted: all that is not of it
+                    || (litBackground && (!ofBackground || step)) // the background highlighted: all that is not of it
+                    || (light.Active && light.Greys(ItemKind.Hit, i)); // another candidate's, or not of the collision lit
+                // a frame overlay's reconstructed hit in its candidate's colour, over the segmentation's and the quality's
+                Color own = default;
+                bool painted = !faint && !ownColour && light.Active && light.Paints(ItemKind.Hit, i, stage, out own);
+                if (painted) colour = new Color(own.r, own.g, own.b, colour.a);
                 // the detector's own noise, and what the segmentation rejected (or did not score, where it is judged) while
                 // its judgement or its filtering is drawn: there, and out of the way of what it kept (by collision, what it
                 // rejected is plain grey)
-                bool quiet = !faint && reconstructed
+                bool quiet = !faint && !painted && reconstructed
                              && (bySegmentation ? slot <= 0 && colouring != SegmentationColouring.Collisions
                                  : !lookOn && quality != null && slot < 0 && made == Reconstructed.Noise);
                 if (faint) colour = StageColours.Faded(colour);
@@ -488,7 +496,7 @@ namespace RootView.Rendering
                     Drew.Faint++;
                     if (reconstructed && colouring != null && slot < 0) Drew.NotScored++;
                 }
-                else if (bySegmentation) Drew.AddSegmented(colouring.Value, slot, judgement);
+                else if (bySegmentation && !painted) Drew.AddSegmented(colouring.Value, slot, judgement);
                 float mark = size;
                 if (quiet)
                 {

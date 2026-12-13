@@ -168,6 +168,46 @@ namespace RootView.Tests
         }
 
         [Test]
+        public void TheLabelsFakeMultiplicityAndAcceptanceAreRead()
+        {
+            // [class, its probability, P(fake), collisions, accepted], and a segmentation (a verdict without a class too)
+            EventValues Label(double classNumber) => new EventValues(new List<ValueColumn>
+            {
+                new ValueColumn { Collection = "Label", Field = "weights", Values = new[] { classNumber, 0.87, 0.04, 2, 0 } },
+                Values().Columns[3],
+            });
+            var layout = new VerdictLayout
+            {
+                ClassCollection = "Label", ClassField = "weights[0]", ProbabilityField = "weights[1]", ClassNames = Layout().ClassNames,
+                SegmentationCollection = "Segmentation", SlotField = "slot",
+                FakeField = "weights[2]", MultiplicityField = "weights[3]", AcceptedField = "weights[4]", MultiplicityOrMore = 4,
+            };
+            Event e = Scored(Label(5));
+            Verdict v = Verdict.Of(e, layout);
+            Assert.AreEqual(0.04, v.Fake, 1e-12);
+            Assert.AreEqual(2, v.Multiplicity);
+            Assert.AreEqual(false, v.Accepted);
+            Assert.AreEqual(false, Verdict.AcceptedOf(e, layout), "from the label alone");
+            Assert.AreEqual("Reconstructed as: DIS (p = 0.87)", v.Line, "the line as it was");
+
+            Verdict noClass = Verdict.Of(Scored(Label(double.NaN)), layout);
+            Assert.IsFalse(noClass.HasClass);
+            Assert.AreEqual(0.04, noClass.Fake, 1e-12, "read when the class is not a number too");
+            Assert.AreEqual(2, noClass.Multiplicity);
+            Assert.AreEqual(false, noClass.Accepted);
+
+            var silent = new VerdictLayout { ClassCollection = "Label", ClassField = "weights[0]", ClassNames = Layout().ClassNames };
+            Verdict notSaid = Verdict.Of(e, silent);
+            Assert.IsTrue(double.IsNaN(notSaid.Fake), "no field named: not said");
+            Assert.AreEqual(-1, notSaid.Multiplicity);
+            Assert.IsNull(notSaid.Accepted);
+            Assert.IsNull(Verdict.AcceptedOf(e, silent));
+            layout.AcceptedField = "weights[9]";
+            Assert.IsNull(Verdict.AcceptedOf(e, layout), "a number the column does not have");
+            Assert.IsNull(Verdict.AcceptedOf(Scored(null), layout), "no numbers in the file");
+        }
+
+        [Test]
         public void ANumberBelowZeroIsAHitNotScoredAndOneTooLargeIsNoCollision()
         {
             // related to the hits: -1 the hit was not scored; 300 is no collision's; 2.4 is 2

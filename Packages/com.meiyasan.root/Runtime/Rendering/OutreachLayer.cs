@@ -821,6 +821,8 @@ namespace RootView.Rendering
             ParticleTable particles = current.Particles;
             var stacks = new Dictionary<long, Stack>();
             var pieces = new Dictionary<long, Piece>();
+            // the Filtering's cursors (FrameOverlay): another candidate's hits, or what is not of the collision lit, grey
+            CandidateLight light = CandidateLight.For(current);
             for (int i = 0; i < hits.Count; i++)
             {
                 int collection = hits.Collection[i];
@@ -840,7 +842,7 @@ namespace RootView.Rendering
                 bool background = !reconstructed && particle >= 0 && particle < particles.Count && particles.IsBackground(particle);
                 Reconstructed of = quality != null && reconstructed ? quality.OfHit(i) : Reconstructed.Good;
                 // of the background, as the hit layer has it: a simulated hit of it, a reconstructed one that stands for it alone;
-                // left out with it (Show's Background, the legend's chip), but for what a segmentation's judgement draws
+                // left out with it (the Background row, the legend's chip), but for what a segmentation's judgement draws
                 bool ofBackground = background || (reconstructed && known != null && known.OfHit(i) == Reconstructed.Background);
                 if (ofBackground && !judged && !StageColours.ShowBackground) continue;
                 // a colour of the legend switched off: what was reconstructed that well (a hit drawn by its collision's
@@ -857,7 +859,8 @@ namespace RootView.Rendering
                 bool faint = rightlyRejected || (lit.Any && (lit.Greys(stage) || background || of == Reconstructed.Background || of == Reconstructed.Noise || notScored
                                               || (judged && judgement == Segmented.Unknown)
                                               || (reconstructed && !bySegmentation && quality != null && quality.HitsCompared && of == Reconstructed.Unknown)))
-                             || (litBackground && !ofBackground); // the background highlighted: all that is not of it
+                             || (litBackground && !ofBackground) // the background highlighted: all that is not of it
+                             || (light.Active && light.Greys(ItemKind.Hit, i)); // another candidate's, or not of the collision lit
                 bool quiet = !faint && bySegmentation && slot <= 0 && colouring != SegmentationColouring.Collisions; // as the hits
                 int paint = faint ? (notScored ? NotScoredPaint : FaintPaint)
                     : litBackground ? BackgroundPaint // (all else is faint then)

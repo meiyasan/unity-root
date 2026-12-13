@@ -493,14 +493,22 @@ namespace RootView.Physics
             return true;
         }
 
+        // Pushes a kept event, or with the frame overlay on the overlay of its frame (FrameOverlay.For): that of the frame
+        // shown already is not pushed again (its clock goes on), the cursors only drawn again.
         private static bool ShowFromStart(int index)
         {
             if (index < 0 || index >= events.Count) return false;
+            Event shown = FrameOverlay.On ? FrameOverlay.For(events[index])?.Merged ?? events[index] : events[index];
             Index = index;
+            if (ReferenceEquals(shown, EventQueue.Current) && !shown.IsEmpty && FrameOverlay.IsOverlay(shown))
+            {
+                EventQueue.NotifyStyleChanged();
+                return true;
+            }
             showing = true;
             try
             {
-                EventQueue.Push(events[index]);
+                EventQueue.Push(shown);
             }
             finally
             {
@@ -509,7 +517,36 @@ namespace RootView.Physics
             return true;
         }
 
-        /// <summary>The next event; from the last, round to the first. False only with no other event to go to.</summary>
+        /// <summary>
+        /// Shows the event shown again (<see cref="Show(int, bool)"/>, at the same time): what it is shown as changed (the frame
+        /// overlay switched, its candidates left out or kept).
+        /// </summary>
+        public static void ShowAgain()
+        {
+            if (Index >= 0) Show(Index, true);
+        }
+
+        // A candidate left out (FrameOverlay.Hidden): stepping, shuffling and the counter go past it.
+        private static bool Skipped(int i) => FrameOverlay.Hidden(events[i]);
+
+        // With the frame overlay on, another candidate of the frame shown: one stop with it.
+        private static bool SameStop(int i) => FrameOverlay.On && Index >= 0 && Index < events.Count && i != Index && FrameOverlay.SameFrame(events[Index], events[i]);
+
+        // With the frame overlay on, the first candidate of an event's frame not left out, among those next to it in the list,
+        // where the player stops for the frame; the event itself otherwise.
+        private static int FrameStart(int i)
+        {
+            if (!FrameOverlay.On) return i;
+            int first = i;
+            for (int j = i - 1; j >= 0 && FrameOverlay.SameFrame(events[i], events[j]); j--)
+                if (!Skipped(j)) first = j;
+            return first;
+        }
+
+        /// <summary>
+        /// The next event; from the last, round to the first. False only with no other event to go to. Candidates left out
+        /// (<see cref="FrameOverlay.Hidden"/>) are gone past; with the frame overlay on (<see cref="FrameOverlay.On"/>), it is the next frame.
+        /// </summary>
         public static bool Next()
         {
             int next = Beside(+1);
@@ -548,16 +585,20 @@ namespace RootView.Physics
             }
         }
 
-        /// <summary>Which of its list the event shown is, counted from 0, and how many that list holds.</summary>
+        /// <summary>
+        /// Which of its list the event shown is, counted from 0, and how many that list holds: candidates left out
+        /// (<see cref="FrameOverlay.Hidden"/>) not counted; with the frame overlay on, each frame once.
+        /// </summary>
         public static (int At, int Of) InItsList
         {
             get
             {
                 int at = -1, of = 0;
+                bool shownIn = Index >= 0 && Index < events.Count;
                 for (int i = 0; i < events.Count; i++)
                 {
-                    if (!With(Index, i)) continue;
-                    if (i == Index) at = of;
+                    if (!With(Index, i) || Skipped(i) || FrameStart(i) != i) continue;
+                    if (at < 0 && shownIn && (i == Index || (FrameOverlay.On && FrameOverlay.SameFrame(events[Index], events[i])))) at = of;
                     of++;
                 }
                 return (at, of);
@@ -565,15 +606,26 @@ namespace RootView.Physics
         }
 
         // The event one step on (or back) in the list of the one shown, round its ends; -1 with no other to go to.
+        // Candidates left out are gone past; with the frame overlay on, the candidates of the frame shown too, and the event
+        // found is its frame's first (FrameStart): back, too, the frame before is shown from its first candidate.
         private static int Beside(int step)
         {
             int n = events.Count;
             if (n == 0) return -1;
-            if (Index < 0) return step > 0 ? 0 : n - 1;
+            if (Index < 0)
+            {
+                for (int k = 0; k < n; k++)
+                {
+                    int i = step > 0 ? k : n - 1 - k;
+                    if (!Skipped(i)) return FrameStart(i);
+                }
+                return -1;
+            }
             for (int k = 1; k < n; k++)
             {
                 int i = ((Index + step * k) % n + n) % n;
-                if (With(Index, i)) return i;
+                if (!With(Index, i) || Skipped(i) || SameStop(i)) continue;
+                return FrameStart(i);
             }
             return -1;
         }
@@ -642,10 +694,12 @@ namespace RootView.Physics
             int next = Beside(+1);
             if (Shuffle)
             {
+                // (never a candidate left out, nor, the frame overlay on, another of the frame shown: each frame by its first)
+                bool Drawable(int i) => i != Index && With(Index, i) && !Skipped(i) && !SameStop(i) && FrameStart(i) == i;
                 var among = new List<int>();
                 for (int i = 0; i < events.Count; i++)
-                    if (i != Index && With(Index, i) && (ShuffleAmong == null || ShuffleAmong(events[i]))) among.Add(i);
-                if (among.Count == 0) for (int i = 0; i < events.Count; i++) if (i != Index && With(Index, i)) among.Add(i);
+                    if (Drawable(i) && (ShuffleAmong == null || ShuffleAmong(events[i]))) among.Add(i);
+                if (among.Count == 0) for (int i = 0; i < events.Count; i++) if (Drawable(i)) among.Add(i);
                 if (among.Count == 0) return false;
                 next = among[shuffleRandom.Next(among.Count)];
             }

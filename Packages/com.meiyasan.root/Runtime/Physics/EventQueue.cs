@@ -74,12 +74,13 @@ namespace RootView.Physics
         /// Publishes an event: it becomes <see cref="Current"/> and every sink is told. The clock
         /// is set to the event's earliest time, so an animation starts at its beginning. A collision
         /// chosen of another event is let go (<see cref="EventFilter.ChooseCollision"/>): each event is
-        /// shown with all its collisions first.
+        /// shown with all its collisions first; so are the Filtering's cursors (<see cref="FrameOverlay"/>).
         /// </summary>
         public static void Push(Event next)
         {
             Current = next ?? Event.Empty;
             EventFilter.Current.KeepCollisionOnlyFor(Current);
+            FrameOverlay.KeepCursorsOnlyFor(Current);
             EventFilter.Current.HoldClockOf(Current);
             Clock = Current.TimeMin;
             Version++;

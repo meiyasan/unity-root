@@ -336,7 +336,7 @@ namespace RootView.EditorTools
             public double Duration = 4, Speed = 1, Pace = 1, SecondsPerMicrosecond;
             public double HoldSeconds = EventPlayer.DefaultHoldSeconds; // the grace time at an event's end (a session kept before it: the default)
             public bool WholeTracks, OutsideDetector, HideTracks, HideHits, HidePassive;
-            public bool HideBackground; // what was merged into the events from other sources, left out (Show > Background, the legend's background)
+            public bool HideBackground; // what was merged into the events from other sources, left out (the Background row, the legend's background)
             public float HiddenOpacity = 0.35f;
             public bool HasLayer;
             public List<ScoringSurface> Surfaces = new List<ScoringSurface>();

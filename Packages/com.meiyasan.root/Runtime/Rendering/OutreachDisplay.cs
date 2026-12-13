@@ -493,6 +493,14 @@ namespace RootView.Rendering
             string run = any && RunSaid(header.Run) ? "Run " + header.Run : string.Empty;
             string eventNumber = any && number >= 0 ? number.ToString() : string.Empty;
             string runEvent = eventNumber.Length == 0 ? run : (run.Length > 0 ? run + "  ·  " : string.Empty) + "Event " + eventNumber;
+            // a time frame's candidates laid over one another (FrameOverlay): the frame, and how many it shows or the one lit
+            FrameOverlay overlay = any ? FrameOverlay.Of(shown) : null;
+            if (overlay != null)
+            {
+                int lit = FrameOverlay.CandidateLitIn(shown);
+                runEvent = (run.Length > 0 ? run + "  ·  " : string.Empty) + "Frame " + overlay.Frame + "  ·  "
+                           + (lit >= 0 ? "candidate " + overlay.CandidateNumber(lit) : overlay.Visible.Count + " candidates");
+            }
             string date = any && DateSaid(header.Timestamp) ? DateTimeOffset.FromUnixTimeSeconds(header.Timestamp).UtcDateTime.ToString("yyyy-MM-dd  HH:mm:ss") + " UTC" : string.Empty;
             string time = any && shown.TimeMax > shown.TimeMin ? $"t = {clock - shown.TimeMin:F1} ns" : string.Empty;
             string view = ViewDescription(), stage = StageDescription(shown);

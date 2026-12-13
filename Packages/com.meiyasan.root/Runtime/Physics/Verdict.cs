@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace RootView.Physics
 {
@@ -50,6 +51,18 @@ namespace RootView.Physics
         public string[] ClassNames = Array.Empty<string>();
         /// <summary>Whether the first class's number is 1 rather than 0.</summary>
         public bool ClassesFromOne;
+        /// <summary>P(fake) of the candidate, a number of the class collection ("weights[2]"); empty: not said.</summary>
+        public string FakeField = string.Empty;
+        /// <summary>How many collisions the classifier predicts, a number of the class collection ("weights[3]"); empty: not said.</summary>
+        public string MultiplicityField = string.Empty;
+        /// <summary>The predicted number that means "this many or more" (4: four or more); 0: every number exact.</summary>
+        public int MultiplicityOrMore;
+        /// <summary>Whether the candidate was accepted, a number of the class collection ("weights[4]"): 0 rejected, any other number accepted; empty: not said.</summary>
+        public string AcceptedField = string.Empty;
+        /// <summary>The segmentation's slot that lumps that collision and every later one (3: "3+"); 0: none.</summary>
+        public int SlotOrMore;
+        /// <summary>Events that are candidates of time frames: EventHeader.Number = frame × this + candidate. 0: they are not.</summary>
+        public int CandidatesPerFrame;
 
         public string SegmentationCollection = string.Empty;
         public string SlotField = string.Empty;
@@ -120,6 +133,12 @@ namespace RootView.Physics
         public string By = string.Empty;
         /// <summary>Its probability, 0 to 1; NaN if not known.</summary>
         public double Probability = double.NaN;
+        /// <summary>The probability that the candidate is fake, 0 to 1; NaN if not said.</summary>
+        public double Fake = double.NaN;
+        /// <summary>How many collisions the classifier predicts (<see cref="VerdictLayout.MultiplicityOrMore"/> and more: that many or more); -1 if not said.</summary>
+        public int Multiplicity = -1;
+        /// <summary>Whether the candidate was accepted; null if not said.</summary>
+        public bool? Accepted;
         /// <summary>The collision each hit was put in: 0 rejected, 1, 2, 3…; a hit not in it was not segmented (or not scored).</summary>
         public readonly Dictionary<ItemKey, int> Slots = new Dictionary<ItemKey, int>();
         /// <summary>The collision each hit truly belongs to, as the reconstruction's file says it (<see cref="VerdictLayout.TruthCollection"/>): 0 none of the event's, 1, 2, 3…; a hit not in it, not known.</summary>
@@ -146,9 +165,17 @@ namespace RootView.Physics
         /// <summary>Whether the reconstruction's file gave a class for the event.</summary>
         public bool HasClass => Class.Length > 0;
         /// <summary>Whether the file says which collision hits were put in.</summary>
-        public bool HasSegmentation => Slots.Count > 0;
+        public bool HasSegmentation => Slots.Count > 0 || anySlot;
         /// <summary>Whether the file says the true collision of hits too, to hold the segmentation against.</summary>
-        public bool HasTrueSlots => TrueSlots.Count > 0;
+        public bool HasTrueSlots => TrueSlots.Count > 0 || anyTrue;
+
+        // An indexed verdict (Indexed): each hit's slots by its index in one event, in place of the keys.
+        private Event indexedFor;
+        private int[] slotAt, trueSlotAt;
+        private bool anySlot, anyTrue;
+
+        // The verdicts given to events that are not read from their numbers (Attach).
+        private static readonly ConditionalWeakTable<Event, Verdict> attached = new ConditionalWeakTable<Event, Verdict>();
 
         /// <summary>"Classified by the GNN as DIS (p = 0.87)", or without a classifier named "Reconstructed as: DIS (p = 0.87)"; empty without a class.</summary>
         public string Line => !HasClass ? string.Empty
@@ -175,6 +202,7 @@ namespace RootView.Physics
         /// </summary>
         public static Verdict Of(Event e, VerdictLayout layout)
         {
+            if (e != null && attached.TryGetValue(e, out Verdict a)) return layout == null ? null : a;
             EventValues values = e?.Header.Values;
             if (layout == null || values == null || values.Columns.Count == 0) return null;
             var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
@@ -186,6 +214,47 @@ namespace RootView.Physics
             if (!verdict.HasClass && !verdict.HasSegmentation) return null;
             if (verdict.Mismatch.Length > 0) SayMismatch(e, layout, verdict.Mismatch);
             return verdict;
+        }
+
+        /// <summary>
+        /// A verdict that gives each hit of one event its slots by the hit's index (-1: none), for an event made of others
+        /// whose verdicts key their hits by ids that collide (a frame's candidates laid over one another). No class.
+        /// </summary>
+        public static Verdict Indexed(Event e, string by, int[] slots, int[] trueSlots)
+        {
+            var verdict = new Verdict { By = by ?? string.Empty, indexedFor = e, slotAt = slots ?? Array.Empty<int>(), trueSlotAt = trueSlots ?? Array.Empty<int>() };
+            foreach (int s in verdict.slotAt) verdict.anySlot |= s >= 0;
+            foreach (int s in verdict.trueSlotAt) verdict.anyTrue |= s >= 0;
+            return verdict;
+        }
+
+        /// <summary>Gives an event a verdict of its own, the one <see cref="Of(Event, VerdictLayout)"/> then returns for it with any layout; null takes it back.</summary>
+        public static void Attach(Event e, Verdict v)
+        {
+            if (e == null) return;
+            attached.Remove(e);
+            if (v != null) attached.Add(e, v);
+            if (ReferenceEquals(e, lastEvent)) lastEvent = null;
+        }
+
+        /// <summary>Whether an event's candidate was accepted (true), rejected (false), or not said (null), from the class collection's numbers alone.</summary>
+        public static bool? AcceptedOf(Event e, VerdictLayout layout) => AcceptedOf(e?.Header.Values, layout);
+
+        /// <summary>P(fake) of an event's candidate, from the class collection's numbers alone; NaN when not said.</summary>
+        public static double FakeOf(Event e, VerdictLayout layout)
+        {
+            EventValues values = e?.Header.Values;
+            if (layout == null || values == null || string.IsNullOrEmpty(layout.FakeField)
+                || string.IsNullOrEmpty(layout.ClassCollection) || !values.Has(layout.ClassCollection)) return double.NaN;
+            return NumberAt(values, layout.ClassCollection, layout.FakeField);
+        }
+
+        private static bool? AcceptedOf(EventValues values, VerdictLayout layout)
+        {
+            if (layout == null || values == null || string.IsNullOrEmpty(layout.AcceptedField)
+                || string.IsNullOrEmpty(layout.ClassCollection) || !values.Has(layout.ClassCollection)) return null;
+            double accepted = NumberAt(values, layout.ClassCollection, layout.AcceptedField);
+            return double.IsNaN(accepted) || double.IsInfinity(accepted) ? (bool?)null : accepted != 0;
         }
 
         // Says a mismatch, once for each file and the hit collections it was read against.
@@ -252,6 +321,13 @@ namespace RootView.Physics
         private static void ReadClass(EventValues values, VerdictLayout layout, Verdict verdict)
         {
             if (string.IsNullOrEmpty(layout.ClassCollection) || !values.Has(layout.ClassCollection)) return;
+            if (!string.IsNullOrEmpty(layout.FakeField)) verdict.Fake = NumberAt(values, layout.ClassCollection, layout.FakeField);
+            if (!string.IsNullOrEmpty(layout.MultiplicityField))
+            {
+                double predicted = NumberAt(values, layout.ClassCollection, layout.MultiplicityField);
+                if (predicted >= 0 && predicted <= int.MaxValue) verdict.Multiplicity = (int)Math.Round(predicted);
+            }
+            verdict.Accepted = AcceptedOf(values, layout);
             int number;
             double probability = double.NaN;
             if (!string.IsNullOrEmpty(layout.ClassField))
@@ -380,10 +456,12 @@ namespace RootView.Physics
         }
 
         /// <summary>The collision a hit of the event was put in: 0 rejected, 1, 2, 3…; -1 if the segmentation does not hold it (or did not score it).</summary>
-        public int SlotOf(Event e, int hit) => Find(Slots, e, hit);
+        public int SlotOf(Event e, int hit) => slotAt != null ? At(slotAt, e, hit) : Find(Slots, e, hit);
 
         /// <summary>The collision a hit of the event truly belongs to, as the reconstruction's file says it: 0 none of the event's, 1, 2, 3…; -1 if not known.</summary>
-        public int TrueSlotOf(Event e, int hit) => Find(TrueSlots, e, hit);
+        public int TrueSlotOf(Event e, int hit) => trueSlotAt != null ? At(trueSlotAt, e, hit) : Find(TrueSlots, e, hit);
+
+        private int At(int[] slots, Event e, int hit) => ReferenceEquals(e, indexedFor) && (uint)hit < (uint)slots.Length ? slots[hit] : -1;
 
         private static int Find(Dictionary<ItemKey, int> slots, Event e, int hit)
         {

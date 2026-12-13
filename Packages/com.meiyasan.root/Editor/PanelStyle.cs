@@ -678,7 +678,7 @@ namespace RootView.EditorTools
         public struct Pill
         {
             public GUIContent Content;
-            public bool On, Enabled, Menu;
+            public bool On, Enabled, Menu, Words;
             public System.Action Pressed;
 
             public static Pill Switch(string text, string tooltip, bool on, System.Action pressed, bool enabled = true) =>
@@ -686,6 +686,10 @@ namespace RootView.EditorTools
 
             public static Pill MenuButton(string text, string tooltip, System.Action pressed, bool enabled = true) =>
                 new Pill { Content = new GUIContent(text, tooltip), Enabled = enabled, Menu = true, Pressed = pressed };
+
+            /// <summary>Words among the switches, not pressed: what a cursor stands on, a count.</summary>
+            public static Pill Note(string text, string tooltip, bool enabled = true) =>
+                new Pill { Content = new GUIContent(text, tooltip), Enabled = enabled, Words = true };
         }
 
         // on and chosen are lit alike: one accent in every window
@@ -721,7 +725,9 @@ namespace RootView.EditorTools
         {
             float nameWidth = NameWidth; // the fields' own column: a row of switches lines up with the fields about it
             var widths = new float[pills.Count];
-            for (int i = 0; i < pills.Count; i++) widths[i] = (pills[i].Menu ? EditorStyles.miniPullDown : EditorStyles.miniButton).CalcSize(pills[i].Content).x + 8f;
+            for (int i = 0; i < pills.Count; i++)
+                widths[i] = pills[i].Words ? EditorStyles.miniLabel.CalcSize(pills[i].Content).x + 2f
+                    : (pills[i].Menu ? EditorStyles.miniPullDown : EditorStyles.miniButton).CalcSize(pills[i].Content).x + 8f;
             const float Gap = 6f, LineGap = 4f;
             // the name's column and the gaps about it taken off: what the switches have
             float lineRoom = LineWidth - nameWidth - 8f, used = 0;
@@ -745,7 +751,8 @@ namespace RootView.EditorTools
                 GUI.backgroundColor = pill.On && pill.Enabled && !pill.Menu ? Lit : was;
                 using (new EditorGUI.DisabledScope(!pill.Enabled))
                 {
-                    if (pill.Menu)
+                    if (pill.Words) GUILayout.Label(pill.Content, EditorStyles.miniLabel, GUILayout.Width(widths[i]), GUILayout.Height(18f));
+                    else if (pill.Menu)
                     {
                         if (GUILayout.Button(pill.Content, EditorStyles.miniPullDown, GUILayout.Width(widths[i]))) pill.Pressed?.Invoke();
                     }

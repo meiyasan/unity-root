@@ -121,6 +121,7 @@ namespace RootView.Physics
         /// </summary>
         public static SegmentationQuality Of(Event e)
         {
+            if (FrameOverlay.IsOverlay(e)) return null; // a frame's candidates laid over one another are not judged
             if (e == null) e = Event.Empty;
             Verdict verdict = Verdict.Of(e);
             Truth truth = Truth.Of(e); // first: it says which particles are background

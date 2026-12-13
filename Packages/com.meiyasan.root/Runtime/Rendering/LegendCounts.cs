@@ -198,13 +198,14 @@ namespace RootView.Rendering
 
         // What else of a filter the counts of an event depend on, beside the collections on (the layers' PassesHit,
         // PassesTrack, PassesParticle): nothing while it leaves nothing of the event out; else its stages, charges and kinds,
-        // its cuts, the collision chosen for the event and its time window for it.
+        // its cuts, the collision chosen for the event and its time window for it; the Filtering's switches, and the frame
+        // overlay's cursors (which copy of a hit its candidates share is drawn).
         private static string Rest(Event e, EventFilter filter)
         {
             if (filter.IsOpenFor(e)) return string.Empty;
             var invariant = System.Globalization.CultureInfo.InvariantCulture;
             var key = new System.Text.StringBuilder();
-            foreach (bool on in new[] { filter.Generator, filter.Simulation, filter.Reconstruction, filter.Positive, filter.Negative, filter.Neutral, filter.PrimariesOnly, filter.GeneratorOnlyWhereNotSimulated })
+            foreach (bool on in new[] { filter.Generator, filter.Simulation, filter.Reconstruction, filter.Positive, filter.Negative, filter.Neutral, filter.PrimariesOnly, filter.GeneratorOnlyWhereNotSimulated, filter.HideGnnRejected, filter.HideRejectedCandidates })
                 key.Append(on ? '1' : '0');
             key.Append(EventFilter.StageHighlighted.HasValue ? (int)EventFilter.StageHighlighted.Value : -1).Append(':').Append(StageColours.LitPickedFor(e)).Append('|');
             foreach (int pdg in filter.HiddenPdg) key.Append(pdg).Append(',');
@@ -217,6 +218,7 @@ namespace RootView.Rendering
                 (double from, double to) = filter.WindowFor(e);
                 key.Append(from.ToString("R", invariant)).Append(':').Append(to.ToString("R", invariant));
             }
+            key.Append('|').Append(FrameOverlay.StateKey(e));
             return key.ToString();
         }
 

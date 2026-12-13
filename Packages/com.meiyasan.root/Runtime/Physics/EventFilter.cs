@@ -49,6 +49,10 @@ namespace RootView.Physics
         /// theory's path beside Geant4's.
         /// </summary>
         public bool GeneratorOnlyWhereNotSimulated = true;
+        /// <summary>Filtering: the event builder's candidates its classifier rejected (<see cref="VerdictLayout.AcceptedField"/> 0) left out of a frame overlay, its cursor, the list and the player's stepping.</summary>
+        public bool HideRejectedCandidates;
+        /// <summary>Filtering: the reconstructed hits the segmentation rejected (slot 0) left out: hits, towers, counts. Hits it did not score (-1) stay.</summary>
+        public bool HideGnnRejected;
 
         /// <summary>
         /// The stage the display highlights (the rendering's highlight, kept here for the filter; null: none). Where it is
@@ -141,10 +145,12 @@ namespace RootView.Physics
         /// <summary>
         /// True if nothing of an event is filtered out: as <see cref="IsOpen"/>, its collections of a step or a repeat
         /// switched on, and none of its generator's primaries drawn by its simulation alone (<see cref="TakesOverIn"/>).
-        /// Null: of any event.
+        /// Never while the segmentation's rejected hits are hidden (<see cref="HideGnnRejected"/>), nor for a frame's
+        /// candidates laid over one another (<see cref="FrameOverlay"/>: each copy is drawn once). Null: of any event.
         /// </summary>
         public bool IsOpenFor(Event e)
         {
+            if (HideGnnRejected || FrameOverlay.IsOverlay(e)) return false; // an overlay draws each copy once
             if (!Positive || !Negative || !Neutral || !Generator || !Simulation || !Reconstruction || PrimariesOnly) return false;
             if (HiddenPdg.Count > 0 || !CollectionsOpenFor(e) || !string.IsNullOrWhiteSpace(Selection) || TimeWindow || ChosenEvent != null) return false;
             foreach (QuantityRange range in Ranges)
@@ -242,7 +248,8 @@ namespace RootView.Physics
         public static double ImpactTime(Event e)
         {
             if (e == null || e.IsEmpty) return 0;
-            return FrameCollisions.Of(e).Impact;
+            FrameOverlay overlay = FrameOverlay.Of(e);
+            return overlay != null ? overlay.Impact : FrameCollisions.Of(e).Impact;
         }
 
         // The first and last time of an event's hits of its collisions, with the layout they were read with.
@@ -294,7 +301,8 @@ namespace RootView.Physics
         /// </summary>
         public void ChooseCollision(Event e, int number)
         {
-            bool one = e != null && !e.IsEmpty && number >= 1 && number <= FrameCollisions.Of(e).Collisions.Count;
+            // (not of a frame's candidates laid over one another: the Filtering's collision cursor lights a candidate's)
+            bool one = e != null && !e.IsEmpty && !FrameOverlay.IsOverlay(e) && number >= 1 && number <= FrameCollisions.Of(e).Collisions.Count;
             collision = one ? number : 0;
             collisionIn = one ? new WeakReference<Event>(e) : null;
         }
@@ -369,6 +377,7 @@ namespace RootView.Physics
         public bool IsWholeFrame(Event e)
         {
             if (e == null || e.IsEmpty) return false;
+            if (FrameOverlay.IsOverlay(e)) return true;
             VerdictLayout layout = Verdict.Layout;
             GeneratorStatusCode code = Truth.Code;
             WholeFrame known = wholeFrame;
@@ -455,15 +464,21 @@ namespace RootView.Physics
             return true;
         }
 
+        // Whether an item of a frame's candidates laid over one another is drawn (FrameOverlay.Shows); true for any other event.
+        private static bool PassesFiltering(Event source, ItemKind kind, int index) => FrameOverlay.Of(source)?.Shows(kind, index) ?? true;
+
         /// <summary>True if a particle of an event is to be shown.</summary>
-        public bool PassesParticle(Event source, int index)
+        public bool PassesParticle(Event source, int index) => PassesParticle(source, index, true);
+
+        // A particle shown; of a hit (copies: false), whatever copy of it an overlay draws: the hit is a copy itself or none.
+        private bool PassesParticle(Event source, int index, bool copies)
         {
             ParticleTable particles = source.Particles;
             if (index < 0 || index >= particles.Count) return true;
             if (!Passes(particles.Stage[index]) || !PassesCharge(particles.Charge[index])) return false;
             if (PrimariesOnly && (particles.Status[index] != ParticleStatus.Primary || particles.IsBackground(index))) return false;
             if (HiddenPdg.Count > 0 && HiddenPdg.Contains(particles.Pdg[index])) return false;
-            if (!PassesCollection(source, ItemKind.Particle, index)) return false;
+            if (!PassesCollection(source, ItemKind.Particle, index) || (copies && !PassesFiltering(source, ItemKind.Particle, index))) return false;
             if (!PassesTime(source, particles.Time[index]) || OfAnotherCollision(source, ItemKind.Particle, index)) return false;
             if (!PassesRanges(source, ItemKind.Particle, index)) return false;
             if (GeneratorOnlyWhereNotSimulated && Simulation && StageHighlighted != Stage.Generator && particles.Stage[index] == Stage.Generator && particles.Status[index] == ParticleStatus.Primary && WasSimulated(source, index)) return false;
@@ -513,7 +528,7 @@ namespace RootView.Physics
             TrackTable tracks = source.Tracks;
             if (index < 0 || index >= tracks.Count) return true;
             if (!Passes(tracks.Stage[index]) || !PassesCharge(Math.Sign(tracks.QOverP[index]))) return false;
-            if (!PassesCollection(source, ItemKind.Track, index) || OfAnotherCollision(source, ItemKind.Track, index)) return false;
+            if (!PassesCollection(source, ItemKind.Track, index) || !PassesFiltering(source, ItemKind.Track, index) || OfAnotherCollision(source, ItemKind.Track, index)) return false;
             if (!PassesRanges(source, ItemKind.Track, index)) return false;
             Compile();
             return forTracks == null || forTracks.Passes(source, index);
@@ -525,16 +540,18 @@ namespace RootView.Physics
             HitTable hits = source.Hits;
             if (index < 0 || index >= hits.Count) return true;
             if (!Passes(hits.Stage[index]) || !PassesCollection(source, ItemKind.Hit, index)) return false;
+            if (HideGnnRejected && hits.Stage[index] == Stage.Reconstruction && (Verdict.Of(source)?.SlotOf(source, index) ?? -1) == 0) return false;
+            if (!PassesFiltering(source, ItemKind.Hit, index)) return false;
             if (!PassesTime(source, hits.Time[index]) || OfAnotherCollision(source, ItemKind.Hit, index)) return false;
             int particle = hits.Particle[index];
-            return particle < 0 || particle >= source.Particles.Count || PassesParticle(source, particle);
+            return particle < 0 || particle >= source.Particles.Count || PassesParticle(source, particle, false);
         }
 
         /// <summary>True if a cluster of an event is to be shown.</summary>
         public bool PassesCluster(Event source, int index)
         {
             if (index < 0 || index >= source.Clusters.Count) return true;
-            return Passes(source.Clusters.Stage[index]) && PassesCollection(source, ItemKind.Cluster, index) && PassesTime(source, source.Clusters.Time[index])
+            return Passes(source.Clusters.Stage[index]) && PassesCollection(source, ItemKind.Cluster, index) && PassesFiltering(source, ItemKind.Cluster, index) && PassesTime(source, source.Clusters.Time[index])
                    && !OfAnotherCollision(source, ItemKind.Cluster, index);
         }
 
@@ -547,7 +564,7 @@ namespace RootView.Physics
             // "primaries only" is not asked of them.)
             if (owner.Kind == ItemKind.Particle && Paths.IsBeam(source, owner.Index))
                 return Generator && PassesCharge(source.Particles.Charge[owner.Index]) && PassesCollection(source, ItemKind.Particle, owner.Index)
-                    && (HiddenPdg.Count == 0 || !HiddenPdg.Contains(source.Particles.Pdg[owner.Index]));
+                    && PassesFiltering(source, ItemKind.Particle, owner.Index) && (HiddenPdg.Count == 0 || !HiddenPdg.Contains(source.Particles.Pdg[owner.Index]));
             if (!Passes(stage)) return false;
             switch (owner.Kind)
             {

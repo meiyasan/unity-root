@@ -59,6 +59,11 @@ namespace RootView.Physics
         /// collisions of a frame are nanoseconds apart and more.
         /// </summary>
         public const double SameTimeNs = 0.001;
+        /// <summary>
+        /// The share of a reconstructed track's scored hits (those the segmentation put in a collision or rejected) that one
+        /// collision must hold for the track to be of it, where no link's weight names one: 0.6, three hits in five.
+        /// </summary>
+        public static double TrackPurity = 0.6;
 
         /// <summary>A start of the event's collisions: one its file lists, or the own final-state primaries of one of them.</summary>
         public sealed class Start
@@ -687,11 +692,13 @@ namespace RootView.Physics
         private Truth knownTruth;
         private bool truthKnown;
 
-        // The event's verdict with the layout it was worked out with; null without one. Read once.
+        // The event's verdict with the layout it was worked out with; null without one, and for a frame's candidates laid over
+        // one another (each candidate's collisions are its own). Read once.
         private Verdict VerdictOf()
         {
             if (verdictKnown) return knownVerdict;
             verdictKnown = true;
+            if (FrameOverlay.IsOverlay(e)) return knownVerdict = null;
             return knownVerdict = layout != null ? Verdict.Of(e, layout) : null;
         }
 
@@ -740,6 +747,16 @@ namespace RootView.Physics
             int of = Of(kind, index);
             if (of == 0 || of == chosen) return false;
             return of < OfSeveral || !placesOf[of - OfSeveral].Contains(chosen);
+        }
+
+        /// <summary>
+        /// Whether an item belongs to one of the collisions (its place in <see cref="Collisions"/> + 1): it is of it, or of a true
+        /// collision several of them are matched to, it among them. False for what belongs to none.
+        /// </summary>
+        public bool IsOf(int chosen, ItemKind kind, int index)
+        {
+            int of = Of(kind, index);
+            return chosen >= 1 && (of == chosen || (of >= OfSeveral && placesOf[of - OfSeveral].Contains(chosen)));
         }
 
         private int Of(ItemKind kind, int index)
@@ -830,7 +847,7 @@ namespace RootView.Physics
             for (int i = 0; i < p.Count; i++)
                 if (p.Stage[i] != Stage.Reconstruction) particleOf[i] = Of(particleTrue[i]);
             // the reconstruction's tracks, particles and clusters: by what the file links them to
-            Linked(Of);
+            Linked(Of, verdict);
 
             // each one's time and vertex: the time the file lists, else its own primaries' start (their vertex where the event
             // holds them); else when the first of its particles was made, or its first hit; else, once known, the impact. Its
@@ -964,8 +981,9 @@ namespace RootView.Physics
         // The reconstruction's tracks, clusters and particles: the collision a link's weight names for them; else, as a hit's,
         // that of what the file links them to, when it is of one collision alone (of none when it is of several: shared): first
         // the tracks and clusters, by their hits and the particles of the truth; then the particles, by those and their tracks
-        // and clusters. None when they link to nothing of a collision.
-        private void Linked(Func<int, int> of)
+        // and clusters. None when they link to nothing of a collision. With a segmentation, a track whose links name no collision
+        // and that holds scored hits is of the collision most of them are in (Majority).
+        private void Linked(Func<int, int> of, Verdict verdict)
         {
             ParticleTable p = e.Particles;
             for (int i = 0; i < trackOf.Length; i++) trackOf[i] = Named(trackNamed[i], of);
@@ -1012,6 +1030,50 @@ namespace RootView.Physics
                     int[] found = Found(item.Key.Kind);
                     if (item.Key.Index < found.Length) found[item.Key.Index] = item.Value == Several ? 0 : item.Value;
                 }
+                if (!particles && verdict != null) Majority(verdict);
+            }
+        }
+
+        // The tracks no link's weight names a collision for, by their reconstructed hits the segmentation scored: of the one
+        // collision that holds the most of them, when it holds TrackPurity of them or more (the rejected count among them);
+        // else of none. A track with no scored hit keeps what its links agree on.
+        private void Majority(Verdict verdict)
+        {
+            LinkTable links = e.Links;
+            HitTable hits = e.Hits;
+            var scored = new int[trackOf.Length];
+            var votes = new Dictionary<int, Dictionary<int, int>>();
+            var counted = new HashSet<(int, int)>();
+            void Vote(ItemRef track, ItemRef hit)
+            {
+                if (!track.IsValid || track.Kind != ItemKind.Track || track.Index >= trackOf.Length || trackNamed[track.Index] != 0) return;
+                if (!hit.IsValid || hit.Kind != ItemKind.Hit || hit.Index >= hits.Count || hits.Stage[hit.Index] != Stage.Reconstruction) return;
+                if (!counted.Add((track.Index, hit.Index))) return;
+                if (verdict.SlotOf(e, hit.Index) < 0) return;
+                scored[track.Index]++;
+                int at = hitOf[hit.Index];
+                if (at < 1 || at >= OfSeveral) return;
+                if (!votes.TryGetValue(track.Index, out Dictionary<int, int> of)) votes[track.Index] = of = new Dictionary<int, int>();
+                of.TryGetValue(at, out int n);
+                of[at] = n + 1;
+            }
+            for (int k = 0; k < links.Count; k++)
+            {
+                Vote(links.From[k], links.To[k]);
+                Vote(links.To[k], links.From[k]);
+            }
+            for (int t = 0; t < trackOf.Length; t++)
+            {
+                if (scored[t] == 0) continue;
+                int top = 0, most = 0;
+                bool tie = false;
+                if (votes.TryGetValue(t, out Dictionary<int, int> of))
+                    foreach (KeyValuePair<int, int> vote in of)
+                    {
+                        if (vote.Value > most) { top = vote.Key; most = vote.Value; tie = false; }
+                        else if (vote.Value == most) tie = true;
+                    }
+                trackOf[t] = top > 0 && !tie && (double)most / scored[t] >= TrackPurity ? top : 0;
             }
         }
 

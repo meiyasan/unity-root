@@ -119,15 +119,15 @@ namespace RootView.Tests
             return b.Build();
         }
 
-        // The scene's scheme set for a test, without a layout (no segmentation), and given back after.
+        // The scene's scheme set for a test, without a layout (no segmentation) unless one is given, and given back after.
         private sealed class Scene : IDisposable
         {
             private readonly VerdictLayout layout = Verdict.Layout;
             private readonly GeneratorStatusCode code = Truth.Code;
 
-            public Scene(bool withScheme = true)
+            public Scene(bool withScheme = true, VerdictLayout with = null)
             {
-                Verdict.Layout = null;
+                Verdict.Layout = with;
                 Truth.Code = withScheme ? Scheme() : null;
             }
 
@@ -254,6 +254,91 @@ namespace RootView.Tests
                 Assert.That(f.CollisionOf(ItemKind.Track, MostlyAlpha), Is.EqualTo(0), "two of alpha's hits and one of beta's: of several, none (no vote)");
                 Assert.That(f.CollisionOf(ItemKind.Track, OfNothing), Is.EqualTo(0), "made of nothing the file names");
                 Assert.That(f.CollisionOf(ItemKind.Track, OfBeta), Is.EqualTo(2));
+            }
+        }
+
+        // Tracks made of segmented hits, by the slot of each (1 alpha's, 2 beta's, 0 rejected, -1 not scored): each hit's raw
+        // link names the true collision of its slot, so that the segmentation's collisions 1 and 2 are alpha and beta. The
+        // last track's own link names alpha, whatever its hits.
+        private static readonly int[][] SlotsOfTrack =
+        {
+            new[] { 1, 1, 1, 2 }, new[] { 1, 1, 1, 2, 2 }, new[] { 1, 2 }, new[] { 1, 1, 0, 0 }, new[] { 1, 1, -1, -1, -1 }, new[] { 2, 2, 2 },
+        };
+        private const int ThreeToOne = 0, ThreeToTwo = 1, OneToOne = 2, HalfRejected = 3, WithUnscored = 4, NamedAlpha = 5;
+
+        private static VerdictLayout Segmented() => new VerdictLayout { SegmentationCollection = "Segmentation", SlotField = "slot" };
+
+        private static Event SegmentedFrame()
+        {
+            var b = new EventBuilder();
+            var keys = new List<ItemKey>();
+            var slots = new List<double>();
+            int hitId = 0, linkId = 0;
+            for (int t = 0; t < SlotsOfTrack.Length; t++)
+            {
+                int track = b.Add(new Track { Stage = Stage.Reconstruction, Collection = "Tracks", Id = t, QOverP = 1, Theta = 1.2, Phi = 0.3, FirstPoint = -1, PointCount = 0 });
+                foreach (int slot in SlotsOfTrack[t])
+                {
+                    int id = hitId++;
+                    int hit = b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "TrackerHits", Id = id, Position = new Vec3(10 + id, 0, 0), Energy = 1e-4, Time = 100 + id, Particle = -1 });
+                    if (slot >= 1)
+                        b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackerRawHitLinks", Id = linkId++, From = new ItemRef(ItemKind.Hit, hit), To = ItemRef.None, Weight = slot == 1 ? AlphaLink : BetaLink });
+                    if (slot >= 0)
+                    {
+                        keys.Add(new ItemKey(ItemKind.Hit, "TrackerHits", id));
+                        slots.Add(slot);
+                    }
+                    b.Add(new Link { Stage = Stage.Reconstruction, Collection = "Tracks.measurements", Id = linkId++, From = new ItemRef(ItemKind.Track, track), To = new ItemRef(ItemKind.Hit, hit), Weight = 1 });
+                }
+                if (t == NamedAlpha)
+                    b.Add(new Link { Stage = Stage.Reconstruction, Collection = "TrackLinks", Id = linkId++, From = new ItemRef(ItemKind.Track, track), To = ItemRef.None, Weight = AlphaLink });
+            }
+            b.Header = new EventHeader
+            {
+                Source = "segmented.root", Entry = 5,
+                Values = new EventValues(new List<ValueColumn> { new ValueColumn { Collection = "Segmentation", Field = "slot", Values = slots.ToArray(), Of = keys.ToArray() } }),
+            };
+            return b.Build();
+        }
+
+        [Test]
+        public void ATrackIsOfTheCollisionMostOfItsScoredHitsAreOf()
+        {
+            double purity = FrameCollisions.TrackPurity;
+            try
+            {
+                using (new Scene(with: Segmented()))
+                {
+                    Event e = SegmentedFrame();
+                    FrameCollisions f = FrameCollisions.Of(e);
+                    Assert.That(f.Collisions.Count, Is.EqualTo(2));
+                    Assert.That(f.Collisions[0].Number, Is.EqualTo(1));
+                    Assert.That(f.Collisions[0].TrueCollision, Is.EqualTo(1), "collision 1 is alpha");
+                    Assert.That(f.CollisionOf(ItemKind.Track, ThreeToOne), Is.EqualTo(1), "3 of 4");
+                    Assert.That(f.CollisionOf(ItemKind.Track, ThreeToTwo), Is.EqualTo(1), "3 of 5: the purity, 0.6");
+                    Assert.That(f.CollisionOf(ItemKind.Track, OneToOne), Is.EqualTo(0), "a tie: none");
+                    Assert.That(f.CollisionOf(ItemKind.Track, HalfRejected), Is.EqualTo(0), "2 of 4, the rejected counted: none");
+                    Assert.That(f.CollisionOf(ItemKind.Track, WithUnscored), Is.EqualTo(1), "the hits not scored do not count: 2 of 2");
+                    Assert.That(f.CollisionOf(ItemKind.Track, NamedAlpha), Is.EqualTo(1), "the collision its link names, though its hits are beta's");
+
+                    Assert.That(f.IsOf(1, ItemKind.Track, ThreeToTwo) && !f.IsOf(2, ItemKind.Track, ThreeToTwo));
+                    Assert.That(f.IsOf(1, ItemKind.Track, OneToOne) || f.IsOf(2, ItemKind.Track, OneToOne), Is.False, "of none: of no collision");
+                    Assert.That(f.LeftOutUnder(2, ItemKind.Track, ThreeToTwo), Is.True, "left out with collision 2 chosen");
+                    Assert.That(f.LeftOutUnder(1, ItemKind.Track, ThreeToTwo), Is.False);
+                    Assert.That(f.LeftOutUnder(2, ItemKind.Track, OneToOne), Is.False, "of none: stays");
+
+                    FrameCollisions.TrackPurity = 0.8;
+                    Event stricter = SegmentedFrame();
+                    FrameCollisions g = FrameCollisions.Of(stricter);
+                    Assert.That(g.CollisionOf(ItemKind.Track, ThreeToTwo), Is.EqualTo(0), "3 of 5 under 0.8");
+                    Assert.That(g.CollisionOf(ItemKind.Track, ThreeToOne), Is.EqualTo(0), "3 of 4 under 0.8");
+                    Assert.That(g.CollisionOf(ItemKind.Track, WithUnscored), Is.EqualTo(1));
+                    Assert.That(g.LeftOutUnder(2, ItemKind.Track, ThreeToTwo), Is.False, "of none now: stays");
+                }
+            }
+            finally
+            {
+                FrameCollisions.TrackPurity = purity;
             }
         }
 
