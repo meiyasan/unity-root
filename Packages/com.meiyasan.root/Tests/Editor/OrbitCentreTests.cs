@@ -182,5 +182,30 @@ namespace RootView.Tests
             Assert.That(OrbitCamera.Centres.Again(new List<OutreachLayer.ConeRecord> { other }, was), Is.Null, "its leading particle in no cone");
             Assert.That(OrbitCamera.Centres.Again(new List<OutreachLayer.ConeRecord> { Cone() }, Cone()), Is.Null, "a cone of no particle is not found again");
         }
+
+        [Test]
+        public void APieceIsGoneRoundItsOwnMiddleNotItsPartsMiddle()
+        {
+            // A part along the beam, two metres long, and a piece of it at its far end.
+            var part = new GameObject("part");
+            try
+            {
+                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                body.transform.SetParent(part.transform, false);
+                body.transform.localScale = new Vector3(0.5f, 0.5f, 2f);
+                GameObject piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                piece.transform.SetParent(part.transform, false);
+                piece.transform.localPosition = new Vector3(0f, 0f, 1.5f);
+                piece.transform.localScale = new Vector3(0.2f, 0.2f, 0.2f);
+
+                Assert.That(OrbitCamera.PieceCentre(piece, out Vector3 centre), Is.True);
+                Assert.That(centre.z, Is.EqualTo(1.5f).Within(1e-4f), "the piece's middle");
+                Assert.That(OrbitCamera.PieceCentre(part, out Vector3 whole), Is.True);
+                Assert.That(whole.z, Is.EqualTo(0.3f).Within(1e-4f), "the part's: the box round its pieces, from -1 to 1.6");
+                piece.GetComponent<Renderer>().enabled = false;
+                Assert.That(OrbitCamera.PieceCentre(piece, out _), Is.False, "a piece that draws nothing gives no middle");
+            }
+            finally { Object.DestroyImmediate(part); }
+        }
     }
 }

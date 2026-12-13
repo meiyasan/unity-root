@@ -10,8 +10,9 @@ namespace RootView.EditorTools
     /// The Scene view's camera held to orbiting the detector while something of the detector or its
     /// event is selected.
     ///
-    /// The orbit belongs to the selection: with a part of the detector selected (or one of its
-    /// solids picked out) the view goes round that part — a double click on a part also flies the
+    /// The orbit belongs to the selection: with a part of the detector selected the view goes round
+    /// that part, with one of its solids picked out or a piece under it selected round that solid or
+    /// that piece — a double click on a part also flies the
     /// view to it; with the Detector itself selected it goes round the interaction point; with a
     /// calorimeter tower piece or a jet cone of the event picked in the Scene view, round that piece's
     /// middle or half way along that cone (<see cref="Centres"/>). With nothing of the detector or its
@@ -325,6 +326,11 @@ namespace RootView.EditorTools
             int whole = selected >= 0 ? selected : highlightedPart;
             if (whole < 0 || whole >= renderer.Subsystems.Count || renderer.Subsystems[whole].Hidden) return false;
             name = renderer.Subsystems[whole].Name;
+            // A piece of the part selected below its own object (in the Hierarchy, or clicked in the Scene view, which
+            // selects one level down at each click): the middle of what it draws, where its gizmo stands. The whole
+            // part's middle was gone round instead, metres off along a long magnet.
+            GameObject chosen = Selection.activeGameObject;
+            if (selected >= 0 && renderer.SubsystemOf(chosen) < 0 && PieceCentre(chosen, out centre)) return true;
             if (renderer.HighlightedSolid >= 0 && renderer.HighlightedSolid < renderer.SolidCount && renderer.SolidAt(renderer.HighlightedSolid).Subsystem == whole)
             {
                 centre = renderer.WorldBoundsOfSolid(renderer.HighlightedSolid).center;
@@ -340,6 +346,26 @@ namespace RootView.EditorTools
             Bounds bounds = renderer.WorldBoundsOf(whole);
             if (bounds.size.sqrMagnitude <= 0f) return false; // nothing of it is drawn
             centre = bounds.center;
+            return true;
+        }
+
+        /// <summary>
+        /// The middle of what an object and those under it draw (renderers on and shown); false if it draws nothing.
+        /// </summary>
+        public static bool PieceCentre(GameObject piece, out Vector3 centre)
+        {
+            centre = Vector3.zero;
+            if (piece == null) return false;
+            bool any = false;
+            Bounds box = default;
+            foreach (Renderer drawn in piece.GetComponentsInChildren<Renderer>())
+            {
+                if (!drawn.enabled || drawn.forceRenderingOff || !drawn.gameObject.activeInHierarchy) continue;
+                if (!any) box = drawn.bounds; else box.Encapsulate(drawn.bounds);
+                any = true;
+            }
+            if (!any || box.size.sqrMagnitude <= 0f) return false;
+            centre = box.center;
             return true;
         }
 
