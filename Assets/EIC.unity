@@ -614,6 +614,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   Experiment: EIC
   CaptionTitle: 
+  CaptionLogo: Assets/EIC/ePIC-logo.png
   GeometryFile: var/data/epic_craterlake_10x100.root
   DetailDepth: 4
   GeometryUnit: 

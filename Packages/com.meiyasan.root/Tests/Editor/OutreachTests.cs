@@ -409,5 +409,24 @@ namespace RootView.Tests
                 DetectorsAsTheyWere();
             }
         }
+
+        [Test]
+        public void TheScenesLogoIsDrawnWhenTheUserChoseNone()
+        {
+            var holder = new GameObject("experiment");
+            try
+            {
+                ExperimentScene experiment = holder.AddComponent<ExperimentScene>();
+                experiment.CaptionLogo = "Assets/Some/logo.png";
+                var look = new OutreachLook();
+                Assert.AreEqual("Assets/Some/logo.png", OutreachDisplay.LogoOf(look, experiment), "none chosen: the scene's");
+                look.LogoPath = "/elsewhere/own.png";
+                Assert.AreEqual("/elsewhere/own.png", OutreachDisplay.LogoOf(look, experiment), "the user's own first");
+                Assert.AreEqual(string.Empty, OutreachDisplay.LogoOf(new OutreachLook(), null), "neither: none");
+                experiment.CaptionLogo = string.Empty;
+                Assert.AreEqual(string.Empty, OutreachDisplay.LogoOf(new OutreachLook(), experiment), "a scene that names none");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(holder); }
+        }
     }
 }

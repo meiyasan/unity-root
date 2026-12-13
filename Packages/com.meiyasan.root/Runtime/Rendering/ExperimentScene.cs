@@ -17,6 +17,8 @@ namespace RootView.Rendering
         public string Experiment = "Experiment";
         [Tooltip("The outreach caption's title in this scene; empty: the user's own.")]
         public string CaptionTitle = "";
+        [Tooltip("The outreach caption's logo in this scene (a PNG or JPEG, from the project's folder or a full path), drawn when the user has chosen no logo file of their own.")]
+        public string CaptionLogo = "";
 
         [Header("Geometry")]
         [Tooltip("A GDML file or a ROOT file holding a TGeoManager (relative to the project, or absolute).")]

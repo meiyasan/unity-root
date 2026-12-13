@@ -445,6 +445,16 @@ namespace RootView.Rendering
             logoFrom = logoAsked = null;
         }
 
+        /// <summary>
+        /// The logo file the caption draws: the user's own if they chose one, else the one the scene of an
+        /// experiment names (<see cref="ExperimentScene.CaptionLogo"/>); empty if neither.
+        /// </summary>
+        public static string LogoOf(OutreachLook look, ExperimentScene experiment)
+        {
+            if (look != null && !string.IsNullOrEmpty(look.LogoPath)) return look.LogoPath;
+            return experiment != null && !string.IsNullOrEmpty(experiment.CaptionLogo) ? experiment.CaptionLogo : string.Empty;
+        }
+
         /// <summary>The logo file as a texture; null if there is none or it cannot be read. Read again when the file changes.</summary>
         public static Texture2D LoadLogo(string path)
         {
@@ -458,9 +468,11 @@ namespace RootView.Rendering
             logoLooked = now;
             DateTime written = File.GetLastWriteTimeUtc(full);
             if (logo != null && logoFrom == full && logoWritten == written) return logo;
-            if (logo == null) logo = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = "Outreach logo" };
+            // With its mipmaps: a logo file many times the height it is drawn at is drawn smooth, not grainy.
+            if (logo == null) logo = new Texture2D(2, 2, TextureFormat.RGBA32, true) { hideFlags = HideFlags.HideAndDontSave, name = "Outreach logo" };
             if (!logo.LoadImage(File.ReadAllBytes(full))) return null;
-            logo.filterMode = FilterMode.Bilinear;
+            logo.filterMode = FilterMode.Trilinear;
+            logo.wrapMode = TextureWrapMode.Clamp;
             logoFrom = full;
             logoWritten = written;
             return logo;
@@ -818,7 +830,7 @@ namespace RootView.Rendering
             string keyWords = key != null ? SegmentationWords(shown) : string.Empty;
             foreach (string line in CaptionLines(look, shown, EventQueue.Clock)) rows.Add((line, lineStyle, new Color(0.86f, 0.89f, 0.95f), key != null && line == keyLine));
 
-            Texture2D picture = look.Logo ? LoadLogo(look.LogoPath) : null;
+            Texture2D picture = look.Logo ? LoadLogo(LogoOf(look, experiment)) : null;
             float margin = 24f * scale, gap = 6f * scale;
             float logoHeight = picture != null ? look.LogoHeight * scale : 0f;
             float logoWidth = picture != null ? logoHeight * picture.width / Mathf.Max(1, picture.height) : 0f;

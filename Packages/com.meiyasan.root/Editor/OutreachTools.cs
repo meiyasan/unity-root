@@ -344,6 +344,13 @@ namespace RootView.EditorTools
             }
             if (look.Logo && !string.IsNullOrEmpty(look.LogoPath) && OutreachDisplay.LoadLogo(look.LogoPath) == null)
                 PanelStyle.Warning("The logo file cannot be read.", look.LogoPath);
+            // None chosen: the scene's own, if it names one.
+            string scenes = logoSet ? string.Empty : OutreachDisplay.LogoOf(look, ExperimentScene.OfActiveScene());
+            if (scenes.Length > 0)
+            {
+                if (look.Logo && OutreachDisplay.LoadLogo(scenes) == null) PanelStyle.Warning("The scene's logo file cannot be read.", scenes);
+                else PanelStyle.Note("The scene's logo: " + Path.GetFileName(scenes), "The experiment's scene names this logo (Experiment Scene > Caption Logo). Choose a file to draw your own in its place.");
+            }
         }
 
         private static string ProjectRelative(string path)
