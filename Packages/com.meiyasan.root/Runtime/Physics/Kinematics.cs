@@ -53,6 +53,21 @@ namespace RootView.Physics
             }
         }
 
+        /// <summary>
+        /// The process in a word or two, for a name in a list where every letter counts: "NC DIS", "CC DIS", "γp"
+        /// (photoproduction), "excl./diffr." (the hadron come out whole), "excl./diffr. γp".
+        /// </summary>
+        public string ShortName
+        {
+            get
+            {
+                bool photo = Q2 < PhotoproductionQ2;
+                if (HadronWhole) return photo ? "excl./diffr. γp" : "excl./diffr.";
+                if (ChargedCurrent) return "CC DIS";
+                return photo ? "γp" : "NC DIS";
+            }
+        }
+
         /// <summary>The process and the experiment's classes it can be: "neutral-current DIS (ncdisq1 or ncdisq10)".</summary>
         public string Description
         {
@@ -84,14 +99,23 @@ namespace RootView.Physics
         }
 
         /// <summary>The kinematics of an event, worked out afresh; null without a lepton–hadron collision. What was merged into the event from another source (background) has no part in it.</summary>
-        public static Kinematics Compute(Event e)
+        public static Kinematics Compute(Event e) => Compute(e, null, null);
+
+        /// <summary>
+        /// The kinematics of an event as <see cref="Compute(Event)"/> works them out, each particle's status and source taken
+        /// from those given (null: the event's own) where a scheme of statuses says them, the event left as it is
+        /// (<see cref="Truth.ProcessesOf(Event, GeneratorStatusCode, out Kinematics)"/>).
+        /// </summary>
+        internal static Kinematics Compute(Event e, ParticleStatus[] statuses, byte[] sources)
         {
             if (e == null || e.IsEmpty) return null;
             ParticleTable p = e.Particles;
+            bool Final(int i) => (statuses != null && i < statuses.Length ? statuses[i] : p.Status[i]) == ParticleStatus.Primary;
+            bool Merged(int i) => sources != null && i < sources.Length ? sources[i] > 0 : p.IsBackground(i);
             int lepton = -1, hadron = -1;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Parent[i] >= 0 || p.Status[i] == ParticleStatus.Primary || p.IsBackground(i)) continue;
+                if (p.Stage[i] != Stage.Generator || p.Parent[i] >= 0 || Final(i) || Merged(i)) continue;
                 int a = Math.Abs(p.Pdg[i]);
                 if ((a == 11 || a == 13) && (lepton < 0 || Energy(p, i) > Energy(p, lepton))) lepton = i;
                 else if (IsHadronBeam(p.Pdg[i]) && (hadron < 0 || Energy(p, i) > Energy(p, hadron))) hadron = i;
@@ -104,7 +128,7 @@ namespace RootView.Physics
             bool fromBeam = false;
             for (int i = 0; i < p.Count; i++)
             {
-                if (p.Stage[i] != Stage.Generator || p.Status[i] != ParticleStatus.Primary || p.IsBackground(i) || (p.Pdg[i] != same && p.Pdg[i] != neutrino)) continue;
+                if (p.Stage[i] != Stage.Generator || !Final(i) || Merged(i) || (p.Pdg[i] != same && p.Pdg[i] != neutrino)) continue;
                 bool descends = Descends(p, i, lepton);
                 if (scattered < 0 || (descends && !fromBeam) || (descends == fromBeam && Energy(p, i) > Energy(p, scattered)))
                 {
@@ -118,7 +142,7 @@ namespace RootView.Physics
             bool whole = false;
             double beamEnergy = Energy(p, hadron);
             for (int i = 0; i < p.Count && !whole; i++)
-                whole = p.Stage[i] == Stage.Generator && p.Status[i] == ParticleStatus.Primary && !p.IsBackground(i) && p.Pdg[i] == p.Pdg[hadron] && Energy(p, i) >= WholeShare * beamEnergy;
+                whole = p.Stage[i] == Stage.Generator && Final(i) && !Merged(i) && p.Pdg[i] == p.Pdg[hadron] && Energy(p, i) >= WholeShare * beamEnergy;
 
             int nucleons = NucleonsOf(p.Pdg[hadron]);
             double[] k = Four(p, lepton), kOut = Four(p, scattered), P = Four(p, hadron);
@@ -174,6 +198,23 @@ namespace RootView.Physics
             }
             if (a >= 100) return v.ToString("0", CultureInfo.InvariantCulture);
             return v.ToString(a >= 10 ? "0.#" : "0.##" + (a < 0.1 ? "##" : ""), CultureInfo.InvariantCulture).TrimEnd();
+        }
+
+        /// <summary>
+        /// A number in two figures at most, for a name in a list: 7.5, 1.1, 50, 230, 0.52, 0.011; beyond 10⁵ or under
+        /// 10⁻³ as <see cref="Number"/> writes it. (The figures beyond the second are in the tooltip, with <see cref="Line"/>.)
+        /// </summary>
+        public static string Brief(double v)
+        {
+            if (double.IsNaN(v)) return "?";
+            double a = Math.Abs(v);
+            if (a == 0) return "0";
+            if (a >= 1e5 || a < 1e-3) return Number(v);
+            if (a >= 10) return v.ToString("0", CultureInfo.InvariantCulture);
+            if (a >= 1) return v.ToString("0.#", CultureInfo.InvariantCulture);
+            // under 1: as many decimals as two figures take (0.52, 0.011)
+            int decimals = 1 - (int)Math.Floor(Math.Log10(a));
+            return v.ToString("0." + new string('#', decimals), CultureInfo.InvariantCulture);
         }
 
         private static string Superscript(int n)

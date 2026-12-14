@@ -806,6 +806,27 @@ namespace RootView.Physics
             Header = header;
         }
 
+        /// <summary>
+        /// Puts numbers found of the event after it was built (<see cref="EventHeader.Values"/>) under a collection of their
+        /// own, in place of any the event held under that name; none (null or empty) takes that collection away. What another
+        /// file says of it, say (a classifier's frame: <see cref="CandidateSummary"/>), found once the event is shown. Nothing
+        /// drawn of it changes, and the numbers are saved with it as its own file's are; a collection of its file's must not
+        /// be named, nor one a layout reads (<see cref="VerdictLayout"/>).
+        /// </summary>
+        public void PutValues(string collection, IReadOnlyList<ValueColumn> columns)
+        {
+            if (string.IsNullOrEmpty(collection) || ReferenceEquals(this, Empty)) return; // the one empty event is everyone's
+            EventHeader header = Header;
+            var kept = new List<ValueColumn>();
+            foreach (ValueColumn c in header.Values?.Columns ?? Array.Empty<ValueColumn>())
+                if (!string.Equals(c.Collection, collection, StringComparison.Ordinal)) kept.Add(c);
+            if (columns != null)
+                foreach (ValueColumn c in columns)
+                    if (c != null) kept.Add(new ValueColumn { Collection = collection, Field = c.Field ?? string.Empty, Values = c.Values ?? Array.Empty<double>(), Of = c.Of ?? Array.Empty<ItemKey>() });
+            header.Values = kept.Count > 0 ? new EventValues(kept) : header.Values == null ? null : EventValues.None;
+            Header = header;
+        }
+
         public bool IsEmpty => ItemCount == 0;
         public int ItemCount => Particles.Count + TrackPoints.Count + Hits.Count + Clusters.Count + Tracks.Count + Links.Count;
 

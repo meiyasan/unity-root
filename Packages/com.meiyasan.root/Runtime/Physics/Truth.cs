@@ -106,7 +106,36 @@ namespace RootView.Physics
         /// or a collision is written beside its code. What the simulation made (status 0) is left as it was read,
         /// and so is all of an event whose statuses say nothing (null).
         /// </summary>
-        public static Truth Of(Event e, GeneratorStatusCode code)
+        public static Truth Of(Event e, GeneratorStatusCode code) => Read(e, code, true);
+
+        /// <summary>
+        /// The processes an event's statuses say with a scheme, collision by collision, as <see cref="Of(Event, GeneratorStatusCode)"/>
+        /// finds them, with nothing of the event set: for the name of an event in a list, which must not change what its
+        /// particles are while another is shown. Empty when there is no scheme or the statuses say none.
+        /// </summary>
+        public static IReadOnlyList<string> ProcessesOf(Event e, GeneratorStatusCode code) =>
+            (IReadOnlyList<string>)Read(e, code, false)?.Processes ?? Array.Empty<string>();
+
+        /// <summary>
+        /// The processes an event's statuses say with a scheme (<see cref="ProcessesOf(Event, GeneratorStatusCode)"/>), and its
+        /// true kinematics as they are once the scheme has said which particles are the final state and which the background
+        /// (<see cref="Kinematics.Compute(Event)"/> on what <see cref="Of(Event, GeneratorStatusCode)"/> would set): the same for
+        /// a row of a list whether or not its event was shown, and nothing of the event set. The kinematics are null without
+        /// a lepton–hadron collision.
+        /// </summary>
+        public static IReadOnlyList<string> ProcessesOf(Event e, GeneratorStatusCode code, out Kinematics kinematics)
+        {
+            Truth truth = Read(e, code, false);
+            kinematics = Kinematics.Compute(e, truth?.readStatuses, truth?.readSources);
+            return (IReadOnlyList<string>)truth?.Processes ?? Array.Empty<string>();
+        }
+
+        // What Of would set of the particles' statuses and sources, kept by a read that sets nothing (ProcessesOf).
+        private ParticleStatus[] readStatuses;
+        private byte[] readSources;
+
+        // The truth of an event with a scheme; with apply, its particles' background and statuses set from it.
+        private static Truth Read(Event e, GeneratorStatusCode code, bool apply)
         {
             EventValues values = e?.Header.Values;
             if (code == null || values == null || values.Columns.Count == 0) return null;
@@ -167,7 +196,6 @@ namespace RootView.Physics
                 sources[i] = NoCollision;
                 truth.CutOff++;
             }
-            e.SetSources(sources);
 
             // the generator's particles: final state or history, by the code their status holds
             var kinds = new ParticleStatus[p.Count];
@@ -175,6 +203,13 @@ namespace RootView.Physics
                 kinds[i] = p.Stage[i] == Stage.Generator && statuses[i] != 0
                     ? truth.Origins[i].Code == 1 ? ParticleStatus.Primary : ParticleStatus.Intermediate
                     : p.Status[i];
+            if (!apply)
+            {
+                truth.readStatuses = kinds;
+                truth.readSources = sources;
+                return truth;
+            }
+            e.SetSources(sources);
             e.SetStatuses(kinds);
             return truth;
         }

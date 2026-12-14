@@ -611,14 +611,23 @@ namespace RootView.Physics
             set
             {
                 current = value ?? new EventFilter();
+                Changes++;
                 EventQueue.Reframe();
                 EventQueue.NotifyStyleChanged();
             }
         }
 
+        /// <summary>
+        /// How many times the filter in use was said to change: another put in its place (<see cref="Own"/>), or one edited in
+        /// place and <see cref="NotifyChanged"/> called. A cheap way for what is drawn of it to notice; a field set without
+        /// either is not counted, so what must be exact compares the filter itself.
+        /// </summary>
+        public static long Changes { get; private set; }
+
         /// <summary>Call after editing the current filter in place: what is shown changed, the data did not.</summary>
         public static void NotifyChanged()
         {
+            Changes++;
             EventQueue.Reframe(); // a time window holds the clock too
             EventQueue.NotifyStyleChanged();
         }

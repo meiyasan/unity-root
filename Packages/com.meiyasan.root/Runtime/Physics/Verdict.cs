@@ -49,6 +49,11 @@ namespace RootView.Physics
         public string ProbabilityField = string.Empty;
         /// <summary>The classes' names, by their number; a number without a name is shown as "class N".</summary>
         public string[] ClassNames = Array.Empty<string>();
+        /// <summary>
+        /// What each class is, in words, beside its name (<see cref="ClassNames"/>, place for place): "NC DIS, Q² ≥ 10 GeV²" for
+        /// "dis10". Said in tooltips only, the lists keep the short names; empty (or shorter than the names): none said.
+        /// </summary>
+        public string[] ClassTitles = Array.Empty<string>();
         /// <summary>Whether the first class's number is 1 rather than 0.</summary>
         public bool ClassesFromOne;
         /// <summary>P(fake) of the candidate, a number of the class collection ("weights[2]"); empty: not said.</summary>
@@ -86,6 +91,22 @@ namespace RootView.Physics
         /// (<see cref="GeneratorStatusCode"/>): 1000 where a status is 1000 × that number + the generator's code; 1, the status itself.
         /// </summary>
         public int CollisionStatusStep = 1;
+
+        /// <summary>What a class is, in words (<see cref="ClassTitles"/>), by its name; empty when the layout says nothing of it.</summary>
+        public string TitleOf(string name)
+        {
+            if (string.IsNullOrEmpty(name) || ClassNames == null || ClassTitles == null) return string.Empty;
+            int at = Array.IndexOf(ClassNames, name);
+            return at >= 0 && at < ClassTitles.Length ? ClassTitles[at] ?? string.Empty : string.Empty;
+        }
+
+        /// <summary>A class's name by its number as the file gives it (<see cref="ClassesFromOne"/> counted): "class N" for a number without one.</summary>
+        public string NameOf(int number)
+        {
+            int index = number - (ClassesFromOne ? 1 : 0);
+            string name = ClassNames != null && index >= 0 && index < ClassNames.Length ? ClassNames[index] : null;
+            return string.IsNullOrEmpty(name) ? "class " + number.ToString(CultureInfo.InvariantCulture) : name;
+        }
 
         /// <summary>The collections to read from a file for it (what the reader is asked for), each once.</summary>
         public IEnumerable<string> Collections
@@ -129,6 +150,8 @@ namespace RootView.Physics
 
         /// <summary>The class the event was taken for; empty if the file says none.</summary>
         public string Class = string.Empty;
+        /// <summary>That class's number, as the file gives it (<see cref="VerdictLayout.NameOf"/> names it); -1 when it gives none.</summary>
+        public int ClassNumber = -1;
         /// <summary>What took it for that (<see cref="VerdictLayout.Classifier"/>); empty if not said.</summary>
         public string By = string.Empty;
         /// <summary>Its probability, 0 to 1; NaN if not known.</summary>
@@ -237,6 +260,21 @@ namespace RootView.Physics
             if (ReferenceEquals(e, lastEvent)) lastEvent = null;
         }
 
+        /// <summary>
+        /// The class an event was taken for, with its probability, P(fake), the collisions predicted and whether it was
+        /// accepted, from the class collection's numbers alone: no hit is looked at, so it is cheap enough for every row of
+        /// a list. Null when the event's file gives no class (or the event has a verdict of its own without one).
+        /// </summary>
+        public static Verdict ClassOf(Event e, VerdictLayout layout)
+        {
+            if (e != null && attached.TryGetValue(e, out Verdict a)) return layout != null && a.HasClass ? a : null;
+            EventValues values = e?.Header.Values;
+            if (layout == null || values == null || values.Columns.Count == 0) return null;
+            var verdict = new Verdict { By = layout.Classifier ?? string.Empty };
+            ReadClass(values, layout, verdict);
+            return verdict.HasClass ? verdict : null;
+        }
+
         /// <summary>Whether an event's candidate was accepted (true), rejected (false), or not said (null), from the class collection's numbers alone.</summary>
         public static bool? AcceptedOf(Event e, VerdictLayout layout) => AcceptedOf(e?.Header.Values, layout);
 
@@ -343,9 +381,8 @@ namespace RootView.Physics
                 if (scores == null || scores.Values.Length == 0) return;
                 (number, probability) = Highest(scores.Values);
             }
-            int index = number - (layout.ClassesFromOne ? 1 : 0);
-            string name = layout.ClassNames != null && index >= 0 && index < layout.ClassNames.Length ? layout.ClassNames[index] : null;
-            verdict.Class = string.IsNullOrEmpty(name) ? "class " + number.ToString(CultureInfo.InvariantCulture) : name;
+            verdict.ClassNumber = number;
+            verdict.Class = layout.NameOf(number);
             verdict.Probability = probability;
         }
 

@@ -977,7 +977,7 @@ namespace RootView.EditorTools
         // A fired event's Read back: once what its steps write is there, newer than its generation (the lines run elsewhere).
         private static void ReadBackButton(EventDisplay display, Physics.Event fired)
         {
-            if (EventDisplayRun.CannotReadBack(display, fired) != null) return;
+            if (EventDisplayRun.CannotReadBack(display, fired, drawn: true) != null) return;
             string busy = EventDisplayRun.BusyWith();
             using (new EditorGUILayout.HorizontalScope())
             {

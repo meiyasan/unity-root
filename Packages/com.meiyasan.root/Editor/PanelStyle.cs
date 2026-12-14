@@ -607,7 +607,72 @@ namespace RootView.EditorTools
         /// </summary>
         public static string Elided(string text, GUIStyle style, float width, bool keepEnd = false)
         {
-            if (string.IsNullOrEmpty(text) || Fits(text, style, width)) return text ?? string.Empty;
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            var key = new CutKey(text, style, width, keepEnd ? CutHow.KeepEnd : CutHow.Middle);
+            if (cut.TryGetValue(key, out string kept)) return kept;
+            return Keep(key, ElidedNow(text, style, width, keepEnd));
+        }
+
+        // How a text is cut to its room: in its middle, at its start (its end kept), at its end.
+        private enum CutHow { Middle, KeepEnd, AtEnd }
+
+        // A text cut to its room, as it was cut before: the same text in the same style and room is cut the same, and rows
+        // are drawn at every repaint, a status line every frame while something runs. Its style's font and size are part
+        // of it, so that a style changed in place is measured again.
+        private readonly struct CutKey : System.IEquatable<CutKey>
+        {
+            private readonly string text;
+            private readonly GUIStyle style;
+            private readonly Font font;
+            private readonly int fontSize;
+            private readonly float width;
+            private readonly CutHow how;
+
+            public CutKey(string text, GUIStyle style, float width, CutHow how)
+            {
+                this.text = text;
+                this.style = style;
+                font = style != null ? style.font : null;
+                fontSize = style != null ? style.fontSize : 0;
+                this.width = width;
+                this.how = how;
+            }
+
+            public bool Equals(CutKey other) => how == other.how && width == other.width && fontSize == other.fontSize && ReferenceEquals(style, other.style)
+                                                && ReferenceEquals(font, other.font) && string.Equals(text, other.text, System.StringComparison.Ordinal);
+
+            public override bool Equals(object other) => other is CutKey key && Equals(key);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = text.GetHashCode();
+                    hash = hash * 31 + (style != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(style) : 0);
+                    hash = hash * 31 + width.GetHashCode();
+                    hash = hash * 31 + fontSize;
+                    return hash * 31 + (int)how;
+                }
+            }
+        }
+
+        // The texts cut, up to a few hundred: all forgotten past that (a window resized makes a room of each width).
+        private static readonly Dictionary<CutKey, string> cut = new Dictionary<CutKey, string>();
+        private const int MostCut = 512;
+
+        private static string Keep(CutKey key, string shown)
+        {
+            if (cut.Count >= MostCut) cut.Clear();
+            cut[key] = shown;
+            return shown;
+        }
+
+        /// <summary>How many texts cut to their room are kept (<see cref="Elided"/>, <see cref="CutAtEnd"/>): never more than a few hundred (for checking).</summary>
+        public static int CutKept => cut.Count;
+
+        private static string ElidedNow(string text, GUIStyle style, float width, bool keepEnd)
+        {
+            if (Fits(text, style, width)) return text;
             // the most characters kept that fit, about as many from each end, or all from the end
             string best = "…";
             int fewest = 1, most = text.Length - 1;
@@ -628,7 +693,15 @@ namespace RootView.EditorTools
         /// <summary>A text cut to <paramref name="width"/> in <paramref name="style"/> with "…" at its end: its beginning is what says what it is.</summary>
         public static string CutAtEnd(string text, GUIStyle style, float width)
         {
-            if (string.IsNullOrEmpty(text) || Fits(text, style, width)) return text ?? string.Empty;
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            var key = new CutKey(text, style, width, CutHow.AtEnd);
+            if (cut.TryGetValue(key, out string kept)) return kept;
+            return Keep(key, CutAtEndNow(text, style, width));
+        }
+
+        private static string CutAtEndNow(string text, GUIStyle style, float width)
+        {
+            if (Fits(text, style, width)) return text;
             int fewest = 0, most = text.Length - 1;
             while (fewest < most)
             {
@@ -914,9 +987,11 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// A step's row after its mark or its switch, in the columns every step row keeps: its number and title ("▾" before it
-        /// while it is open), its program in grey, then how it stands in <paramref name="colour"/>, cut at the row's room and whole
-        /// in its tooltip. The caller opens the row (a horizontal scope) and ends it with its buttons. True when the title is
-        /// pressed: to open what is shown of the step, or close it.
+        /// while it is open), its program in grey, then how it stands in <paramref name="colour"/>, cut at its end with "…" in
+        /// the row's room — a note says what it is first ("No file chosen…"), and cut in its middle it said neither what nor
+        /// why — and whole in its tooltip (<paramref name="tooltip"/> in its place when there is one). The caller opens the row
+        /// (a horizontal scope) and ends it with its buttons. True when the title is pressed: to open what is shown of the
+        /// step, or close it.
         /// </summary>
         public static bool StepRow(int number, string title, bool open, string program, string said, Color colour, string tooltip)
         {
@@ -928,7 +1003,12 @@ namespace RootView.EditorTools
             program = program ?? string.Empty;
             GUILayout.Label(new GUIContent(Elided(program, Value, StepProgramWidth - 4f), program), Value, GUILayout.Width(StepProgramWidth));
             GUI.contentColor = colour;
-            ElidedValue(new GUIContent(said ?? string.Empty, tooltip ?? string.Empty));
+            Rect at = GUILayoutUtility.GetRect(GUIContent.none, Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Layout)
+            {
+                string text = said ?? string.Empty;
+                GUI.Label(at, new GUIContent(CutAtEnd(text, Value, at.width), string.IsNullOrEmpty(tooltip) ? text : tooltip), Value);
+            }
             GUI.contentColor = was;
             return pressed;
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace RootView.Physics
 {
@@ -111,7 +112,7 @@ namespace RootView.Physics
             set
             {
                 noiseIn = value;
-                kept = null; // judged again
+                ForgetAll(); // judged again
             }
         }
         /// <summary>Simulated hits and particles the reconstruction has nothing for.</summary>
@@ -140,24 +141,49 @@ namespace RootView.Physics
             return from == particlesEnd[hit] ? (IReadOnlyList<int>)Array.Empty<int>() : new ArraySegment<int>(particlesOf, from, particlesEnd[hit] - from);
         }
 
-        // One event at a time is drawn, by several layers: the last worked out is kept.
-        private static Event keptFor;
-        private static RecoQuality kept;
-        private static double keptGood, keptFar;
+        // The comparison of each event as worked out, kept as long as the event is (several layers draw the event shown, and
+        // going back to one just seen works nothing out again), with what it was worked out with: the distances, and how
+        // many of its particles were background (said of an event after it was made).
+        private sealed class Kept
+        {
+            public RecoQuality Quality;
+            public double Good, Far;
+            public int Background;
+        }
+
+        private static ConditionalWeakTable<Event, Kept> kept = new ConditionalWeakTable<Event, Kept>();
+        private static readonly ConditionalWeakTable<Event, Kept>.CreateValueCallback NewKept = e => new Kept();
 
         // Judged again when the experiment says otherwise of its collections: another step, another readout cell.
-        static RecoQuality() => CollectionRoles.Changed += () => kept = null;
+        static RecoQuality() => CollectionRoles.Changed += ForgetAll;
 
-        /// <summary>The comparison for an event, worked out once.</summary>
+        // Every event judged again when next asked.
+        private static void ForgetAll() => kept = new ConditionalWeakTable<Event, Kept>();
+
+        /// <summary>The comparison for an event, worked out once for it (again with other distances, or once more of it is background).</summary>
         public static RecoQuality Of(Event e)
         {
             if (e == null) e = Event.Empty;
-            if (kept != null && ReferenceEquals(keptFor, e) && keptGood == GoodCm && keptFar == FarCm) return kept;
-            kept = Compare(e);
-            keptFor = e;
-            keptGood = GoodCm;
-            keptFar = FarCm;
-            return kept;
+            Kept one = kept.GetValue(e, NewKept);
+            lock (one)
+            {
+                if (one.Quality != null && one.Good == GoodCm && one.Far == FarCm && one.Background == e.BackgroundParticles) return one.Quality;
+                double good = GoodCm, far = FarCm;
+                int background = e.BackgroundParticles;
+                RecoQuality q = Compare(e);
+                one.Good = good;
+                one.Far = far;
+                one.Background = background;
+                one.Quality = q;
+                return q;
+            }
+        }
+
+        /// <summary>Whether an event's comparison is worked out already, as <see cref="Of"/> would give it: for what works it out ahead (the events next to the one shown).</summary>
+        public static bool IsWorkedOut(Event e)
+        {
+            if (e == null) e = Event.Empty;
+            return kept.TryGetValue(e, out Kept one) && one.Quality != null && one.Good == GoodCm && one.Far == FarCm && one.Background == e.BackgroundParticles;
         }
 
         private void Count(Reconstructed q)

@@ -101,8 +101,11 @@ namespace RootView.EditorTools
                 GUILayout.Label(new GUIContent($"{at + 1} / {of} " + (gun ? "fired" : "read"),
                         (EventPlayer.Playing ? "Playing" : "Shown") + $": {unit} {at + 1} of the {of} " + (gun ? "the particle gun fired" : "read from the event file") + " (" + Where.ViewerEvents + "). Stepping stays within that list" + (unit == "frame" ? ", frame by frame (Frame overlay)." : ".")),
                     PanelStyle.HeaderStyle, GUILayout.ExpandWidth(false));
-                string holds = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "");
-                GUILayout.Label(new GUIContent("· " + (overlay != null ? OverlayLine(overlay) : LineName(current)), holds + "\n\n" + Described(current)), PanelStyle.Clipped, GUILayout.MinWidth(0));
+                // what it holds and its description, made once for it (with its row's: RowOf), as its name is
+                RowCache row = RowOf(current);
+                if (row.LineTip == null)
+                    row.LineTip = $"{current.Particles.Count:N0} particles, {current.Hits.Count:N0} hits" + (current.Tracks.Count > 0 ? $", {current.Tracks.Count:N0} tracks" : "") + "\n\n" + Described(current);
+                GUILayout.Label(new GUIContent("· " + (overlay != null ? OverlayLine(overlay) : LineName(current)), row.LineTip), PanelStyle.Clipped, GUILayout.MinWidth(0));
             }
         }
 
@@ -168,7 +171,8 @@ namespace RootView.EditorTools
                 string mismatch = Verdict.Of(current)?.Mismatch ?? string.Empty;
                 if (mismatch.Length > 0) said += " · numbers off by hits";
                 StatusLine(said, mismatch.Length > 0, said + "\n\nParticles: those the filter and the legend leave drawn, of all the event's. Hits: those drawn. " +
-                                                  "Process: the generator's, as the event file names it; reconstructed as: the class the experiment's reconstruction gave the event, with its probability (" + Where.ViewerExperiment + ")." +
+                                                  "Process: the generator's, as the event file names it, else what its particles' statuses or its true kinematics say; reconstructed as: the class the experiment's reconstruction gave the event, with its probability (" + Where.ViewerExperiment + "). " +
+                                                  "Of a collision reconstructed here whose frame a classifier's step classified, what it found (its candidate's class and probability): ✓ the class the truth says, ✗ another." +
                                                   (mismatch.Length > 0 ? "\n\nNumbers off by hits: " + mismatch + ". Numbers read in the order of the hits are not one for each hit, so some are put on other hits than theirs (the Console says more, once for the file)." : string.Empty));
             }
         }
@@ -192,25 +196,36 @@ namespace RootView.EditorTools
             GUI.Label(at, new GUIContent(PanelStyle.CutAtEnd(text, style, at.width), tooltip), style);
         }
 
-        // What the top rows count of the event shown — the particles the filter leaves, whether every stage it
-        // holds is off — counted again only once the event or what is left out has changed: the rows are drawn
-        // at every repaint, every frame while an event plays.
-        private static Physics.Event countedEvent;
-        private static string countedState;
-        private static int countedParticles = -1, countedPassing;
+        // What the top rows count of an event — the particles the filter leaves, whether every stage it holds is
+        // off — counted again only once what is left out has changed: the rows are drawn at every repaint, every
+        // frame while an event plays. Kept for each event, so that going back to one just seen counts nothing.
+        private sealed class PassingCount
+        {
+            public string State;
+            public int Particles = -1, Passing;
+            public bool StagesOff;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, PassingCount> countedOf = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, PassingCount>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, PassingCount>.CreateValueCallback NewPassingCount = e => new PassingCount();
+        // of the event last counted: what WhatIsDrawn says after asking Passing
         private static bool countedStagesOff;
 
         /// <summary>How many of the event's particles the filter leaves drawn.</summary>
         internal static int Passing(Physics.Event current)
         {
-            string state = ShownState();
-            if (ReferenceEquals(current, countedEvent) && current.Particles.Count == countedParticles && state == countedState) return countedPassing;
-            countedEvent = current;
-            countedParticles = current.Particles.Count;
-            countedState = state;
-            countedPassing = EventFilter.Current.CountPassing(current);
-            countedStagesOff = EveryStageOff(current, EventFilter.Current);
-            return countedPassing;
+            if (current == null) return 0;
+            string state = ShownStateNow();
+            PassingCount counted = countedOf.GetValue(current, NewPassingCount);
+            if (counted.Particles != current.Particles.Count || counted.State != state)
+            {
+                counted.State = state;
+                counted.Particles = current.Particles.Count;
+                counted.Passing = EventFilter.Current.CountPassing(current);
+                counted.StagesOff = EveryStageOff(current, EventFilter.Current);
+            }
+            countedStagesOff = counted.StagesOff;
+            return counted.Passing;
         }
 
         // Whether every stage the event holds is switched off (the filter's stages, which the legend's colours switch too).
@@ -253,6 +268,55 @@ namespace RootView.EditorTools
             foreach (Segmented judged in (Segmented[])Enum.GetValues(typeof(Segmented)))
                 text.Append(StageColours.Shows(judged) ? '1' : '0');
             return text.ToString();
+        }
+
+        // ShownState as worked out in the pass being drawn: the top rows ask it more than once a pass (Passing, Back,
+        // the legend), and the filter written out costs. A pass is told by its kind of event and where the pointer is,
+        // within a moment; a change said of the filter or of how things are drawn, or another filter, is another state.
+        private static string stateNow;
+        private static EventType statePass;
+        private static Vector2 stateMouse;
+        private static double stateAt = -1;
+        private static long stateChanges = -1, stateStyle = -1;
+        private static EventFilter stateFilter;
+
+        private static string ShownStateNow()
+        {
+            UnityEngine.Event e = UnityEngine.Event.current;
+            double now = EditorApplication.timeSinceStartup;
+            EventFilter filter = EventFilter.Current;
+            if (stateNow != null && e != null && e.type == statePass && e.mousePosition == stateMouse && now - stateAt < 0.05
+                && EventFilter.Changes == stateChanges && styleChanges == stateStyle && ReferenceEquals(filter, stateFilter)) return stateNow;
+            stateNow = ShownState();
+            statePass = e != null ? e.type : EventType.Ignore;
+            stateMouse = e != null ? e.mousePosition : default;
+            stateAt = now;
+            stateChanges = EventFilter.Changes;
+            stateStyle = styleChanges;
+            stateFilter = filter;
+            return stateNow;
+        }
+
+        // How many times how things are drawn was said to change (EventQueue.NotifyStyleChanged: the filter, the legend's
+        // switches, the style), or another event was shown: what the rows keep of the event shown is worked out again then.
+        private static long styleChanges;
+
+        private sealed class StyleWatch : IEventSink
+        {
+            public void OnEvent(Physics.Event current) => styleChanges++;
+            public void OnClock(double timeNs) { }
+            public void OnStyleChanged() => styleChanges++;
+        }
+
+        [InitializeOnLoadMethod]
+        private static void WatchStyle()
+        {
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
+            EventQueue.Register(new StyleWatch());
+            // a window of RootView answers a move of the pointer without drawing its pages: it asks the lists whether the
+            // row under the pointer is another (HoverMoved), and draws itself again only then (over the counts' cells too,
+            // which have no tooltip to be found by)
+            RootViewWindow.WatchPointer(HoverMoved);
         }
 
         /// <summary>
@@ -308,7 +372,7 @@ namespace RootView.EditorTools
             get
             {
                 if (beforeShowAll == null) return false;
-                if (beforeShowAll.After == ShownState()) return true;
+                if (beforeShowAll.After == ShownStateNow()) return true;
                 beforeShowAll = null;
                 return false;
             }
@@ -357,11 +421,54 @@ namespace RootView.EditorTools
         private List<int> Rows(bool ofTheGun, out IReadOnlyList<Physics.Event> kept)
         {
             kept = EventPlayer.Events;
-            List<int> rows = RowsOf(kept, ofTheGun, out _);
-            var all = kept;
-            fileList.Picked.RemoveWhere(one => !Contains(all, one));
-            gunList.Picked.RemoveWhere(one => !Contains(all, one));
+            List<int> rows = RowsNow(kept, ofTheGun, out _);
+            // those picked that are no longer kept, let go: looked for only once the list has changed
+            if (prunedAt != EventPlayer.Version)
+            {
+                prunedAt = EventPlayer.Version;
+                var all = new HashSet<Physics.Event>(kept);
+                fileList.Picked?.RemoveWhere(one => !all.Contains(one));
+                gunList.Picked?.RemoveWhere(one => !all.Contains(one));
+            }
             return rows;
+        }
+
+        // the version of the list the picked were last held against
+        [NonSerialized] private long prunedAt = -1;
+
+        // The rows of each list as last worked out (read, then fired), and what they were worked out from: the list and its
+        // version, the one shown (kept among them even when left out), whether the rejected candidates are left out, the
+        // classifier's layout. Every pass asks them more than once (the list's head, its table, what is done with it).
+        private sealed class RowsKept
+        {
+            public IReadOnlyList<Physics.Event> Of;
+            public long Version = -1, Filter = -1;
+            public int Shown, Hidden;
+            public bool HideRejected;
+            public VerdictLayout Layout;
+            public List<int> Rows;
+        }
+
+        private static readonly RowsKept[] rowsKept = { new RowsKept(), new RowsKept() };
+
+        // RowsOf, worked out again only when what it is worked out from has changed. Not to be changed by its caller.
+        private static List<int> RowsNow(IReadOnlyList<Physics.Event> kept, bool ofTheGun, out int hidden)
+        {
+            RowsKept now = rowsKept[ofTheGun ? 1 : 0];
+            bool hide = EventFilter.Current.HideRejectedCandidates;
+            if (now.Rows == null || !ReferenceEquals(now.Of, kept) || now.Version != EventPlayer.Version || now.Shown != EventPlayer.Index || now.HideRejected != hide
+                || now.Filter != EventFilter.Changes || !ReferenceEquals(now.Layout, Verdict.Layout))
+            {
+                now.Rows = RowsOf(kept, ofTheGun, out now.Hidden);
+                now.Of = kept;
+                now.Version = EventPlayer.Version;
+                now.Shown = EventPlayer.Index;
+                now.HideRejected = hide;
+                now.Filter = EventFilter.Changes;
+                now.Layout = Verdict.Layout;
+            }
+            hidden = now.Hidden;
+            return now.Rows;
         }
 
         /// <summary>
@@ -435,7 +542,7 @@ namespace RootView.EditorTools
                 string tip = ofTheGun
                     ? "Events the particle gun fired (Fire, at the top), simulated here as " + Where.ViewerGun + " says. Simulate, Reconstruct and Write work on them."
                     : "Events read from the event file (Read, at the top), as the file has them: its generation, its own simulation and its reconstruction. Nothing is run on them here.";
-                RowsOf(kept, ofTheGun, out int hidden);
+                RowsNow(kept, ofTheGun, out int hidden);
                 if (hidden > 0) tip += $"\n\n{hidden:N0} candidates the classifier rejected are not listed: Hide rejected is on (Filtering, at the top).";
                 GUILayout.Label(new GUIContent((ofTheGun ? "FIRED" : "READ") + " · " + (rows.Count == 0 ? "none" : rows.Count.ToString("N0")) + (hidden > 0 ? $" · {hidden:N0} rejected hidden" : ""), tip), EditorStyles.miniBoldLabel, GUILayout.ExpandWidth(false));
                 GUILayout.FlexibleSpace();
@@ -498,7 +605,7 @@ namespace RootView.EditorTools
             string cannotReconstruct = display == null ? null
                 : busy != null ? "Busy: " + busy
                 : those.Count > 1 ? "One event at a time: pick one."
-                : EventDisplayRun.CannotReconstruct(those[0], display);
+                : ReconstructNow(display, those[0]).Cannot;
             string cannotWrite = busy != null ? "Busy: " + busy : PodioWriter.Unavailable();
             bool narrow = PanelStyle.LineWidth < 360f;
             using (new EditorGUILayout.HorizontalScope())
@@ -512,7 +619,7 @@ namespace RootView.EditorTools
                     }
                 if (display != null)
                     using (new EditorGUI.DisabledScope(cannotReconstruct != null))
-                        if (GUILayout.Button(new GUIContent("Reconstruct", cannotReconstruct ?? ReconstructSaid(display, those[0])), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
+                        if (GUILayout.Button(new GUIContent("Reconstruct", cannotReconstruct ?? ReconstructNow(display, those[0]).Said), EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
                         {
                             EventDisplayRun.Reconstruct(display, those[0]);
                             TopLine.Clear();
@@ -552,6 +659,40 @@ namespace RootView.EditorTools
                 : display.Steps != null
                     ? $"With the experiment's steps ({PipelineRunner.PipelineWhere}), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n{PodioWriter.NamesNote}"
                     : $"With the experiment's command ({Where.ViewerExperiment} > Expand > Command), on the event written as an EDM4hep file: the result takes its place, in its row.\n\n{PodioWriter.NamesNote}";
+
+        // Whether the event picked can be reconstructed, and what Reconstruct does with it, as last worked out: both plan the
+        // experiment's steps, and the row is drawn at every repaint. Worked out again for another event or display, once the
+        // display was edited (its dirty count) or the list changed, and a second on whatever happened elsewhere (a file
+        // written, the bridge built).
+        private sealed class ReconstructKept
+        {
+            public Physics.Event Of;
+            public EventDisplay By;
+            public int Dirty;
+            public long Version;
+            public double At;
+            public string Cannot, Said;
+        }
+
+        private static readonly ReconstructKept reconstructKept = new ReconstructKept();
+
+        private static ReconstructKept ReconstructNow(EventDisplay display, Physics.Event one)
+        {
+            ReconstructKept kept = reconstructKept;
+            double now = EditorApplication.timeSinceStartup;
+            int dirty = EditorUtility.GetDirtyCount(display);
+            if (!ReferenceEquals(kept.Of, one) || !ReferenceEquals(kept.By, display) || kept.Dirty != dirty || kept.Version != EventPlayer.Version || now - kept.At > 1.0 || now < kept.At)
+            {
+                kept.Of = one;
+                kept.By = display;
+                kept.Dirty = dirty;
+                kept.Version = EventPlayer.Version;
+                kept.At = now;
+                kept.Cannot = EventDisplayRun.CannotReconstruct(one, display);
+                kept.Said = kept.Cannot == null ? ReconstructSaid(display, one) : null;
+            }
+            return kept;
+        }
 
         private static bool SameEvents(List<Physics.Event> a, List<Physics.Event> b)
         {
@@ -731,7 +872,7 @@ namespace RootView.EditorTools
         /// </summary>
         public static void CategoryRows(Physics.Event current)
         {
-            List<Chip> chips = StageColours.On ? LegendChips(current) : null;
+            List<Chip> chips = StageColours.On ? LegendChipsNow(current) : null;
             ColoursRow();
             foreach (Stage stage in CategoryStages)
             {
@@ -1089,15 +1230,18 @@ namespace RootView.EditorTools
             swatchOff.normal.textColor = swatchOff.hover.textColor = new Color(PanelStyle.Grey.r, PanelStyle.Grey.g, PanelStyle.Grey.b, 0.75f);
         }
 
-        // A square of a colour and what it stands for, in a line of them: a click draws it or leaves it out
+        // A colour's words, and its tooltip with what its click does. A colour that is not a switch says what its click does
+        // (clickSays) in place of the switch's words.
+        private static GUIContent SwatchContent(string text, string tooltip, bool shown, string clickSays) =>
+            new GUIContent(text, tooltip + (clickSays != null ? "\n\n" + clickSays : shown ? "\n\nClick: leave these out. Alt click: these alone." : "\n\nLeft out. Click: draw them again. Alt click: these alone."));
+
+        // A square of a colour and what it stands for (SwatchContent), in a line of them: a click draws it or leaves it out
         // (off: the square hollow, the words greyed). Where a stage is drawn in a style's several colours,
         // the square holds them side by side (four at most). None of it in the event shown: the square
         // faint and the words greyed, the switch still there for the next event. True when it was clicked.
-        // A colour that is not a switch says what its click does (clickSays) in place of the switch's words.
-        private static bool Swatch(Color[] colours, string text, string tooltip, bool shown = true, bool ring = false, bool none = false, string clickSays = null)
+        private static bool Swatch(Color[] colours, GUIContent content, bool shown, bool ring, bool none)
         {
             SwatchStyles();
-            var content = new GUIContent(text, tooltip + (clickSays != null ? "\n\n" + clickSays : shown ? "\n\nClick: leave these out. Alt click: these alone." : "\n\nLeft out. Click: draw them again. Alt click: these alone."));
             Rect r = GUILayoutUtility.GetRect(content, swatchOn, GUILayout.ExpandWidth(false));
             var square = new Rect(r.x + 2f, r.y + Mathf.Round((r.height - 11f) * 0.5f), 11f, 11f);
             if (UnityEngine.Event.current.type == EventType.Repaint)
@@ -1197,6 +1341,11 @@ namespace RootView.EditorTools
             public string ClickSays; // a colour that is not a switch of what is drawn (the colouring's own): what its click does
             public Stage? Of; // a stage's own colour: its switch
             public Stage? Under; // a colour of a stage's (how well it was reconstructed, what was missed): drawn with its stage, which its switch shows too
+            // as it is drawn, made at its first drawing and kept with the legend (LegendChipsNow): its words and tooltip, its
+            // squares, how wide it is
+            public GUIContent Content;
+            public Color[] Squares;
+            public float Width;
         }
 
         // An Alt click on a colour: that colour alone; on the only one drawn, every colour again. Only the switches count,
@@ -1244,18 +1393,59 @@ namespace RootView.EditorTools
         private static readonly ItemKind[] Counted = { ItemKind.Particle, ItemKind.Hit, ItemKind.Track, ItemKind.Cluster };
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, int[]> counted = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, int[]>();
         private static System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string> described, shortNames, lineNames;
+        private static System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowVerdict> verdicts;
+        private static System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowTruth> truths;
         private static int namedFrom = -1;
+        private static VerdictLayout namedLayout;
+        private static GeneratorStatusCode namedCode;
+        private static Func<Kinematics, IReadOnlyList<string>> namedClasses;
 
-        // The names as the particle table has them now.
+        // The names as the particle table has them now, and as the scene's experiment says its events' kinds and verdicts:
+        // its classifier's layout, its scheme of statuses, its classes of physics (another scene, another experiment).
         private static void NamesOfTheTable()
         {
             int read = EventTools.ParticlesRead;
-            if (read == namedFrom && described != null) return;
+            if (read == namedFrom && described != null && ReferenceEquals(Verdict.Layout, namedLayout) && ReferenceEquals(Truth.Code, namedCode)
+                && Equals(Kinematics.ClassesOf, namedClasses)) return;
             namedFrom = read;
+            namedLayout = Verdict.Layout;
+            namedCode = Truth.Code;
+            namedClasses = Kinematics.ClassesOf;
             described = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
             shortNames = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
             lineNames = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, string>();
+            verdicts = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowVerdict>();
+            truths = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowTruth>();
+            rowCaches = new System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowCache>();
         }
+
+        // What the truth says of a row's event, for its name, its tooltip and its verdict: worked out once for it, afresh and
+        // not with the one event kept (Kinematics.Of, Truth.Of), as a row is not the event shown; its statuses read with the
+        // scene's scheme, nothing of the event set (Truth.ProcessesOf), so a row is named the same whether it was shown or not.
+        private sealed class RowTruth
+        {
+            public IReadOnlyList<string> Processes = Array.Empty<string>();
+            public Kinematics Kinematics;
+            public string Kind = string.Empty;
+            // the kinematics of its one collision: of several, they are only one's
+            public Kinematics OfOne => Processes.Count > 1 ? null : Kinematics;
+        }
+
+        private static RowTruth TruthOfRow(Physics.Event one)
+        {
+            NamesOfTheTable();
+            return truths.GetValue(one, e =>
+            {
+                IReadOnlyList<string> processes = Truth.ProcessesOf(e, Truth.Code, out Kinematics k);
+                return new RowTruth { Processes = processes, Kinematics = k, Kind = EventNames.KindOf(e.Header.Process, processes, k) };
+            });
+        }
+
+        /// <summary>
+        /// The events' names, tooltips and verdicts worked out again when next drawn: what is said of an event has changed
+        /// since (what a classifier found of its frame, kept on its row).
+        /// </summary>
+        internal static void ForgetNames() => described = null;
 
         /// <summary>How many items of a kind the event holds at a stage.</summary>
         internal static int CountOf(Physics.Event e, ItemKind kind, Stage stage)
@@ -1284,6 +1474,73 @@ namespace RootView.EditorTools
         {
             NamesOfTheTable();
             return described.GetValue(e, Describe) + (e.HasBackground ? $"\n{e.BackgroundParticles:N0} of its particles are background: merged from other sources, or made of something the file does not hold." : "");
+        }
+
+        // The legend of the event shown as last made, and what it was made from: made again only when one of these changes,
+        // and a second on whatever happened elsewhere. The event, and what is drawn of it (the filter, the legend's
+        // switches: ShownStateNow); anything said to change how things are drawn, or another event shown (styleChanges);
+        // the stage colours' choices; the look and the style; what judges the reconstruction (RecoQuality, its distances);
+        // the classifier's layout and what a row keeps of its frame (the names, the event's values); the candidate and the
+        // collision lit; whether a hit layer judges the segmentation. Its chips keep what is drawn of them (DrawChips).
+        private sealed class ChipsKept
+        {
+            public Physics.Event Of;
+            public string State;
+            public long Style = -1, Queue = -1;
+            public int Lit, CandidateLit, CollisionLit;
+            public bool Highlight, ShowBackground, Segmentation, Judges;
+            public SegmentationColouring Colouring;
+            public ParticleStyleTable Look, Table;
+            public double Good, Far, At;
+            public RecoQuality Quality;
+            public VerdictLayout Layout;
+            public object Names;
+            public EventValues Values;
+            public List<Chip> Chips;
+        }
+
+        private static readonly ChipsKept chipsKept = new ChipsKept();
+
+        private static List<Chip> LegendChipsNow(Physics.Event current)
+        {
+            ChipsKept k = chipsKept;
+            NamesOfTheTable();
+            string state = ShownStateNow();
+            double now = EditorApplication.timeSinceStartup;
+            RecoQuality quality = RecoQuality.Of(current);
+            int candidateLit = FrameOverlay.CandidateLitIn(current), collisionLit = FrameOverlay.CollisionLitIn(current);
+            bool judges = HitLayer.JudgesSegmentation(current);
+            if (k.Chips != null && ReferenceEquals(k.Of, current) && k.State == state && k.Style == styleChanges && k.Queue == EventQueue.Version
+                && k.Lit == StageColours.Lit && k.Highlight == StageColours.HighlightBackground && k.ShowBackground == StageColours.ShowBackground
+                && k.Segmentation == StageColours.SegmentationOn && k.Colouring == StageColours.Segmentation && k.Judges == judges
+                && k.CandidateLit == candidateLit && k.CollisionLit == collisionLit
+                && ReferenceEquals(k.Look, TrackLayer.StyleOverride) && ReferenceEquals(k.Table, ParticleStyleTable.Current)
+                && k.Good == RecoQuality.GoodCm && k.Far == RecoQuality.FarCm && ReferenceEquals(k.Quality, quality)
+                && ReferenceEquals(k.Layout, Verdict.Layout) && ReferenceEquals(k.Names, rowCaches) && ReferenceEquals(k.Values, current.Header.Values)
+                && now >= k.At && now - k.At < 1.0) return k.Chips;
+            k.Of = current;
+            k.State = state;
+            k.Style = styleChanges;
+            k.Queue = EventQueue.Version;
+            k.Lit = StageColours.Lit;
+            k.Highlight = StageColours.HighlightBackground;
+            k.ShowBackground = StageColours.ShowBackground;
+            k.Segmentation = StageColours.SegmentationOn;
+            k.Colouring = StageColours.Segmentation;
+            k.Judges = judges;
+            k.CandidateLit = candidateLit;
+            k.CollisionLit = collisionLit;
+            k.Look = TrackLayer.StyleOverride;
+            k.Table = ParticleStyleTable.Current;
+            k.Good = RecoQuality.GoodCm;
+            k.Far = RecoQuality.FarCm;
+            k.Quality = quality;
+            k.Layout = Verdict.Layout;
+            k.Names = rowCaches;
+            k.Values = current.Header.Values;
+            k.At = now;
+            k.Chips = LegendChips(current);
+            return k.Chips;
         }
 
         /// <summary>
@@ -1412,7 +1669,35 @@ namespace RootView.EditorTools
             // the reconstruction's segmentation into collisions, in the colours its hits and towers are drawn in; on a frame
             // overlay with no candidate lit, each candidate's colour in their place (its reconstruction is drawn in it)
             if (!CandidateChips(current, chips, filter)) SegmentationChips(current, chips, lit);
+            ClassifierChip(current, chips);
             return chips;
+        }
+
+        // What the classifier found of the frame of a collision reconstructed here, as its row keeps it (CandidateSummary): one
+        // colour, of what the truth says of it (the same class, another, none), whose click reads the frame's candidates, where
+        // the classifier's own colours are. The colours above are not its: said, so that they are not taken for its verdict.
+        private static void ClassifierChip(Physics.Event current, List<Chip> chips)
+        {
+            CandidateSummary summary = CandidateSummary.Of(current, Verdict.Layout);
+            if (summary == null) return;
+            RowVerdict found = VerdictOf(current);
+            string by = summary.By.Length > 0 ? summary.By : "classifier";
+            int holding = summary.Holding;
+            CandidateSummary.Candidate own = summary.Own;
+            chips.Add(new Chip
+            {
+                Colour = AgreementColour(found.Agrees), Text = by + " " + (own != null ? own.Short : "none") + " · " + holding + (holding == 1 ? " candidate" : " candidates"),
+                Tooltip = found.Tooltip + $"\n\n{holding} of the frame's {summary.Candidates.Count} candidates hold this collision (the file lists it for them). "
+                          + $"The colours above are not the {by}'s: they say how the reconstruction stands against the simulation (good, ambiguous, wrong, noise). "
+                          + $"Which collision the {by} put each hit in is drawn on the frame's candidates.",
+                Shown = true, Under = Stage.Reconstruction,
+                ClickSays = $"Click: read the frame's candidates (Read of the {by}'s step, into the events read), each with the {by}'s colours; Read whole frame lays them over one another.",
+                Click = () =>
+                {
+                    EventDisplay display = EventDisplay.OfActiveScene();
+                    if (!EventDisplayRun.ReadCandidates(display, current)) Debug.LogWarning("RootView: " + EventDisplayRun.Status);
+                },
+            });
         }
 
         // A key colour of each candidate shown of a frame overlay with none lit, while Reconstructed is On: what its
@@ -1446,7 +1731,15 @@ namespace RootView.EditorTools
             {
                 Chip chip = chips[k];
                 if (!inCategory(chip)) continue;
-                float width = swatchOn.CalcSize(new GUIContent(chip.Text)).x + swatchOn.margin.horizontal + 4f; // its margins and the gap after it
+                if (chip.Content == null)
+                {
+                    // what is drawn of it, made once for the legend kept (LegendChipsNow): measured and written out once
+                    chip.Content = SwatchContent(chip.Text, chip.Tooltip, chip.Shown, chip.ClickSays);
+                    chip.Squares = chip.Colours != null && chip.Colours.Length > 0 ? chip.Colours : new[] { chip.Colour };
+                    chip.Width = swatchOn.CalcSize(new GUIContent(chip.Text)).x + swatchOn.margin.horizontal + 4f; // its margins and the gap after it
+                    chips[k] = chip;
+                }
+                float width = chip.Width;
                 if (!open || (used > 0f && used + width > room))
                 {
                     if (open)
@@ -1460,8 +1753,7 @@ namespace RootView.EditorTools
                     used = 0f;
                 }
                 used += width;
-                Color[] colours = chip.Colours != null && chip.Colours.Length > 0 ? chip.Colours : new[] { chip.Colour };
-                if (Swatch(colours, chip.Text, chip.Tooltip, chip.Shown, chip.Ring, chip.None, chip.ClickSays))
+                if (Swatch(chip.Squares, chip.Content, chip.Shown, chip.Ring, chip.None))
                 {
                     if (UnityEngine.Event.current.alt && chip.Set != null) Solo(chips, k);
                     else chip.Click();
@@ -1785,6 +2077,21 @@ namespace RootView.EditorTools
             // The events picked out in this list (to forget together), and where a Shift click's run begins.
             [System.NonSerialized] public HashSet<Physics.Event> Picked = new HashSet<Physics.Event>();
             [System.NonSerialized] public Physics.Event PickedFrom;
+            // Where its rows were at the last repaint, on screen, and which was under the pointer then (-1: none): a move of
+            // the pointer draws the list again only once it is over another row (HoverMoved).
+            [System.NonSerialized] public Rect ViewOnScreen;
+            [System.NonSerialized] public float TopOnScreen;
+            [System.NonSerialized] public int RowsDrawn, HoverDrawn = -1;
+            // Its columns, as wide as the list's widest of each (WidthsOf).
+            [System.NonSerialized] public ColumnWidths Widths;
+
+            // The row at a point of the screen, as the list was last drawn: -1 where none of its rows in sight is.
+            public int RowUnder(Vector2 screen)
+            {
+                if (RowsDrawn <= 0 || !ViewOnScreen.Contains(screen)) return -1;
+                int at = Mathf.FloorToInt((screen.y - TopOnScreen) / RowHeight);
+                return at >= 0 && at < RowsDrawn ? at : -1;
+            }
         }
 
         [SerializeField] private ListState fileList = new ListState(), gunList = new ListState();
@@ -1804,7 +2111,10 @@ namespace RootView.EditorTools
                 if (ReferenceEquals(kept[i], one)) return i;
             return -1;
         }
-        private static GUIStyle cell, cellRight, cellIndex, badge, cellBold;
+        private static GUIStyle cell, cellRight, cellIndex, badge, cellBold, verdictCell;
+
+        // The widest the classifier's column gets: a class of ten letters and its probability fit; a longer class is cut, whole in its tooltip.
+        private const float MostVerdictWidth = 96f;
 
         // A stage's badge: the stage's key colour (StageColours.Key, as the legend has it), darkened for the white letter on it.
         private static Color BadgeColour(Stage stage)
@@ -1813,10 +2123,187 @@ namespace RootView.EditorTools
             return new Color(key.r * 0.62f, key.g * 0.62f, key.b * 0.62f, 1f);
         }
 
+        // What a row says of its event, worked out once for it and drawn at every repaint of its list: the text of each
+        // cell and its tooltip, which stages it holds, what the classifier found. Worked out again with the names
+        // (NamesOfTheTable: the particle table read again, the classifier's layout, the scheme of statuses, the classes, a
+        // verdict kept on a row), and when the event's header says otherwise (simulated again or reconstructed here: its
+        // source; what a classifier found of its frame: its values) or more of it is found to be background.
+        private sealed class RowCache
+        {
+            public string Source;
+            public EventValues Values;
+            public int Background = -1;
+            public GUIContent Entry, Name;
+            public bool Candidate, Faint;
+            public readonly GUIContent[] Badges = new GUIContent[3];
+            public readonly bool[] Holds = new bool[3], Apart = new bool[3];
+            public RowVerdict Found = RowVerdict.None;
+            public GUIContent VerdictWords = GUIContent.none, VerdictMark = GUIContent.none;
+            public GUIContent Particles, Hits;
+            // the event's tooltip at the top of the Viewer, while it is shown (EventLine): made as it is first shown
+            public string LineTip;
+        }
+
+        private static System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowCache> rowCaches;
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Physics.Event, RowCache>.CreateValueCallback NewRow = e => new RowCache();
+        private static readonly Stage[] BadgeStages = { Stage.Generator, Stage.Simulation, Stage.Reconstruction };
+
+        private static RowCache RowOf(Physics.Event one)
+        {
+            NamesOfTheTable();
+            RowCache row = rowCaches.GetValue(one, NewRow);
+            if (row.Name == null || !ReferenceEquals(row.Source, one.Header.Source) || !ReferenceEquals(row.Values, one.Header.Values) || row.Background != one.BackgroundParticles)
+                FillRow(row, one);
+            return row;
+        }
+
+        private static void FillRow(RowCache row, Physics.Event one)
+        {
+            row.LineTip = null;
+            row.Source = one.Header.Source;
+            row.Values = one.Header.Values;
+            row.Background = one.BackgroundParticles;
+            VerdictLayout layout = Verdict.Layout;
+            // a candidate of a time frame by its frame and number ("12·3"), the file's entry in the tooltip; else the entry
+            string candidate = layout != null && layout.CandidatesPerFrame > 0 ? CandidateIndex(one) : null;
+            row.Candidate = candidate != null;
+            row.Entry = candidate != null
+                ? new GUIContent(candidate, $"Frame {candidate.Replace("·", ", candidate ")}; entry {one.Header.Entry} of the file.")
+                : new GUIContent(one.Header.Entry.ToString());
+            // a candidate the classifier rejected: its name faint
+            row.Faint = candidate != null && Verdict.AcceptedOf(one, layout) == false;
+            row.Name = new GUIContent(ShortName(one), Described(one));
+            // a badge per stage: lit in the stage's colour when the event holds some of it
+            bool reconstructedHere = EventDisplayRun.IsReconstructedHere(one);
+            for (int s = 0; s < BadgeStages.Length; s++)
+            {
+                Stage stage = BadgeStages[s];
+                int n = ItemsOf(one, stage);
+                // a reconstruction beside a simulation run here is not that simulation's: said, not passed over
+                bool apart = stage == Stage.Reconstruction && n > 0 && (one.Header.Source ?? string.Empty).Contains(" + ") && !reconstructedHere;
+                // what the event holds of the stage: said, not done (Simulate and Reconstruct are under the list)
+                string tip = $"{stage}: " + (n > 0 ? $"{CountOf(one, ItemKind.Particle, stage):N0} particles, {CountOf(one, ItemKind.Hit, stage):N0} hits" : "none");
+                if (stage == Stage.Simulation && n > 0 && FireRun.OfTheGun(one)) tip += "\n\nSimulated here, in the geometry and field shown.";
+                else if (stage == Stage.Reconstruction && n > 0)
+                    tip += apart ? "\n\nNot this simulation's: it was made from the file's own simulation, and this event was simulated again here. Read the entry again to have the three together."
+                        : reconstructedHere ? "\n\nReconstructed here, with the experiment's command (" + Where.ViewerExperiment + ")."
+                        : "\n\nAn experiment's own algorithms, not run here: it comes with an event file, beside the file's own simulation.";
+                row.Badges[s] = new GUIContent(stage == Stage.Generator ? "G" : stage == Stage.Simulation ? "S" : "R", tip);
+                row.Holds[s] = n > 0;
+                row.Apart[s] = apart;
+            }
+            // the classifier's word on the event: in words, or its mark alone (a narrow window, or a name that says the class)
+            row.Found = VerdictOf(one);
+            row.VerdictWords = row.Found.Any ? new GUIContent(row.Found.Text, row.Found.Tooltip) : GUIContent.none;
+            row.VerdictMark = row.Found.Any ? new GUIContent(row.Found.Mark, row.Found.Tooltip) : GUIContent.none;
+            row.Particles = new GUIContent(one.Particles.Count.ToString("N0"));
+            row.Hits = new GUIContent(one.Hits.Count.ToString("N0"));
+        }
+
+        // The fired list's first cell, a row's place in the list: one of each made, as the list grows.
+        private static readonly List<GUIContent> places = new List<GUIContent>();
+
+        private static GUIContent PlaceOf(int place)
+        {
+            while (places.Count <= place) places.Add(new GUIContent(places.Count.ToString()));
+            return places[place];
+        }
+
+        private static readonly GUIContent StagesTitle = new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds.");
+        private static readonly GUIContent ForgetThis = new GUIContent("×", "Forget this event.");
+
+        // A list's columns as last worked out, their titles with them, and what they were worked out for: the list (its
+        // version, the one shown, how many rows it has), the names and verdicts (NamesOfTheTable), the classifier's layout,
+        // a narrow window. The counts' columns are as wide as their widest count, which every row would be asked for.
+        private sealed class ColumnWidths
+        {
+            public long Version = -1;
+            public int Shown, Rows;
+            public object Names;
+            public VerdictLayout Layout;
+            public bool Narrow, Fired;
+            public float Index, Particles, Hits, Verdicts;
+            public bool VerdictMarks;
+            public GUIContent IndexTitle, NameTitle, VerdictTitle, ParticlesTitle;
+        }
+
+        private static ColumnWidths WidthsOf(ListState list, IReadOnlyList<Physics.Event> kept, List<int> rows, bool fired, bool narrow)
+        {
+            NamesOfTheTable();
+            VerdictLayout layout = Verdict.Layout;
+            ColumnWidths w = list.Widths ?? (list.Widths = new ColumnWidths());
+            if (w.Version == EventPlayer.Version && w.Shown == EventPlayer.Index && w.Rows == rows.Count && ReferenceEquals(w.Names, rowCaches)
+                && ReferenceEquals(w.Layout, layout) && w.Narrow == narrow && w.Fired == fired) return w;
+            w.Version = EventPlayer.Version;
+            w.Shown = EventPlayer.Index;
+            w.Rows = rows.Count;
+            w.Names = rowCaches;
+            w.Layout = layout;
+            w.Narrow = narrow;
+            w.Fired = fired;
+            // the counts' columns as wide as their widest count, and a gap before it, so that two never run together;
+            // candidates of time frames by their frame and number ("12·3"), the file's entry in the tooltip
+            bool candidates = layout != null && layout.CandidatesPerFrame > 0;
+            int mostParticles = 0, mostHits = 0;
+            long mostEntry = 0;
+            string widestIndex = string.Empty;
+            // what the classifier found, in a column of its own only while some row of this list has something of it: in words
+            // where a row's name does not say it already, else its mark alone (a candidate's name is its class)
+            float widestVerdict = 0f;
+            bool anyVerdict = false;
+            // (what the widths need of each row alone: its name and tooltips are made as it comes in sight, RowOf)
+            foreach (int i in rows)
+            {
+                Physics.Event one = kept[i];
+                mostParticles = Mathf.Max(mostParticles, one.Particles.Count);
+                mostHits = Mathf.Max(mostHits, one.Hits.Count);
+                mostEntry = Math.Max(mostEntry, one.Header.Entry);
+                string said = candidates ? CandidateIndex(one) : null;
+                if (said != null && said.Length > widestIndex.Length) widestIndex = said;
+                RowVerdict found = VerdictOf(one);
+                anyVerdict |= found.Any;
+                if (found.Any && !found.InName) widestVerdict = Mathf.Max(widestVerdict, verdictCell.CalcSize(new GUIContent(found.Text)).x);
+            }
+            if (widestIndex.Length > mostEntry.ToString().Length) widestIndex = widestIndex + " ";
+            else widestIndex = mostEntry.ToString();
+            const float Gap = 8f;
+            float Wide(int most) => cellRight.CalcSize(new GUIContent(most.ToString("N0"))).x + Gap;
+            // the first column: the row in its list (fired), or the file's own entry (read), as wide as the largest; the counts'
+            // as wide as their widest count or their title, no wider: the event's name keeps the room
+            float Title(string title) => PanelStyle.ColumnTitleRight.CalcSize(new GUIContent(title)).x + 2f;
+            string particlesTitle = narrow ? "Part." : "Particles";
+            w.Index = fired ? (narrow ? 20f : 30f) : Mathf.Max(narrow ? 30f : 38f, cellIndex.CalcSize(new GUIContent(widestIndex)).x + 4f);
+            w.Particles = Mathf.Max(Title(particlesTitle), Wide(mostParticles));
+            w.Hits = Mathf.Max(Title("Hits"), Wide(mostHits));
+            // the classifier's column: as wide as what it says (a mark alone in a narrow window, or where the names say the
+            // classes), none while no row has anything of it
+            w.VerdictMarks = narrow || widestVerdict <= 0f;
+            w.Verdicts = !anyVerdict ? 0f : w.VerdictMarks ? 16f : Mathf.Min(widestVerdict + 2f, MostVerdictWidth);
+            w.IndexTitle = fired ? new GUIContent("#", "The row in the list.")
+                : candidates ? new GUIContent(narrow ? "Fr." : "Frame", "Of a candidate of a time frame: its frame and its number in it (12·3); its entry in the file in the tooltip. Else the file's own entry: what Read took.")
+                : new GUIContent(narrow ? "Ent." : "Entry", "The file's own entry: what Read took.");
+            w.NameTitle = new GUIContent("Event", "What kind of event it is — the process its file names, else what its particles' statuses say, else the experiment's classes its true Q² falls in — its Q², and what simulated it"
+                                                  + (fired ? " (of the gun's particles, what was fired)" : "") + ". Whole in its tooltip: its kinematics, its beams, " + (fired ? "which collision of which file was fired, " : "") + "what the classifier found, what it holds.");
+            w.ParticlesTitle = new GUIContent(particlesTitle, "Particles");
+            if (w.Verdicts > 0f)
+            {
+                string by = layout != null && !string.IsNullOrEmpty(layout.Classifier) ? layout.Classifier : "Class";
+                string classifier = by == "Class" ? "classifier" : by;
+                w.VerdictTitle = new GUIContent(w.VerdictMarks ? "" : by, (w.VerdictMarks
+                                                    ? $"The {classifier}'s word on the event: ✓ accepted, ✕ rejected (the event's name says the class it took it for)"
+                                                    : $"What the {classifier} took the event for, and the probability it gave that class (.81); ✕ and faint, rejected")
+                                                + ". Green where the truth says that class, red where it says another, grey where it names none. "
+                                                + "Of a collision reconstructed here, the candidate of its frame that holds it. Its tooltip says the whole verdict, and the frame's other candidates.");
+            }
+            else w.VerdictTitle = GUIContent.none;
+            return w;
+        }
+
         // The events kept as a table, newest at the bottom: number, where it came from, which stages it
         // holds, particles, hits, and × to forget it. A click shows one. Up to eight rows before it
         // scrolls (the grip beneath gives it more or less room); the one shown is kept in sight when
-        // another is shown or more are added.
+        // another is shown or more are added. The list is one rect, whose rows in sight alone are drawn,
+        // each from what is kept of it (RowOf): a list of hundreds costs what its dozen rows in sight do.
         private void EventTable(IReadOnlyList<Physics.Event> kept, List<int> rows, ListState list, bool fired)
         {
             if (list.Picked == null) list.Picked = new HashSet<Physics.Event>(); // (not serialized: gone after a reload)
@@ -1828,44 +2315,26 @@ namespace RootView.EditorTools
                 cellRight = new GUIStyle(cell) { alignment = TextAnchor.MiddleRight };
                 cellIndex = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight, clipping = TextClipping.Clip };
                 badge = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(0, 0, 0, 0) };
+                verdictCell = new GUIStyle(badge) { clipping = TextClipping.Clip, padding = new RectOffset(3, 3, 0, 0) };
             }
             // (narrower, with a shorter title, in a narrow window: the event's name keeps most of the room)
             bool narrow = EditorGUIUtility.currentViewWidth < 400f;
-            // the counts' columns as wide as their widest count, and a gap before it, so that two never run together;
-            // candidates of time frames by their frame and number ("12·3"), the file's entry in the tooltip
-            VerdictLayout layout = Verdict.Layout;
-            bool candidates = layout != null && layout.CandidatesPerFrame > 0;
-            bool accepted = candidates && !string.IsNullOrEmpty(layout.AcceptedField);
-            int mostParticles = 0, mostHits = 0;
-            long mostEntry = 0;
-            string widestIndex = string.Empty;
-            foreach (int i in rows)
-            {
-                mostParticles = Mathf.Max(mostParticles, kept[i].Particles.Count);
-                mostHits = Mathf.Max(mostHits, kept[i].Hits.Count);
-                mostEntry = Math.Max(mostEntry, kept[i].Header.Entry);
-                string said = candidates ? CandidateIndex(kept[i]) : null;
-                if (said != null && said.Length > widestIndex.Length) widestIndex = said;
-            }
-            if (widestIndex.Length > mostEntry.ToString().Length) widestIndex = widestIndex + " ";
-            else widestIndex = mostEntry.ToString();
+            ColumnWidths w = WidthsOf(list, kept, rows, fired, narrow);
             // on a frame overlay: its candidates' rows tinted, the one lit's as the one shown
             FrameOverlay overlay = FrameOverlay.Of(EventQueue.Current);
             int litPlace = FrameOverlay.CandidateLitIn(EventQueue.Current);
             Physics.Event litOne = overlay != null && litPlace >= 0 ? overlay.Candidates[litPlace] : null;
-            const float Gap = 8f;
-            float Wide(int most) => cellRight.CalcSize(new GUIContent(most.ToString("N0"))).x + Gap;
-            // the first column: the row in its list (fired), or the file's own entry (read), as wide as the largest
-            float Index = fired ? (narrow ? 20f : 30f) : Mathf.Max(narrow ? 30f : 38f, cellIndex.CalcSize(new GUIContent(widestIndex)).x + 4f), Particles = Mathf.Max(narrow ? 40f : 70f, Wide(mostParticles)), HitsWidth = Mathf.Max(narrow ? 40f : 62f, Wide(mostHits));
-            float Badges = accepted ? 73f : 54f;
+            float Index = w.Index, Particles = w.Particles, HitsWidth = w.Hits, Verdicts = w.Verdicts;
+            const float Badges = 54f; // G, S, R
             const float Forget = 20f;
             // the columns, right to left, within a row's rect
-            void Columns(Rect r, out Rect index, out Rect name, out Rect stages, out Rect particles, out Rect hits, out Rect forget)
+            void Columns(Rect r, out Rect index, out Rect name, out Rect stages, out Rect verdict, out Rect particles, out Rect hits, out Rect forget)
             {
                 forget = new Rect(r.xMax - Forget, r.y, Forget, r.height);
                 hits = new Rect(forget.x - HitsWidth - 4f, r.y, HitsWidth, r.height);
                 particles = new Rect(hits.x - Particles, r.y, Particles, r.height);
-                stages = new Rect(particles.x - Badges - 6f, r.y, Badges, r.height);
+                verdict = new Rect(particles.x - 6f - Verdicts, r.y, Verdicts, r.height);
+                stages = new Rect((Verdicts > 0f ? verdict.x - 3f : particles.x - 6f) - Badges, r.y, Badges, r.height);
                 index = new Rect(r.x, r.y, Index, r.height);
                 name = Rect.MinMaxRect(index.xMax + 4f, r.y, stages.x - 4f, r.yMax);
             }
@@ -1873,16 +2342,14 @@ namespace RootView.EditorTools
             // titles over the columns
             Rect head = EditorGUILayout.GetControlRect(false, HeaderHeight);
             head.xMin += 4f; head.xMax -= 4f + 14f; // the box's edge and its scrollbar
-            Columns(head, out Rect hIndex, out Rect hName, out Rect hStages, out Rect hParticles, out Rect hHits, out _);
-            GUI.Label(hIndex, fired ? new GUIContent("#", "The row in the list.")
-                : candidates ? new GUIContent(narrow ? "Fr." : "Frame", "Of a candidate of a time frame: its frame and its number in it (12·3); its entry in the file in the tooltip. Else the file's own entry: what Read took.")
-                : new GUIContent(narrow ? "Ent." : "Entry", "The file's own entry: what Read took."), PanelStyle.ColumnTitleRight);
-            GUI.Label(hName, new GUIContent("Event", fired ? "What was fired, and what simulated it." : "What the file says of the event besides its name (the file's is the list's): its source, else its process."), PanelStyle.ColumnTitle);
-            GUI.Label(hStages, new GUIContent("Stages", "G generator, S simulation, R reconstruction: what the event holds." + (accepted ? " ✓ / ✕: the candidate accepted or rejected by the classifier." : "")), PanelStyle.ColumnTitle);
-            GUI.Label(hParticles, new GUIContent(narrow ? "Part." : "Particles", "Particles"), PanelStyle.ColumnTitleRight);
+            Columns(head, out Rect hIndex, out Rect hName, out Rect hStages, out Rect hVerdict, out Rect hParticles, out Rect hHits, out _);
+            GUI.Label(hIndex, w.IndexTitle, PanelStyle.ColumnTitleRight);
+            GUI.Label(hName, w.NameTitle, PanelStyle.ColumnTitle);
+            GUI.Label(hStages, StagesTitle, PanelStyle.ColumnTitle);
+            if (Verdicts > 0f) GUI.Label(hVerdict, w.VerdictTitle, PanelStyle.ColumnTitle);
+            GUI.Label(hParticles, w.ParticlesTitle, PanelStyle.ColumnTitleRight);
             GUI.Label(hHits, "Hits", PanelStyle.ColumnTitleRight);
 
-            float content = rows.Count * RowHeight;
             float height = list.Height > 0 ? list.Height : Mathf.Min(rows.Count, 8) * RowHeight + EditorStyles.helpBox.padding.vertical + 2f;
             // keep the one shown in sight when it changes or more come
             float view = height - EditorStyles.helpBox.padding.vertical - 2f;
@@ -1899,80 +2366,101 @@ namespace RootView.EditorTools
                 list.CountBefore = rows.Count;
             }
             list.Scroll = EditorGUILayout.BeginScrollView(list.Scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, EditorStyles.helpBox, GUILayout.Height(height));
+            // the whole list, one rect: its rows are placed in it by their number, the same in every pass
+            Rect content = GUILayoutUtility.GetRect(10f, rows.Count * RowHeight, GUILayout.ExpandWidth(true));
             UnityEngine.Event e = UnityEngine.Event.current;
+            bool repaint = e.type == EventType.Repaint;
+            // the row under the pointer, of those in sight (not under the scrollbar, nor above or below the list)
+            Vector2 mouse = e.mousePosition;
+            int under = -1;
+            if (mouse.x >= content.x && mouse.x < content.xMax && mouse.y >= list.Scroll.y && mouse.y < list.Scroll.y + height)
+            {
+                int at = Mathf.FloorToInt((mouse.y - content.y) / RowHeight);
+                if (at >= 0 && at < rows.Count) under = at;
+            }
+            if (repaint)
+            {
+                // where the rows are on screen, and the one lit under the pointer: what a move of the pointer is held against
+                list.HoverDrawn = under;
+                list.RowsDrawn = rows.Count;
+                list.ViewOnScreen = GUIUtility.GUIToScreenRect(new Rect(content.x, list.Scroll.y, content.width, height));
+                list.TopOnScreen = GUIUtility.GUIToScreenPoint(new Vector2(content.x, content.y)).y;
+                if (!drawnLists.Contains(list))
+                {
+                    if (drawnLists.Count >= 4) drawnLists.Clear(); // the lists of a page made again (a script reload)
+                    drawnLists.Add(list);
+                }
+            }
+            else if (e.type == EventType.MouseMove && under != list.HoverDrawn)
+            {
+                // another row under the pointer: this window alone drawn again, once
+                list.HoverDrawn = under;
+                RepaintHost();
+            }
             Color selected = PanelStyle.SelectedRow, stripe = PanelStyle.StripeRow, hover = PanelStyle.HoverRow;
             Color pickedColour = new Color(selected.r, selected.g, selected.b, 0.45f);
-            int forget = -1, show = -1;
-            for (int row = 0; row < rows.Count; row++)
+            GUIContent forgetPicked = picked.Count > 1 ? new GUIContent("×", $"Forget the {picked.Count} events picked.") : null;
+            int forget = -1;
+            Physics.Event clicked = null;
+            // the rows in sight alone, told by their number, the same in every pass (a layout pass has no rects yet, and
+            // would count other controls than the passes after it)
+            int first = Mathf.Max(0, Mathf.FloorToInt(list.Scroll.y / RowHeight) - 1), last = Mathf.Min(rows.Count - 1, Mathf.FloorToInt((list.Scroll.y + view) / RowHeight) + 1);
+            for (int row = first; row <= last; row++)
             {
-                int i = rows[row];
-                Rect r = GUILayoutUtility.GetRect(10f, RowHeight, GUILayout.ExpandWidth(true));
-                // rows out of sight are laid out but not drawn: told by the row's number, the same in every
-                // pass (a layout pass has no rects yet, and would count other controls than the passes after it)
                 float rowTop = row * RowHeight;
                 if (rowTop + RowHeight < list.Scroll.y || rowTop > list.Scroll.y + view) continue;
+                int i = rows[row];
                 Physics.Event one = kept[i];
-                bool inFrame = overlay != null && overlay.PlaceOf(one) >= 0;
-                bool isShown = overlay != null ? ReferenceEquals(one, litOne) : i == EventPlayer.Index;
-                Columns(r, out Rect index, out Rect name, out Rect stages, out Rect particles, out Rect hits, out Rect cross);
-                if (e.type == EventType.Repaint)
+                var r = new Rect(content.x, content.y + rowTop, content.width, RowHeight);
+                Columns(r, out Rect index, out Rect name, out Rect stages, out Rect verdict, out Rect particles, out Rect hits, out Rect cross);
+                if (repaint)
                 {
+                    RowCache said = RowOf(one);
+                    bool inFrame = overlay != null && overlay.PlaceOf(one) >= 0;
+                    // the row just clicked is lit at once, before it is shown (ShowClicked)
+                    bool isShown = clickedRow != null ? ReferenceEquals(one, clickedRow) : overlay != null ? ReferenceEquals(one, litOne) : i == EventPlayer.Index;
                     if (isShown) EditorGUI.DrawRect(r, selected);
                     else if (inFrame || picked.Contains(one)) EditorGUI.DrawRect(r, pickedColour);
-                    else if (r.Contains(e.mousePosition)) EditorGUI.DrawRect(r, hover);
+                    else if (row == under) EditorGUI.DrawRect(r, hover);
                     else if (row % 2 == 1) EditorGUI.DrawRect(r, stripe);
-                }
-                string candidate = candidates ? CandidateIndex(one) : null;
-                if (candidate != null) GUI.Label(index, new GUIContent(candidate, $"Frame {candidate.Replace("·", ", candidate ")}; entry {one.Header.Entry} of the file."), cellIndex);
-                else GUI.Label(index, fired ? (row + 1).ToString() : one.Header.Entry.ToString(), cellIndex);
-                GUI.Label(name, new GUIContent(ShortName(one), Described(one)), isShown ? cellBold : cell);
-                // a badge per stage: lit in the stage's colour when the event holds some of it
-                float x = stages.x;
-                foreach (Stage stage in new[] { Stage.Generator, Stage.Simulation, Stage.Reconstruction })
-                {
-                    var b = new Rect(x, r.y + 3f, 16f, r.height - 6f);
-                    x += 19f;
-                    int n = ItemsOf(one, stage);
-                    // a reconstruction beside a simulation run here is not that simulation's: said, not passed over
-                    bool apart = stage == Stage.Reconstruction && n > 0 && (one.Header.Source ?? string.Empty).Contains(" + ") && !EventDisplayRun.IsReconstructedHere(one);
-                    string letter = stage == Stage.Generator ? "G" : stage == Stage.Simulation ? "S" : "R";
-                    if (e.type == EventType.Repaint)
-                    {
-                        Color c = BadgeColour(stage);
-                        EditorGUI.DrawRect(b, n > 0 && !apart ? c : new Color(c.r, c.g, c.b, apart ? 0.4f : 0.12f));
-                    }
+                    if (isShown && clickedRow != null) clickedLit = true;
+                    GUI.Label(index, said.Candidate || !fired ? said.Entry : PlaceOf(row + 1), cellIndex);
                     Color was = GUI.contentColor;
-                    GUI.contentColor = n > 0 ? Color.white : new Color(1f, 1f, 1f, 0.3f);
-                    string holds = $"{stage}: " + (n > 0 ? $"{CountOf(one, ItemKind.Particle, stage):N0} particles, {CountOf(one, ItemKind.Hit, stage):N0} hits" : "none");
-                    // what the event holds of the stage: said, not done (Simulate and Reconstruct are under the list)
-                    string tip = holds;
-                    if (stage == Stage.Simulation && n > 0 && FireRun.OfTheGun(one)) tip += "\n\nSimulated here, in the geometry and field shown.";
-                    else if (stage == Stage.Reconstruction && n > 0)
-                        tip += apart ? "\n\nNot this simulation's: it was made from the file's own simulation, and this event was simulated again here. Read the entry again to have the three together."
-                            : EventDisplayRun.IsReconstructedHere(one) ? "\n\nReconstructed here, with the experiment's command (" + Where.ViewerExperiment + ")."
-                            : "\n\nAn experiment's own algorithms, not run here: it comes with an event file, beside the file's own simulation.";
-                    GUI.Label(b, new GUIContent(letter, tip), badge);
+                    if (said.Faint) GUI.contentColor = new Color(was.r, was.g, was.b, 0.5f);
+                    GUI.Label(name, said.Name, isShown ? cellBold : cell);
                     GUI.contentColor = was;
-                }
-                if (accepted)
-                {
-                    // the classifier's word on the candidate: accepted, rejected, or none
-                    bool? said = Verdict.AcceptedOf(one, layout);
-                    var b = new Rect(x, r.y + 3f, 16f, r.height - 6f);
-                    if (said.HasValue && e.type == EventType.Repaint)
+                    // a badge per stage: lit in the stage's colour when the event holds some of it
+                    float x = stages.x;
+                    for (int s = 0; s < BadgeStages.Length; s++)
                     {
-                        Color c = said.Value ? StageColours.Good : StageColours.Wrong;
-                        EditorGUI.DrawRect(b, new Color(c.r * 0.62f, c.g * 0.62f, c.b * 0.62f, 1f));
+                        var b = new Rect(x, r.y + 3f, 16f, r.height - 6f);
+                        x += 19f;
+                        Color c = BadgeColour(BadgeStages[s]);
+                        bool apart = said.Apart[s];
+                        EditorGUI.DrawRect(b, said.Holds[s] && !apart ? c : new Color(c.r, c.g, c.b, apart ? 0.4f : 0.12f));
+                        GUI.contentColor = said.Holds[s] ? Color.white : new Color(1f, 1f, 1f, 0.3f);
+                        GUI.Label(b, said.Badges[s], badge);
+                        GUI.contentColor = was;
                     }
-                    double fake = Verdict.FakeOf(one, layout);
-                    string tip = (said == null ? "The classifier says nothing of this candidate." : said.Value ? "Accepted by the classifier." : "Rejected by the classifier.")
-                                 + (double.IsNaN(fake) ? "" : " P(fake) " + fake.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ".");
-                    GUI.Label(b, new GUIContent(said == null ? "" : said.Value ? "✓" : "✕", tip), badge);
+                    if (Verdicts > 0f && said.Found.Any)
+                    {
+                        // the classifier's word on the event: what it took it for and its probability, in the colour of what the
+                        // truth says of it (the same class, another, none); faint, rejected
+                        RowVerdict found = said.Found;
+                        var b = new Rect(verdict.x, r.y + 3f, verdict.width, r.height - 6f);
+                        Color c = AgreementColour(found.Agrees);
+                        EditorGUI.DrawRect(b, new Color(c.r * 0.62f, c.g * 0.62f, c.b * 0.62f, found.Rejected ? 0.35f : 1f));
+                        GUI.contentColor = new Color(1f, 1f, 1f, found.Rejected ? 0.55f : 1f);
+                        bool mark = w.VerdictMarks || found.InName;
+                        GUI.Label(b, mark ? said.VerdictMark : said.VerdictWords, mark ? badge : verdictCell);
+                        GUI.contentColor = was;
+                    }
+                    GUI.Label(particles, said.Particles, cellRight);
+                    GUI.Label(hits, said.Hits, cellRight);
                 }
-                GUI.Label(particles, one.Particles.Count.ToString("N0"), cellRight);
-                GUI.Label(hits, one.Hits.Count.ToString("N0"), cellRight);
-                if (GUI.Button(new Rect(cross.x + 2f, r.y + 2f, cross.width - 2f, r.height - 4f), new GUIContent("×", picked.Count > 1 && picked.Contains(one) ? $"Forget the {picked.Count} events picked." : "Forget this event."), EditorStyles.miniButton)) forget = i;
-                else if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+                // (the button in every pass, a control of its own: its click is its)
+                if (GUI.Button(new Rect(cross.x + 2f, r.y + 2f, cross.width - 2f, r.height - 4f), forgetPicked != null && picked.Contains(one) ? forgetPicked : ForgetThis, EditorStyles.miniButton)) forget = i;
+                else if (e.type == EventType.MouseDown && e.button == 0 && row == under)
                 {
                     if (e.shift && list.PickedFrom != null && IndexIn(kept, list.PickedFrom) >= 0)
                     {
@@ -1994,10 +2482,10 @@ namespace RootView.EditorTools
                         picked.Clear();
                         picked.Add(one);
                         list.PickedFrom = one;
-                        show = i;
+                        clicked = one;
                     }
                     e.Use();
-                    RootViewWindow.RepaintAll();
+                    RepaintHost();
                 }
             }
             EditorGUILayout.EndScrollView();
@@ -2009,35 +2497,192 @@ namespace RootView.EditorTools
                 picked.Clear();
                 Shown();
             }
-            if (show >= 0)
+            if (clicked != null) ShowLater(clicked);
+        }
+
+        // The lists drawn, for HoverMoved: where their rows were at their last repaint.
+        private static readonly List<ListState> drawnLists = new List<ListState>();
+
+        /// <summary>
+        /// Whether the pointer, at <paramref name="screen"/> (a point of the screen: <see cref="GUIUtility.GUIToScreenPoint"/>),
+        /// is over another row of a list of events than at the list's last repaint, or has come onto its rows or left them:
+        /// the one thing a move of the pointer changes in what the lists draw, the row under it lit. For a window that does
+        /// not draw its pages for a move of the pointer, to draw itself again only then. The row is taken as the one lit
+        /// from then on, so that a move is said once.
+        /// </summary>
+        internal static bool HoverMoved(Vector2 screen)
+        {
+            bool moved = false;
+            foreach (ListState list in drawnLists)
             {
+                if (list == null) continue;
+                int under = list.RowUnder(screen);
+                if (under == list.HoverDrawn) continue;
+                list.HoverDrawn = under;
+                moved = true;
+            }
+            return moved;
+        }
+
+        // The window the lists are drawn in, drawn again alone: the one under the pointer, whose move or click this is.
+        private static void RepaintHost()
+        {
+            EditorWindow host = EditorWindow.mouseOverWindow;
+            if (host != null) host.Repaint();
+            else RootViewWindow.RepaintAll();
+        }
+
+        // The row clicked, lit at once and shown just after (ShowClicked): showing an event builds its tracks, hits and
+        // towers, some hundred milliseconds for a large one, and the click is seen before that work rather than after it.
+        private static Physics.Event clickedRow;
+        private static bool clickedLit;
+        private static double clickedAt;
+
+        private static void ShowLater(Physics.Event one)
+        {
+            clickedRow = one;
+            clickedLit = false;
+            clickedAt = EditorApplication.timeSinceStartup;
+            EditorApplication.delayCall -= ShowClicked;
+            EditorApplication.delayCall += ShowClicked;
+        }
+
+        private static void ShowClicked()
+        {
+            Physics.Event one = clickedRow;
+            if (one == null) return;
+            // the row drawn lit first, waited for a tenth of a second at most (a window not drawn meanwhile is not waited for)
+            if (!clickedLit && EditorApplication.timeSinceStartup - clickedAt < 0.1)
+            {
+                EditorApplication.delayCall -= ShowClicked;
+                EditorApplication.delayCall += ShowClicked;
+                return;
+            }
+            clickedRow = null;
+            // where it is in the list now: forgotten meanwhile, nothing is shown
+            int at = IndexIn(EventPlayer.Events, one);
+            if (at >= 0)
+            {
+                bool moved = at != EventPlayer.Index && EventPlayer.Show(at);
                 // on a frame overlay, the row's candidate lit too (within the frame shown, nothing pushed again)
-                Physics.Event clicked = kept[show];
-                bool moved = show != EventPlayer.Index && EventPlayer.Show(show);
                 if (FrameOverlay.IsOverlay(EventQueue.Current))
                 {
-                    FrameOverlay.LightCandidateOf(EventQueue.Current, clicked);
+                    FrameOverlay.LightCandidateOf(EventQueue.Current, one);
                     moved = true;
                 }
-                if (moved) Shown();
+                if (moved) SceneView.RepaintAll();
             }
-            if (e.type == EventType.MouseMove) RootViewWindow.RepaintAll(); // the hover follows the pointer
+            RootViewWindow.RepaintAll();
         }
+
+        // What the classifier found of a row's event, as the list says it: what it took it for ("dis10 .81"; rejected, faint
+        // "✕ rho"), and whether the truth says that class (1), another (-1) or none (0). A candidate of a time frame says its
+        // own verdict, which its name says already (InName); a collision reconstructed here, the candidate of its frame its row
+        // keeps as its own (CandidateSummary).
+        private sealed class RowVerdict
+        {
+            public static readonly RowVerdict None = new RowVerdict();
+            public string Text = string.Empty, Line = string.Empty, Tooltip = string.Empty;
+            public bool Rejected, InName;
+            public bool? Accepted;
+            public int Agrees;
+            public bool Any => Text.Length > 0;
+            // the cell in a narrow window, or of a row whose name says the class: accepted or rejected, its colour saying the rest
+            public string Mark => Accepted == true ? "✓" : Accepted == false ? EventNames.RejectedMark : "•";
+        }
+
+        // Worked out once for each event (NamesOfTheTable): every row of a list is asked whether it has one, at each repaint.
+        private static RowVerdict VerdictOf(Physics.Event one)
+        {
+            NamesOfTheTable();
+            return one == null ? RowVerdict.None : verdicts.GetValue(one, VerdictOnce);
+        }
+
+        private static RowVerdict VerdictOnce(Physics.Event one)
+        {
+            VerdictLayout layout = Verdict.Layout;
+            if (layout == null || one.IsEmpty) return RowVerdict.None;
+            CandidateSummary summary = CandidateSummary.Of(one, layout);
+            Verdict v = summary == null ? Verdict.ClassOf(one, layout) : null;
+            if (summary == null && v == null) return RowVerdict.None;
+            string by = string.IsNullOrEmpty(layout.Classifier) ? "classifier" : layout.Classifier;
+            RowTruth said = TruthOfRow(one);
+            List<string> truth = EventNames.TrueClasses(one.Header.Process, said.Processes, said.Kinematics, layout.ClassNames);
+            if (summary != null)
+            {
+                CandidateSummary.Candidate own = summary.Own;
+                int agrees = EventNames.Agreement(own?.Class, truth);
+                return new RowVerdict
+                {
+                    Text = own != null ? own.Short : "none", Line = summary.Line(agrees),
+                    Tooltip = summary.Tooltip(TruthSaid(truth, agrees, said.OfOne, layout, by), layout),
+                    Accepted = own?.Accepted, Rejected = own?.Accepted == false, Agrees = agrees,
+                };
+            }
+            int agreed = EventNames.Agreement(v.Class, truth);
+            string title = layout.TitleOf(v.Class);
+            string full = "Classified by the " + by + " as " + v.Class + (title.Length > 0 ? " (" + title + ")" : string.Empty)
+                          + (double.IsNaN(v.Probability) ? string.Empty : ", p = " + v.Probability.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+                          + (double.IsNaN(v.Fake) ? string.Empty : "; P(fake) " + EventNames.Odds(v.Fake))
+                          + (v.Multiplicity >= 0 ? ", " + v.Multiplicity + (layout.MultiplicityOrMore > 0 && v.Multiplicity >= layout.MultiplicityOrMore ? " or more collisions" : v.Multiplicity == 1 ? " collision" : " collisions") + " predicted" : string.Empty)
+                          + (v.Accepted.HasValue ? v.Accepted.Value ? ", accepted." : ", rejected." : ".");
+            return new RowVerdict
+            {
+                Text = EventNames.Found(v.Class, v.Probability, v.Accepted), Line = v.Line,
+                Tooltip = full + "\n" + TruthSaid(truth, agreed, said.OfOne, layout, by),
+                Accepted = v.Accepted, Rejected = v.Accepted == false, Agrees = agreed,
+                // a candidate of a time frame is named by what the classifier took it for (NamedOnce)
+                InName = FrameOverlay.TryFrameOf(one, out _, out _),
+            };
+        }
+
+        // What the truth says of an event, held against the classifier's class, in a line: "Truth: dis1 (NC DIS, Q² ≥ 1 GeV²),
+        // Q² = 7.46 GeV²: not the GNN's class (red)."
+        private static string TruthSaid(IReadOnlyList<string> truth, int agrees, Kinematics k, VerdictLayout layout, string by)
+        {
+            if (truth.Count == 0) return $"The truth names none of the {by}'s classes for it, so it is not held against one (grey).";
+            var named = new List<string>();
+            foreach (string name in truth)
+            {
+                string title = layout?.TitleOf(name) ?? string.Empty;
+                named.Add(title.Length > 0 ? name + " (" + title + ")" : name);
+            }
+            return "Truth: " + string.Join(" or ", named) + (k != null ? ", Q² = " + Kinematics.Number(k.Q2) + " GeV²" : string.Empty)
+                   + (agrees > 0 ? $": the {by}'s class (green)." : agrees < 0 ? $": not the {by}'s class (red)." : ".");
+        }
+
+        // The colour of what a classifier found, as the truth says: the same class, another, none.
+        private static Color AgreementColour(int agrees) => agrees > 0 ? StageColours.Good : agrees < 0 ? StageColours.Wrong : new Color(0.55f, 0.55f, 0.55f, 1f);
 
         // A candidate of a time frame as the list says it, "12·3"; null for any other event.
         private static string CandidateIndex(Physics.Event one) =>
             FrameOverlay.TryFrameOf(one, out long frame, out int candidate) ? frame.ToString(System.Globalization.CultureInfo.InvariantCulture) + "·" + candidate.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
 
-        // "Process: DIS  ·  Reconstructed as: DIS (p = 0.87)": what is known of the two, empty if neither.
+        // "Process: DIS  ·  Reconstructed as: DIS (p = 0.87)": what is known of the two, empty if neither. A collision
+        // reconstructed here whose frame a classifier's step classified: "Process: dis1 (NC DIS, Q² 7.5)  ·  GNN:
+        // dis10 (p = 0.81) ✗", what its row keeps of that frame (CandidateSummary).
         internal static string ProcessLine(Physics.Event one)
         {
             if (one == null || one.IsEmpty) return string.Empty;
             var parts = new List<string>();
-            string process = Truth.ProcessLine(one);
+            string process = ProcessSaid(one);
             if (process.Length > 0) parts.Add(process);
             string verdict = Verdict.Of(one)?.Line ?? string.Empty;
+            if (verdict.Length == 0 && CandidateSummary.Holds(one)) verdict = VerdictOf(one).Line;
             if (verdict.Length > 0) parts.Add(verdict);
             return string.Join("  ·  ", parts);
+        }
+
+        // "Process: …" of the event shown as Truth.ProcessLine says it; from its kinematics alone, its classes first and its Q²,
+        // as its row names it: "Process: dis1 (NC DIS, Q² 7.5)".
+        private static string ProcessSaid(Physics.Event one)
+        {
+            if (string.IsNullOrEmpty(one.Header.Process) && Truth.Of(one)?.HasProcess != true)
+            {
+                string said = EventNames.ProcessSaid(Kinematics.Of(one));
+                if (said.Length > 0) return "Process: " + said;
+            }
+            return Truth.ProcessLine(one);
         }
 
         // RootView's own Geant4 runs as "Geant4": the version and physics list are in the tooltip, with everything else.
@@ -2051,9 +2696,13 @@ namespace RootView.EditorTools
                 FireRun.OfTheGun(e) ? ShortName(e) : Geant4Short(string.IsNullOrEmpty(e.Header.Source) ? "event" : e.Header.Source) + " #" + e.Header.Entry);
         }
 
-        // An event's name in its list, without what the list's head and first column say: of a read event what its
-        // source says besides the file's name, else its process, else "event"; of a fired one what was fired and
-        // what simulated it ("10 × pi+ at 1 GeV/c + Geant4", "Collision 12 + Geant4").
+        // An event's name in its list, short and the most telling first, so that a narrow column cuts its least useful end
+        // (EventNames): its kind — the process its file names, else its statuses', else the experiment's classes its true
+        // Q² falls in, else its process in short — its Q², what simulated it: "dis1 · Q² 7.5 · fastsim", "dis1 · Q² 1.1
+        // · G4"; of the gun's particles what was fired ("10 × pi+ at 1 GeV/c · G4"). What the list's head and first column
+        // say (the file, the entry or the row), and the reconstruction (its R), are not said again; which collision of which
+        // file was fired is in the tooltip. A candidate of a time frame the classifier labelled: what it took it for ("dis10
+        // .81", "✕ rho"), the candidates of a frame sharing one truth (its kind is in the tooltip, and in the verdict's colour).
         private static string ShortName(Physics.Event one)
         {
             NamesOfTheTable();
@@ -2062,15 +2711,25 @@ namespace RootView.EditorTools
 
         private static string NamedOnce(Physics.Event one)
         {
-            string source = Geant4Short(one.Header.Source ?? string.Empty);
+            string source = one.Header.Source ?? string.Empty;
+            bool collision = source.StartsWith(Collisions.SourcePrefix, StringComparison.Ordinal);
+            // the gun's particles: what was fired
+            if (FireRun.OfTheGun(one) && !collision) return EventNames.Named(Primaries(one), null, EventNames.SimulatorOf(source));
+            RowTruth said = TruthOfRow(one);
+            string kind = said.Kind;
+            // a collision fired: its kind ("collision" when nothing says it), its Q², what simulated it
+            if (collision) return EventNames.Named(kind.Length > 0 ? kind : "collision", said.OfOne, EventNames.SimulatorOf(source));
+            if (FrameOverlay.TryFrameOf(one, out _, out _))
+            {
+                Verdict v = Verdict.ClassOf(one, Verdict.Layout);
+                if (v != null) return EventNames.Found(v.Class, v.Probability, v.Accepted);
+            }
+            // what the source says besides the file's name, which is the list's
             int plus = source.IndexOf(" + ", StringComparison.Ordinal);
-            string head = plus >= 0 ? source.Substring(0, plus) : source, tail = plus >= 0 ? source.Substring(plus) : string.Empty;
-            if (FireRun.OfTheGun(one))
-                return (head.StartsWith(Collisions.SourcePrefix, StringComparison.Ordinal) ? $"Collision {one.Header.Entry}" : Primaries(one)) + tail;
-            if (head.EndsWith(".root", StringComparison.OrdinalIgnoreCase)) head = string.Empty;
-            string rest = (head + tail).Trim(' ', '+');
-            if (rest.Length == 0) rest = one.Header.Process ?? string.Empty;
-            return rest.Length > 0 ? rest : "event";
+            string head = (plus >= 0 ? source.Substring(0, plus) : source).Trim();
+            string more = EventNames.SimulatorOf(source);
+            if (head.Length > 0 && !head.EndsWith(".root", StringComparison.OrdinalIgnoreCase)) more = more.Length > 0 ? head + " + " + more : head;
+            return EventNames.Named(kind, said.OfOne, more);
         }
 
         // What the gun fired in an event, in a few words: "pi- at 1 GeV/c", "10 × pi+ at 2 GeV/c", "12 particles".
@@ -2193,11 +2852,81 @@ namespace RootView.EditorTools
                 }
                 if (PanelStyle.Switch(optionsOpen, new GUIContent("▾", "How events play: at the end, the clock, the slow-down."), GUILayout.Width(20), GUILayout.Height(20))) optionsOpen = !optionsOpen;
             }
-            if (EventPlayer.Playing) EditorWindow.focusedWindow?.Repaint();
+            // (nothing asks another window to draw again while the event plays: the windows that show the clock are drawn
+            // again as it moves, the Scene view by EventTools; a window focused meanwhile, the Inspector or the Console, is not)
         }
 
-        // An event in a line: its source and number, and what it is made of (which of it is background is added as it stands).
+        // An event in a few lines, its name in full (ShortName says it short): its kind, with what each of its classes is,
+        // and its kinematics; its beams, and which collision of which file was fired; what simulated and reconstructed it
+        // here; what the classifier found of it; then its source and number, and what it is made of (which of it is
+        // background is added as it stands).
         private static string Describe(Physics.Event one)
+        {
+            var lines = new List<string>();
+            VerdictLayout layout = Verdict.Layout;
+            RowTruth said = TruthOfRow(one);
+            IReadOnlyList<string> processes = said.Processes;
+            Kinematics k = said.Kinematics;
+            string kind = said.Kind;
+            if (kind.Length > 0 && kind != k?.ShortName) lines.Add(KindSaid(one, kind, processes, k, layout));
+            if (k != null) lines.Add(k.ProcessName + EventNames.Separator + k.Line.Replace("  ·  ", EventNames.Separator) + (processes.Count > 1 ? " (of one of its collisions)" : string.Empty));
+            var where = new List<string>();
+            if (k != null) where.Add(k.Beams);
+            string source = one.Header.Source ?? string.Empty;
+            if (source.StartsWith(Collisions.SourcePrefix, StringComparison.Ordinal))
+            {
+                int plus = source.IndexOf(" + ", StringComparison.Ordinal);
+                string file = (plus >= 0 ? source.Substring(0, plus) : source).Substring(Collisions.SourcePrefix.Length).Trim();
+                where.Add($"collision {one.Header.Entry} of {file}");
+            }
+            if (where.Count > 0) lines.Add(string.Join(EventNames.Separator, where));
+            string made = MadeHere(one);
+            if (made.Length > 0) lines.Add(made);
+            RowVerdict verdict = VerdictOf(one);
+            if (verdict.Any) lines.Add(verdict.Line);
+            lines.Add(Made(one));
+            return string.Join("\n", lines);
+        }
+
+        // "dis1 (NC DIS, Q² ≥ 1 GeV²)": an event's kind with what each of its classes is, as the experiment's layout says it;
+        // of a kind its kinematics give, "or" between the classes the samples overlap in, else "+" between its collisions.
+        private static string KindSaid(Physics.Event one, string kind, IReadOnlyList<string> processes, Kinematics k, VerdictLayout layout)
+        {
+            if (layout == null) return kind;
+            IReadOnlyList<string> names = !string.IsNullOrWhiteSpace(one.Header.Process) ? new[] { one.Header.Process.Trim() }
+                : processes.Count > 0 ? processes : k?.Classes ?? (IReadOnlyList<string>)Array.Empty<string>();
+            var said = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            bool titled = false;
+            foreach (string name in names)
+            {
+                if (!seen.Add(name)) continue;
+                string title = layout.TitleOf(name);
+                titled |= title.Length > 0;
+                said.Add(title.Length > 0 ? name + " (" + title + ")" : name);
+            }
+            if (!titled) return kind;
+            return string.Join(processes.Count > 0 || !string.IsNullOrWhiteSpace(one.Header.Process) ? " + " : " or ", said) + (processes.Count == 0 && k != null ? ", as its true Q² says" : string.Empty);
+        }
+
+        // What made a fired event here, in words: "Simulated here by fastsim, reconstructed here by" its program; empty for an event
+        // of a file (as its file has it).
+        private static string MadeHere(Physics.Event one)
+        {
+            if (!FireRun.OfTheGun(one)) return string.Empty;
+            List<string> by = EventNames.MadeBy(one.Header.Source);
+            string said = by.Count > 0 ? "Simulated here by " + string.Join(" + ", by) : string.Empty;
+            if (EventDisplayRun.IsReconstructedHere(one))
+            {
+                string program = EventDisplayRun.ReconstructedBy(EventDisplay.OfActiveScene());
+                string reconstructed = "reconstructed here" + (string.IsNullOrEmpty(program) ? string.Empty : " by " + program);
+                said = said.Length > 0 ? said + ", " + reconstructed : char.ToUpperInvariant(reconstructed[0]) + reconstructed.Substring(1);
+            }
+            return said;
+        }
+
+        // An event in a line: its source and number, and what it is made of.
+        private static string Made(Physics.Event one)
         {
             var counts = new SortedDictionary<int, int>();
             for (int i = 0; i < one.Particles.Count; i++)

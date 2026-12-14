@@ -29,6 +29,49 @@ namespace EIC
             "upsilon", "mesonsf", "cohphi", "rho", "spectroscopy", "omega", "photoprod",
         };
 
+        // What each class is, in words, for the tooltips (the lists keep the short names): place for place with Classes,
+        // the campaign's samples by their directory names, a "u" before a meson for its ultra-peripheral production. One
+        // whose name says all there is (spectroscopy) has none.
+        private static string TitleOf(string name)
+        {
+            switch (name)
+            {
+                case "ncdisq1": return "NC DIS, Q² ≥ 1 GeV²";
+                case "ncdisq10": return "NC DIS, Q² ≥ 10 GeV²";
+                case "ncdisq100": return "NC DIS, Q² ≥ 100 GeV²";
+                case "ncdisq1000": return "NC DIS, Q² ≥ 1000 GeV²";
+                case "ccdisq100": return "CC DIS, Q² ≥ 100 GeV²";
+                case "ccdisq1000": return "CC DIS, Q² ≥ 1000 GeV²";
+                case "ddis": return "diffractive DIS";
+                case "dvcs": return "deeply virtual Compton scattering";
+                case "ddvcs": return "double deeply virtual Compton scattering";
+                case "dvmp": return "deeply virtual meson production";
+                case "dempq3to10": return "deep exclusive meson production, Q² 3–10 GeV²";
+                case "dempq10to20": return "deep exclusive meson production, Q² 10–20 GeV²";
+                case "dempq20to35": return "deep exclusive meson production, Q² 20–35 GeV²";
+                case "tcs": return "timelike Compton scattering";
+                case "jpsi": return "J/ψ production";
+                case "jpsiphoto": return "J/ψ photoproduction";
+                case "urho": return "ultra-peripheral ρ";
+                case "cohrho": return "coherent ρ production";
+                case "upi0": return "ultra-peripheral π⁰";
+                case "upsilon": return "Υ production";
+                case "mesonsf": return "meson structure functions";
+                case "cohphi": return "coherent φ production";
+                case "rho": return "ρ production";
+                case "omega": return "ω production";
+                case "photoprod": return "photoproduction, Q² < 1 GeV²";
+                default: return string.Empty;
+            }
+        }
+
+        private static string[] TitlesOf(string[] classes)
+        {
+            var titles = new string[classes.Length];
+            for (int i = 0; i < classes.Length; i++) titles[i] = TitleOf(classes[i]);
+            return titles;
+        }
+
         // The background's sources, by their stream (a status of 1000 × stream + code): 1 the noise
         // timeframe_builder lays over the simulation here (StatusStep), then the machine's (2 synchrotron
         // radiation … 6 proton beam gas).
@@ -79,7 +122,7 @@ namespace EIC
         private static readonly VerdictLayout CandidateGNN = new VerdictLayout
         {
             Classifier = "GNN",
-            ClassCollection = "CandidateGNNLabel", ClassField = "weights[0]", ProbabilityField = "weights[1]", ClassNames = Classes,
+            ClassCollection = "CandidateGNNLabel", ClassField = "weights[0]", ProbabilityField = "weights[1]", ClassNames = Classes, ClassTitles = TitlesOf(Classes),
             SegmentationCollection = "CandidateGNNSegmentation", SlotField = "weights", SegmentationHits = SegmentedHits,
             TruthCollection = "CandidateGNNSegmentationTruth", TruthSlotField = "weights",
             CollisionsCollection = "EventBuilderInfo", CollisionsField = "weights[25]", CollisionStatusStep = StatusStep,

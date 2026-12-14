@@ -264,6 +264,109 @@ namespace EIC.Tests
         }
 
         [Test]
+        public void TheGNNsClassesSayWhatTheyAreForTheTooltips()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                VerdictLayout layout = display.Classifier;
+                Assert.That(layout.ClassTitles.Length, Is.EqualTo(layout.ClassNames.Length), "place for place with the classes");
+                Assert.That(layout.TitleOf("ncdisq10"), Is.EqualTo("NC DIS, Q² ≥ 10 GeV²"));
+                Assert.That(layout.TitleOf("ncdisq1"), Is.EqualTo("NC DIS, Q² ≥ 1 GeV²"));
+                Assert.That(layout.TitleOf("tcs"), Is.EqualTo("timelike Compton scattering"));
+                Assert.That(layout.TitleOf("urho"), Is.EqualTo("ultra-peripheral ρ"));
+                Assert.That(layout.TitleOf("photoprod"), Is.EqualTo("photoproduction, Q² < 1 GeV²"));
+                foreach (string name in layout.ClassNames)
+                    if (name != "spectroscopy") Assert.That(layout.TitleOf(name), Is.Not.Empty, name + ": every class but the one its name says all of");
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        // A candidate of a fired collision's frame as the GNN's file holds it (fewer hits): its label (null: none, and no
+        // segmentation), one collision number per hit of the MPGD barrel's (the first kept ones 1, the rest 0, rejected),
+        // and the event builder's list of its collisions (weights[25] on: how many, then each one's time and stream).
+        private static Event FiredFramesCandidate(int c, double[] label, int hits, int kept, int listed)
+        {
+            var b = new EventBuilder();
+            var slots = new double[hits];
+            for (int i = 0; i < hits; i++)
+            {
+                b.Add(new Hit { Stage = Stage.Reconstruction, Collection = "MPGDBarrelRecHits", Id = i, Position = new Vec3(10 * (i + 1), c, 0), Energy = 1e-3, Particle = -1 });
+                slots[i] = i < kept ? 1 : 0;
+            }
+            var info = new double[25 + 1 + 2 * listed];
+            info[25] = listed;
+            for (int k = 0; k < listed; k++) info[26 + 2 * k] = 3798.5;
+            var columns = new List<ValueColumn> { new ValueColumn { Collection = "EventBuilderInfo", Field = "weights", Values = info } };
+            if (label != null)
+            {
+                columns.Add(new ValueColumn { Collection = "CandidateGNNLabel", Field = "weights", Values = label });
+                columns.Add(new ValueColumn { Collection = "CandidateGNNSegmentation", Field = "weights", Values = slots });
+            }
+            b.Header = new EventHeader { Source = "fired-6.segmented.edm4eic.root", Number = c, Entry = c, Values = new EventValues(columns) };
+            return b.Build();
+        }
+
+        [Test]
+        public void AFiredCollisionsRowSaysWhatTheGNNFoundOfItsFrameAgainstItsTrueClass()
+        {
+            // fired-6's frame (12 candidates, its hits fewer): the noise taken for tcs, the collision (Q² 7.46 GeV², ncdisq1) in
+            // c7, c8 and c11, all three ncdisq10, the more probable c8 of c7's very hits; c9 and c10 rejected, c0 and c6 unlabelled
+            var frame = new List<Event>
+            {
+                FiredFramesCandidate(0, null, 3, 0, 0),
+                FiredFramesCandidate(1, new[] { 13, 0.8229, 0.1705, 1, 1 }, 4, 3, 0),
+                FiredFramesCandidate(2, new[] { 13, 0.5913, 0.1544, 0, 1 }, 3, 0, 0),
+                FiredFramesCandidate(3, new[] { 13, 0.9996, 0.000014, 1, 1 }, 5, 4, 0),
+                FiredFramesCandidate(4, new[] { 13, 0.9994, 0.000005, 1, 1 }, 5, 4, 0),
+                FiredFramesCandidate(5, new[] { 13, 0.9985, 0.000024, 1, 1 }, 5, 4, 0),
+                FiredFramesCandidate(6, null, 3, 0, 0),
+                FiredFramesCandidate(7, new[] { 1, 0.7679, 0.000084, 1, 1 }, 9, 8, 1),
+                FiredFramesCandidate(8, new[] { 1, 0.8146, 0.000391, 1, 1 }, 9, 8, 1),
+                FiredFramesCandidate(9, new[] { 1, 0.0857, 0.8916, 0, 0 }, 8, 1, 0),
+                FiredFramesCandidate(10, new[] { 16, 0.00002, 0.99996, 0, 0 }, 7, 0, 0),
+                FiredFramesCandidate(11, new[] { 1, 0.7066, 0.000288, 1, 1 }, 3, 3, 1),
+            };
+            EICEventDisplay display = Make(out GameObject holder);
+            System.Func<Kinematics, IReadOnlyList<string>> classes = Kinematics.ClassesOf;
+            try
+            {
+                VerdictLayout layout = display.Classifier;
+                Kinematics.ClassesOf = EICEventDisplay.CampaignClasses;
+                CandidateSummary summary = CandidateSummary.Of(frame, layout);
+                Assert.That(summary, Is.Not.Null);
+                Assert.That(summary.Candidates.Count, Is.EqualTo(12));
+                CandidateSummary.Candidate own = summary.Own;
+                Assert.That((own.Name, own.Class, own.Accepted), Is.EqualTo(("c8", "ncdisq10", (bool?)true)));
+                Assert.That(own.Probability, Is.EqualTo(0.8146).Within(1e-9));
+                Assert.That(own.Short, Is.EqualTo("ncdisq10 .81"));
+                Assert.That(summary.Holding, Is.EqualTo(3), "c7, c8 and c11 hold it");
+                Assert.That(summary.Candidates[10].Short, Is.EqualTo("✕ urho"));
+
+                // the row: its kind and Q² from the true kinematics, then what simulated it; held against the GNN's class
+                var k = new Kinematics { Q2 = 7.46 };
+                string source = "Collision from plain.eicrecon.root + npsim + reconstruction";
+                Assert.That(EventNames.Named(EventNames.KindOf(null, null, k), k, EventNames.SimulatorOf(source)), Is.EqualTo("ncdisq1 · Q² 7.5 · npsim"));
+                Assert.That(EventNames.ProcessSaid(k), Is.EqualTo("ncdisq1 (NC DIS, Q² 7.5)"));
+                List<string> truth = EventNames.TrueClasses(null, null, k, layout.ClassNames);
+                Assert.That(truth, Is.EqualTo(new[] { "ncdisq1" }));
+                int agrees = EventNames.Agreement(own.Class, truth);
+                Assert.That(agrees, Is.EqualTo(-1), "Q² 7.46 GeV² is below ncdisq10's samples");
+                Assert.That(summary.Line(agrees), Is.EqualTo("GNN: ncdisq10 (p = 0.81) ✗"));
+                Assert.That(summary.Tooltip(null, layout).Split('\n')[0], Is.EqualTo("Classified by the GNN as ncdisq10 (NC DIS, Q² ≥ 10 GeV²), p = 0.81; P(fake) 0.0004, 1 collision predicted, accepted."));
+                Assert.That(EventNames.Agreement(own.Class, EventNames.TrueClasses(null, null, new Kinematics { Q2 = 50 }, layout.ClassNames)), Is.EqualTo(1), "Q² 50: ncdisq1 and ncdisq10 both");
+            }
+            finally
+            {
+                Kinematics.ClassesOf = classes;
+                Object.DestroyImmediate(holder);
+            }
+        }
+
+        [Test]
         public void WithoutNoiseEICreconReconstructsTheSimulation()
         {
             EICEventDisplay display = Make(out GameObject holder);

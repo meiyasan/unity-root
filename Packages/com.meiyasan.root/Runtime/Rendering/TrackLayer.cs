@@ -221,6 +221,7 @@ namespace RootView.Rendering
                 if (transform.GetChild(i).name == DrawnName || transform.GetChild(i).name == MarkersName) DestroyGenerated(transform.GetChild(i).gameObject);
             Tracks = Points = Hidden = Filtered = 0;
             WorldBounds = new Bounds();
+            buffers = null;
         }
 
         private static void DestroyGenerated(Object target)
@@ -241,6 +242,7 @@ namespace RootView.Rendering
             TrackPointTable table = current.TrackPoints;
             if (table.Count < 2 || !EventDrawing.ShowTracks)
             {
+                buffers?.Release(); // nothing drawn: the room of the last build is not held
                 if (drawn != null) drawn.SetActive(false);
                 if (markersDrawn != null) markersDrawn.SetActive(false);
                 WorldBounds = new Bounds();
@@ -263,18 +265,20 @@ namespace RootView.Rendering
             }
             drawn.SetActive(true);
 
-            var positions = new List<Vector3>();
-            var tangents = new List<Vector3>();
-            var side = new List<Vector2>();
-            var when = new List<Vector2>();
-            var style = new List<Vector2>();
-            var colours = new List<Color>();
-            var indices = new List<int>();
-            var faintIndices = new List<int>(); // what the highlight leaves grey: drawn first, under the rest
             ParticleStyleTable look = StyleOverride ?? ParticleStyleTable.Current;
+            // the lists of the last build, emptied: room for every point at once while everything of the event is drawn
+            // (two vertices a point, four corners a step marker), else what they last held, grown from there
+            Buffers lists = buffers ?? (buffers = new Buffers());
+            bool whole = EventFilter.Current.IsOpenFor(current);
+            lists.Ready(whole ? 2 * table.Count : 0, whole && look.StepMarkers ? 4 * table.Count : 0);
+            List<Vector3> positions = lists.Positions, tangents = lists.Tangents;
+            List<Vector2> side = lists.Side, when = lists.When, style = lists.Style;
+            List<Color> colours = lists.Colours;
+            List<int> indices = lists.Indices;
+            List<int> faintIndices = lists.FaintIndices; // what the highlight leaves grey: drawn first, under the rest
             plainColours = StyleOverride == null;
             EventFilter filter = EventFilter.Current;
-            bool filtering = !filter.IsOpenFor(current);
+            bool filtering = !whole; // (the filter in use, asked above)
             ParticleTable particles = current.Particles;
             int picked = EventSelection.Particle < particles.Count ? EventSelection.Particle : -1;
             // The reconstructed tracks that stand for the particle picked out, as the file's links say.
@@ -297,15 +301,14 @@ namespace RootView.Rendering
             RecoQuality known = quality ?? (StageColours.HasBackground(current) && (litBackground || !StageColours.ShowBackground) ? RecoQuality.Of(current) : null);
             bool OfBackground(ItemRef item) => item.Kind == ItemKind.Particle ? particles.IsBackground(item.Index)
                 : item.Kind == ItemKind.Track && known != null && known.TracksLinked && known.OfTrack(item.Index) == Reconstructed.Background;
-            var run = new List<int>();
-            var placed = new List<Physics.Vec3>();
+            List<int> run = lists.Run;
+            List<Physics.Vec3> placed = lists.Placed;
             DetectorRenderer detector = GetComponent<DetectorRenderer>();
             placedFor = ExplodedPlaces.Version(detector);
-            var markerPositions = new List<Vector3>();
-            var markerCorners = new List<Vector2>();
-            var markerWhen = new List<Vector2>();
-            var markerColours = new List<Color>();
-            var markerIndices = new List<int>();
+            List<Vector3> markerPositions = lists.MarkerPositions;
+            List<Vector2> markerCorners = lists.MarkerCorners, markerWhen = lists.MarkerWhen;
+            List<Color> markerColours = lists.MarkerColours;
+            List<int> markerIndices = lists.MarkerIndices;
             bool markers = look.StepMarkers;
             // What leaves the detector is drawn as far as its box (EventDrawing).
             builtWithBox = detector != null && detector.LastReport != null && detector.LastReport.SolidsDrawn > 0;
@@ -557,8 +560,75 @@ namespace RootView.Rendering
                 ? new Bounds(transform.TransformPoint(local.center), Vector3.Scale(local.size, transform.lossyScale))
                 : new Bounds();
             BuildMarkers(markerPositions, markerCorners, markerWhen, markerColours, markerIndices);
+            // the meshes hold their own copies: a large event's room is not held until the next build
+            if (positions.Capacity > MostVerticesKept || markerPositions.Capacity > MostVerticesKept) lists.Release();
             ApplyClock();
         }
+
+        /// <summary>
+        /// The most vertices (or step markers' corners) a layer keeps room for from one build to the next: a larger event's
+        /// lists are let go of once its meshes are built, the next build making them anew.
+        /// </summary>
+        public const int MostVerticesKept = 1 << 19;
+
+        // What a build fills, kept from one build to the next (Rebuild): the lines are built again whenever what is drawn of
+        // the event changes (another event, the filter, the legend, the style), a large event's are a million vertices, and
+        // lists grown afresh at each build made that much garbage each time. Let go of when nothing is drawn, after a build
+        // larger than MostVerticesKept, and with the layer.
+        private sealed class Buffers
+        {
+            public readonly List<Vector3> Positions = new List<Vector3>(), Tangents = new List<Vector3>(), MarkerPositions = new List<Vector3>();
+            public readonly List<Vector2> Side = new List<Vector2>(), When = new List<Vector2>(), Style = new List<Vector2>(), MarkerCorners = new List<Vector2>(), MarkerWhen = new List<Vector2>();
+            public readonly List<Color> Colours = new List<Color>(), MarkerColours = new List<Color>();
+            public readonly List<int> Indices = new List<int>(), FaintIndices = new List<int>(), MarkerIndices = new List<int>(), Run = new List<int>();
+            public readonly List<Physics.Vec3> Placed = new List<Physics.Vec3>();
+
+            /// <summary>Every list emptied, with room for about this many vertices and markers' corners made at once (none: as they are).</summary>
+            public void Ready(int vertices, int corners)
+            {
+                Clear();
+                Room(Positions, vertices);
+                Room(Tangents, vertices);
+                Room(Side, vertices);
+                Room(When, vertices);
+                Room(Style, vertices);
+                Room(Colours, vertices);
+                Room(Indices, 3 * vertices); // six for each segment, of two vertices a point
+                Room(MarkerPositions, corners);
+                Room(MarkerCorners, corners);
+                Room(MarkerWhen, corners);
+                Room(MarkerColours, corners);
+                Room(MarkerIndices, corners + corners / 2); // six for each marker's four corners
+            }
+
+            /// <summary>Every list emptied and its room let go of.</summary>
+            public void Release()
+            {
+                Clear();
+                Positions.Capacity = Tangents.Capacity = MarkerPositions.Capacity = 0;
+                Side.Capacity = When.Capacity = Style.Capacity = MarkerCorners.Capacity = MarkerWhen.Capacity = 0;
+                Colours.Capacity = MarkerColours.Capacity = 0;
+                Indices.Capacity = FaintIndices.Capacity = MarkerIndices.Capacity = Run.Capacity = 0;
+                Placed.Capacity = 0;
+            }
+
+            private void Clear()
+            {
+                Positions.Clear(); Tangents.Clear(); MarkerPositions.Clear();
+                Side.Clear(); When.Clear(); Style.Clear(); MarkerCorners.Clear(); MarkerWhen.Clear();
+                Colours.Clear(); MarkerColours.Clear();
+                Indices.Clear(); FaintIndices.Clear(); MarkerIndices.Clear(); Run.Clear();
+                Placed.Clear();
+            }
+
+            private static void Room<T>(List<T> list, int count)
+            {
+                if (list.Capacity < count) list.Capacity = count;
+            }
+        }
+
+        // The lists of the last build; null before the first.
+        private Buffers buffers;
 
         // A track's line as drawn, rebuilt for each track: the stored points and the curves between.
         private readonly List<Physics.Vec3> line = new List<Physics.Vec3>();

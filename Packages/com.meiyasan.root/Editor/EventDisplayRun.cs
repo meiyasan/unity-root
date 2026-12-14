@@ -565,6 +565,7 @@ namespace RootView.EditorTools
             LastFailed = false;
             Status = $"Reconstructed in {ended.Took}{Through(ended)}; {said}";
             StatusMore = ended.Line;
+            KeepCandidatesLater(made, plan, GenerationOf(FiredName(original)));
         }
 
         // A fired event's result read and put in its row: false, and why, when it cannot be.
@@ -589,7 +590,7 @@ namespace RootView.EditorTools
                 said = $"What {program} wrote holds nothing reconstructed.";
                 return false;
             }
-            Place(original, made);
+            made = Place(original, made);
             bool generation = read[0].Count(Physics.ItemKind.Particle, Physics.Stage.Generator) > 0;
             bool hadSimulation = original.Count(Physics.ItemKind.Hit, Physics.Stage.Simulation) + original.Count(Physics.ItemKind.TrackPoint, Physics.Stage.Simulation) > 0;
             said = $"{Named(original)}, simulated by {simulatedBy}" + (hadSimulation ? " in place of the simulation made here" : string.Empty)
@@ -615,8 +616,9 @@ namespace RootView.EditorTools
             made.Count(Physics.ItemKind.Hit, Physics.Stage.Reconstruction) + made.Count(Physics.ItemKind.Track, Physics.Stage.Reconstruction) +
             made.Count(Physics.ItemKind.Cluster, Physics.Stage.Reconstruction) + made.Count(Physics.ItemKind.Particle, Physics.Stage.Reconstruction);
 
-        // An event made here put in the row of the one it was made of (or added, when that one went meanwhile), and shown.
-        private static void Place(Physics.Event original, Physics.Event made)
+        // An event made here put in the row of the one it was made of (or added, when that one went meanwhile), and shown:
+        // the event the row holds now (its paths traced through the field).
+        private static Physics.Event Place(Physics.Event original, Physics.Event made)
         {
             Physics.Paths.BeamLeadCm = EventTools.Gun.Beams.LeadCm;
             made = Physics.Paths.Fill(made, FieldTools.Current, out _, out _);
@@ -633,6 +635,7 @@ namespace RootView.EditorTools
                 Physics.EventFilter.NotifyChanged();
             }
             SceneView.RepaintAll();
+            return made;
         }
 
         /// <summary>
@@ -680,24 +683,28 @@ namespace RootView.EditorTools
             Runs++;
             FailingSoFar("Nothing was read back."); // until said better
             OfAnEvent = true;
-            string cannot = CannotReadBack(display, one);
+            string cannot = CannotReadBack(display, one); // the files as they are now
             if (cannot != null) return Fail(cannot);
             Pipeline plan = PlanOf(display, one, true, true);
             string output = plan.Value("output");
             PipelineStep simulator = display.Simulator;
-            if (!TakeBack(one, output, simulator, LastProgram(plan, null), out _, out string said)) return Fail(said, output);
+            if (!TakeBack(one, output, simulator, LastProgram(plan, null), out Physics.Event made, out string said)) return Fail(said, output);
             LastFailed = false;
             Status = $"Read back {Path.GetFileName(output)}: {said}";
             StatusMore = output;
+            KeepCandidatesLater(made, plan, GenerationOf(FiredName(one)));
             return true;
         }
 
         /// <summary>
         /// Why what a fired event's steps made cannot be read back into its row, in a line; null when it can: the event still
-        /// listed, its run's {output} there and newer than the generation written for it.
+        /// listed, its run's {output} there and newer than the generation written for it. The files as they are now; asked
+        /// by what is drawn at every repaint (<paramref name="drawn"/>: the row that offers it), as they were looked at less
+        /// than a second ago.
         /// </summary>
-        public static string CannotReadBack(EventDisplay display, Physics.Event one)
+        public static string CannotReadBack(EventDisplay display, Physics.Event one, bool drawn = false)
         {
+            bool fresh = !drawn;
             if (one == null || one.IsEmpty) return "No event.";
             if (display == null) return "This scene has no experiment's event display (" + Where.ViewerExperiment + ").";
             if (display.Simulator == null) return "This experiment has no step that simulates: an event is reconstructed here from the simulation made here.";
@@ -707,10 +714,29 @@ namespace RootView.EditorTools
             if (!listed) return $"{Capital(Named(one))} is no longer listed.";
             string output = PlanOf(display, one, true).Value("output");
             string generation = GenerationOf(FiredName(one));
-            if (string.IsNullOrEmpty(output) || !File.Exists(output)) return $"Nothing to read back: {Path.GetFileName(output)} is not there yet. Run the lines (Copy all) where the programs are, then read it back.";
-            if (!File.Exists(generation)) return $"The generation of {Named(one)} was not written here ({Path.GetFileName(generation)}): Reconstruct writes it.";
-            if (File.GetLastWriteTimeUtc(output) <= File.GetLastWriteTimeUtc(generation)) return $"{Path.GetFileName(output)} is older than the generation written for {Named(one)}: run the lines again first.";
+            if (string.IsNullOrEmpty(output) || !LookedAt(output, fresh, out DateTime outputWritten)) return $"Nothing to read back: {Path.GetFileName(output)} is not there yet. Run the lines (Copy all) where the programs are, then read it back.";
+            if (!LookedAt(generation, fresh, out DateTime generationWritten)) return $"The generation of {Named(one)} was not written here ({Path.GetFileName(generation)}): Reconstruct writes it.";
+            if (outputWritten <= generationWritten) return $"{Path.GetFileName(output)} is older than the generation written for {Named(one)}: run the lines again first.";
             return null;
+        }
+
+        // Files as they were looked at less than a second ago (whether there, when written), up to a few dozen: what is drawn
+        // at every repaint asks of them, and a file looked for on disk each time cost the row its time.
+        private static readonly Dictionary<string, (bool There, DateTime Written, double At)> looked = new Dictionary<string, (bool, DateTime, double)>();
+
+        private static bool LookedAt(string path, bool fresh, out DateTime written)
+        {
+            double now = EditorApplication.timeSinceStartup;
+            if (!fresh && looked.TryGetValue(path, out var seen) && now >= seen.At && now - seen.At < 1.0)
+            {
+                written = seen.Written;
+                return seen.There;
+            }
+            bool there = File.Exists(path);
+            written = there ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+            if (looked.Count >= 64) looked.Clear();
+            looked[path] = (there, written, now);
+            return there;
         }
 
         /// <summary>
@@ -747,6 +773,136 @@ namespace RootView.EditorTools
 
         // "Simulate (sim) from its generation"
         private static string SimulatesSaid(PipelineStep step) => $"{step.Title} ({step.Program ?? "its program"}) from its generation";
+
+        // ---- what a classifier found of a fired event's frame -------------------------------------------
+
+        /// <summary>The most entries read of a classifier's file for a fired event's frame, when the layout says no number of candidates per frame.</summary>
+        internal const int MostCandidates = 256;
+
+        // Once the row is shown (the read below goes through the bridge, a second or two): what the classifier's step of the
+        // run found of the event's frame, kept on the row, and said after what the run said.
+        private static void KeepCandidatesLater(Physics.Event row, Pipeline plan, string generation)
+        {
+            // what an earlier run found, come along with the numbers of the event this run was made of (a reconstruction
+            // read back with none of its own keeps them): never this run's, which is read below or not at all
+            if (row != null && Physics.CandidateSummary.Holds(row))
+            {
+                row.PutValues(Physics.CandidateSummary.Collection, null);
+                EventsWindow.ForgetNames();
+            }
+            if (row == null || plan == null || Physics.Verdict.Layout == null) return;
+            // a quarter of a second on: the row is drawn with what the run made before the read holds the editor
+            double at = EditorApplication.timeSinceStartup + 0.25, until = at + 30;
+            string ran = Status; // what the run said: what the classifier found is said after it, unless another was said since
+            EditorApplication.CallbackFunction once = null;
+            once = () =>
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (now < at) return;
+                // a file being read or written meanwhile: a little later, for half a minute at most
+                if ((PodioTools.Reading || PodioWriter.Writing) && now < until)
+                {
+                    at = now + 0.5;
+                    return;
+                }
+                EditorApplication.update -= once;
+                if (Running || PodioTools.Reading || PodioWriter.Writing) return; // another run took over meanwhile: its files are not this row's
+                Physics.CandidateSummary summary = KeepCandidates(row, plan, generation, out string problem);
+                if (Status == ran && !LastFailed)
+                {
+                    if (summary != null)
+                    {
+                        Physics.VerdictLayout layout = Physics.Verdict.Layout;
+                        int agrees = Physics.EventNames.Agreement(summary.Own?.Class, Physics.EventNames.TrueClassesOf(row, Physics.Truth.Code, layout));
+                        Status = ran + " " + summary.Line(agrees) + ".";
+                    }
+                    else if (problem != null) StatusMore = (!string.IsNullOrEmpty(StatusMore) ? StatusMore + "\n\n" : string.Empty) + problem;
+                }
+                RootViewWindow.RepaintAll(); // the row's verdict, whatever the status says
+            };
+            EditorApplication.update += once;
+        }
+
+        /// <summary>
+        /// What each step of a fired event's run that makes a reading of its own (<see cref="MakesItsOwnReading"/>: a classifier's
+        /// segmentation beside the reconstruction a run reads) wrote of the event's frame, kept on the event's row: a summary of the
+        /// frame's candidates (<see cref="Physics.CandidateSummary"/>), the row's own among them, under a collection of its own
+        /// (<see cref="Physics.CandidateSummary.Collection"/>), so that it is saved with the row. Only a file written after the
+        /// event's generation (<paramref name="generation"/>), by this run: never a file an earlier run left. The frame's
+        /// candidates are read at most (a fired event's run makes one frame), through the bridge, at once. The summary kept;
+        /// null, and why in <paramref name="problem"/> when a file could not be read, when none was.
+        /// </summary>
+        internal static Physics.CandidateSummary KeepCandidates(Physics.Event row, Pipeline plan, string generation, out string problem)
+        {
+            problem = null;
+            Physics.VerdictLayout layout = Physics.Verdict.Layout;
+            if (row == null || plan == null || layout == null || string.IsNullOrEmpty(layout.ClassCollection) || !Listed(row)) return null;
+            foreach (PlannedStep step in plan.Running)
+            {
+                if (!MakesItsOwnReading(step)) continue;
+                string file = step.Writes.TryGetValue(step.Step.Writes.First, out string path) && !string.IsNullOrEmpty(path) ? path : plan.Value(step.Step.Writes.First);
+                file = ExperimentScene.Absolute(file);
+                if (string.IsNullOrEmpty(file) || !File.Exists(file)) continue;
+                if (!string.IsNullOrEmpty(generation) && File.Exists(generation) && File.GetLastWriteTimeUtc(file) <= File.GetLastWriteTimeUtc(generation)) continue;
+                int most = layout.CandidatesPerFrame > 0 ? layout.CandidatesPerFrame : MostCandidates;
+                List<Physics.Event> read = PodioTools.ReadEntries(file, 0, most, out string unread);
+                Physics.CandidateSummary summary = Physics.CandidateSummary.Of(read, layout);
+                if (summary == null)
+                {
+                    problem = read == null ? unread : $"{Path.GetFileName(file)} holds no candidate {step.Step.Title} classified.";
+                    continue;
+                }
+                row.PutValues(Physics.CandidateSummary.Collection, summary.Columns());
+                EventsWindow.ForgetNames();
+                return summary;
+            }
+            return null;
+        }
+
+        // Whether an event is still one of those kept.
+        private static bool Listed(Physics.Event one)
+        {
+            foreach (Physics.Event listed in Physics.EventPlayer.Events)
+                if (ReferenceEquals(listed, one)) return true;
+            return false;
+        }
+
+        // The step of a fired event's run that makes a reading of its own, whose file holds the event's frame; null when none does.
+        private static PlannedStep CandidatesStep(EventDisplay display, Physics.Event row)
+        {
+            if (display == null || display.Steps == null || row == null) return null;
+            foreach (PlannedStep step in FiredPlan(display, row).Steps)
+                if (MakesItsOwnReading(step)) return step;
+            return null;
+        }
+
+        /// <summary>Why the frame a fired event's classifier wrote cannot be read (<see cref="ReadCandidates"/>), in a line; null when it can.</summary>
+        public static string CannotReadCandidates(EventDisplay display, Physics.Event row)
+        {
+            PlannedStep step = CandidatesStep(display, row);
+            return step == null ? "No step of this experiment's makes a reading of its own of a fired event." : CannotReadStepFile(display, step);
+        }
+
+        /// <summary>
+        /// Reads the file a fired event's classifier wrote of its frame (that step's Read, <see cref="ReadStepFile"/>): the frame's
+        /// candidates, in the list of events read, where the classifier's own colours show which collision it put each hit in.
+        /// False (and <see cref="Status"/> says why) if it cannot.
+        /// </summary>
+        public static bool ReadCandidates(EventDisplay display, Physics.Event row)
+        {
+            PlannedStep step = CandidatesStep(display, row);
+            return step != null ? ReadStepFile(display, step) : Fail(CannotReadCandidates(display, row));
+        }
+
+        /// <summary>The program of a display's step that writes the reconstruction a run reads ({output}), else its title; null when no step writes it.</summary>
+        internal static string ReconstructedBy(EventDisplay display)
+        {
+            if (display == null || display.Steps == null) return null;
+            foreach (PipelineStep step in display.Steps)
+                if (step != null && step.Makes == Physics.Stage.Reconstruction && string.Equals(step.Writes.First, "output", StringComparison.OrdinalIgnoreCase))
+                    return step.Program ?? step.Title;
+            return null;
+        }
 
         // ---- one step, or the steps from one on ---------------------------------------------------------
 
@@ -804,7 +960,7 @@ namespace RootView.EditorTools
 
         /// <summary>
         /// Whether a step run here has a Read of its own: it makes a reconstruction into a file of its own, which a run does
-        /// not read (a run reads {output}): the GNN's segmentation beside EICrecon's reconstruction, say.
+        /// not read (a run reads {output}): a classifier's segmentation beside the reconstruction, say.
         /// </summary>
         public static bool MakesItsOwnReading(PlannedStep step) =>
             step != null && step.Step.Place == StepPlace.Here && step.Step.Makes == Physics.Stage.Reconstruction

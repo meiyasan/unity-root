@@ -64,14 +64,20 @@ namespace RootView.Rendering
         /// <summary>The simulated hits and the particles missed, of the collections drawn, that the rest of the filter leaves out (as <see cref="LeftOut"/>).</summary>
         public int MissedLeftOut { get; private set; }
 
-        // The counts kept for the event last asked about: its judgement, its segmentation, which of its collections were on,
-        // and the rest of the filter as it was.
-        private static Event keptFor;
-        private static RecoQuality keptQuality;
-        private static Verdict keptVerdict;
-        private static bool[] keptOn;
-        private static string keptRest;
-        private static LegendCounts kept;
+        // The counts kept for each event, as last asked about (going back to one just seen counts nothing again), with what
+        // they were counted with: its judgement, its segmentation, which of its collections were on, and the rest of the
+        // filter as it was.
+        private sealed class Kept
+        {
+            public RecoQuality Quality;
+            public Verdict Verdict;
+            public bool[] On;
+            public string Rest;
+            public LegendCounts Counts;
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, Kept> kept = new System.Runtime.CompilerServices.ConditionalWeakTable<Event, Kept>();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, Kept>.CreateValueCallback NewKept = e => new Kept();
 
         /// <summary>
         /// The counts of an event under a filter (null: the one in use): worked out again only when the event, its judgement,
@@ -87,14 +93,18 @@ namespace RootView.Rendering
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
             bool[] on = CollectionsOn(e, filter);
             string rest = Rest(e, filter);
-            if (kept != null && ReferenceEquals(keptFor, e) && ReferenceEquals(keptQuality, quality) && ReferenceEquals(keptVerdict, verdict) && Same(keptOn, on) && keptRest == rest) return kept;
-            kept = Count(e, filter, quality, verdict);
-            keptFor = e;
-            keptQuality = quality;
-            keptVerdict = verdict;
-            keptOn = on;
-            keptRest = rest;
-            return kept;
+            Kept one = kept.GetValue(e, NewKept);
+            lock (one)
+            {
+                if (one.Counts != null && ReferenceEquals(one.Quality, quality) && ReferenceEquals(one.Verdict, verdict) && Same(one.On, on) && one.Rest == rest) return one.Counts;
+                LegendCounts counts = Count(e, filter, quality, verdict);
+                one.Quality = quality;
+                one.Verdict = verdict;
+                one.On = on;
+                one.Rest = rest;
+                one.Counts = counts;
+                return counts;
+            }
         }
 
         /// <summary>The counts worked out afresh, of what <paramref name="quality"/> judged of an event, the hits <paramref name="verdict"/> segmented apart (null: none).</summary>
