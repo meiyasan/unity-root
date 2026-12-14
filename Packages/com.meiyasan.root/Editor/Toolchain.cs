@@ -378,12 +378,30 @@ namespace RootView.EditorTools
         }
         private static Tool environmentSetFor;
 
-        // Where the bridge for a ROOT lives; null without one found, or without its version.
-        private static string BridgePathFor(Tool root) =>
-            root == null || !root.Found || string.IsNullOrEmpty(root.Version) ? null
-            : System.IO.Path.Combine(VarDirectory, "install", "root-" + root.Version, "bin", "root-bridge");
+        // Where the bridge for a ROOT lives; null without one found, or without its version. Made once for the ROOT found
+        // and its version (asked at each pass of a window, the path was made anew each time).
+        private static string BridgePathFor(Tool root)
+        {
+            if (root == null || !root.Found || string.IsNullOrEmpty(root.Version)) return null;
+            Tuple<Tool, string, string> kept = bridgePathKept;
+            if (kept != null && ReferenceEquals(root, kept.Item1) && root.Version == kept.Item2) return kept.Item3;
+            string path = System.IO.Path.Combine(VarDirectory, "install", "root-" + root.Version, "bin", "root-bridge");
+            bridgePathKept = Tuple.Create(root, root.Version, path);
+            return path;
+        }
 
-        public static bool BridgeIsBuilt => BridgePath != null && File.Exists(BridgePath);
+        // the ROOT the path was made for, its version, and the path: given as one, whichever thread asks
+        private static Tuple<Tool, string, string> bridgePathKept;
+
+        /// <summary>
+        /// Whether the bridge for the discovered ROOT is built: its file looked at again every two seconds at most
+        /// (<see cref="BridgeLookSeconds"/>; the windows ask at each of their passes), and at once after a build or once the
+        /// bridge was forgotten (<see cref="AskBridgeAgain"/>, ROOT looked for again).
+        /// </summary>
+        public static bool BridgeIsBuilt => BridgePath is string path && FileLooks.Of(path, BridgeLookSeconds).IsFile;
+
+        /// <summary>How long what was seen of a bridge's file is kept, seconds: a bridge built in a terminal is seen within that.</summary>
+        public const double BridgeLookSeconds = 2.0;
 
         /// <summary>True when the bridge built is older than its sources in the package (the package was updated since): build again.</summary>
         public static bool BridgeIsStale => IsOlderThanSources(BridgePath, System.IO.Path.Combine(NativeSourceDirectory, "src"));
@@ -412,7 +430,9 @@ namespace RootView.EditorTools
         }
 
         private static Capabilities bridgeCapabilities;
+        // the bridge asked, and when its file had been written then
         private static string bridgeCapabilitiesFor;
+        private static long bridgeCapabilitiesWritten;
         private static int bridgeCapabilitiesAt = -1;
         // Moved by ForgetBridge alone: the memo of what the bridge can do asks again then. (A new file it sees by its
         // own key, where and when written: the watch counting that file too does not have it asked a second time.)
@@ -465,7 +485,11 @@ namespace RootView.EditorTools
             string seen = BridgeFileNow();
             if (seen == null) return false; // the tools not looked for yet, or the file could not be looked at: at the next look
             bool changed = bridgeSeen != null && seen != bridgeSeen;
-            if (changed) bridgeChanges++;
+            if (changed)
+            {
+                bridgeChanges++;
+                FileLooks.Forget(); // what was kept of the bridge's file is not what it is now
+            }
             bridgeSeen = seen;
             return changed;
         }
@@ -502,6 +526,7 @@ namespace RootView.EditorTools
             // (When it cannot be looked at, the next look notes it as it is then.)
             bridgeSeen = BridgeFileNow();
             bridgeLookedAt = double.NegativeInfinity;
+            FileLooks.Forget(); // the bridge's file is looked at again at the next ask
         }
 
         /// <summary>
@@ -515,11 +540,15 @@ namespace RootView.EditorTools
             get
             {
                 string path = BridgePath;
-                if (path == null || !File.Exists(path)) return null;
-                string asked = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
-                if (bridgeCapabilitiesFor == asked && bridgeCapabilitiesAt == bridgeForgotten) return bridgeCapabilities;
+                if (path == null) return null;
+                // the file as last seen (BridgeLookSeconds): asked at each pass of a window, it is not looked at each time
+                FileLooks.Look file = FileLooks.Of(path, BridgeLookSeconds);
+                if (!file.IsFile) return null;
+                long written = file.WrittenUtc.Ticks;
+                if (bridgeCapabilitiesFor == path && bridgeCapabilitiesWritten == written && bridgeCapabilitiesAt == bridgeForgotten) return bridgeCapabilities;
                 bridgeCapabilities = Capabilities.Query(path, out BridgeResult failure);
-                bridgeCapabilitiesFor = asked;
+                bridgeCapabilitiesFor = path;
+                bridgeCapabilitiesWritten = written;
                 bridgeCapabilitiesAt = bridgeForgotten;
                 if (bridgeCapabilities == null && failure != null)
                     Debug.LogWarning($"RootView: the bridge at {path} did not answer: {failure.Error}\n{failure.Stderr}\nAsked again after {Where.ReportToConsole} or {Where.BuildBridge}.");
@@ -971,9 +1000,10 @@ namespace RootView.EditorTools
         /// What runs an experiment's steps on this computer, as the user set it (Run in, Set up), from the user's
         /// settings: never null, both fields empty while nothing is set (the login shell runs each step's line itself).
         /// Kept per user and per experiment, never in a setup or a scene: a setup taken to another computer does not
-        /// carry this one's lines.
+        /// carry this one's lines. Read from the settings as kept (<see cref="ToolchainSettings.Shared"/>): each plan of the
+        /// steps asks, and a window works out plans at its passes.
         /// </summary>
-        public static ToolchainSettings.SavedRunner Runner(string experiment) => ToolchainSettings.Load().RunnerOf(experiment);
+        public static ToolchainSettings.SavedRunner Runner(string experiment) => ToolchainSettings.Shared.RunnerOf(experiment);
 
         /// <summary>Keeps what runs an experiment's steps on this computer, in the user's settings (written only when it changes); both empty: forgotten.</summary>
         public static void SetRunner(string experiment, string runIn, string setUp)
@@ -1343,6 +1373,21 @@ namespace RootView.EditorTools
         private static DateTime readAt;
         private static long readLength;
 
+        /// <summary>
+        /// The settings as the file has them, to read and never to change: the same object while the file stays as it is,
+        /// where <see cref="Load"/> gives settings of the caller's own, to change and save, read anew at each call. What a
+        /// window reads at each of its passes (the geometry files opened lately, what runs an experiment's steps) reads this:
+        /// a Load costs the file's dates and the parsing of its JSON (0.15 to 0.3 ms) each time. The file is looked at again
+        /// twice a second at most (<see cref="SharedLookSeconds"/>), and read again once it was written since (here or by
+        /// hand) or saved from here.
+        /// </summary>
+        public static ToolchainSettings Shared => shared.Value;
+
+        /// <summary>How long <see cref="Shared"/> goes without looking at the file, seconds: a change made by hand is seen within that.</summary>
+        public const double SharedLookSeconds = 0.5;
+
+        private static readonly KeptRead<ToolchainSettings> shared = new KeptRead<ToolchainSettings>(() => FilePath, _ => Load(), SharedLookSeconds);
+
         private static bool TryRead(string path, out ToolchainSettings read, out string problem)
         {
             read = null;
@@ -1422,7 +1467,185 @@ namespace RootView.EditorTools
             if (File.Exists(FilePath)) File.Replace(partial, FilePath, null);
             else File.Move(partial, FilePath);
             readText = null;
+            shared.Forget(); // what is read of them is this, from the next ask on (a save within the file's clock tick too)
             if (!File.Exists(FilePath)) SettingsFileWatch.Note("SAVE ENDED WITHOUT THE FILE");
+        }
+    }
+
+    /// <summary>
+    /// What is known of a file or a folder (whether it is there, which it is, when it was last written), looked at again only
+    /// after a moment: a window asks the same of the same paths at each of its passes (several a second, and a dozen paths
+    /// each: the bridges, a step's files and log), and each look is a call to the file system. What it finds moves
+    /// <see cref="Changes"/> when it is not what was found before. <see cref="Forget()"/> has everything looked at again at
+    /// the next ask: once something here wrote what was asked of (a bridge built, a run of steps ended).
+    /// </summary>
+    public static class FileLooks
+    {
+        /// <summary>What a look found.</summary>
+        public readonly struct Look : IEquatable<Look>
+        {
+            public Look(bool isFile, bool isFolder, DateTime writtenUtc)
+            {
+                IsFile = isFile;
+                IsFolder = isFolder;
+                WrittenUtc = writtenUtc;
+            }
+
+            /// <summary>A file is there.</summary>
+            public bool IsFile { get; }
+            /// <summary>A folder is there.</summary>
+            public bool IsFolder { get; }
+            /// <summary>A file or a folder is there.</summary>
+            public bool There => IsFile || IsFolder;
+            /// <summary>When it was last written, UTC; default when nothing is there.</summary>
+            public DateTime WrittenUtc { get; }
+            /// <summary>When it was last written, the computer's time; default when nothing is there.</summary>
+            public DateTime Written => There ? WrittenUtc.ToLocalTime() : default;
+
+            public bool Equals(Look other) => IsFile == other.IsFile && IsFolder == other.IsFolder && WrittenUtc == other.WrittenUtc;
+            public override bool Equals(object other) => other is Look look && Equals(look);
+            public override int GetHashCode() => (IsFile ? 1 : 0) | (IsFolder ? 2 : 0) | (WrittenUtc.GetHashCode() << 2);
+        }
+
+        /// <summary>How long a look is kept by default, seconds: a file put in place by hand is seen within that.</summary>
+        public const double Seconds = 1.5;
+
+        // What each path was found to be, and when it was looked at (Stopwatch ticks). More than this many paths: all forgotten.
+        private static readonly Dictionary<string, (Look Found, long At)> looks = new Dictionary<string, (Look, long)>(StringComparer.Ordinal);
+        private const int MostKept = 512;
+
+        /// <summary>
+        /// A number that moves whenever a look finds a path otherwise than the look before it (come, gone, written again): for
+        /// what is worked out of those files (a plan of the steps) to be worked out again. A first look moves nothing.
+        /// </summary>
+        public static long Changes { get; private set; }
+
+        /// <summary>What is at <paramref name="path"/>, as looked at within the last <paramref name="seconds"/> (0: now).</summary>
+        public static Look Of(string path, double seconds = Seconds)
+        {
+            if (string.IsNullOrEmpty(path)) return default;
+            long now = Stopwatch.GetTimestamp();
+            lock (looks)
+            {
+                bool known = looks.TryGetValue(path, out var kept);
+                if (known && now - kept.At < seconds * Stopwatch.Frequency) return kept.Found;
+                Look found = LookAt(path);
+                if (known && !kept.Found.Equals(found)) Changes++;
+                if (!known && looks.Count >= MostKept) looks.Clear();
+                looks[path] = (found, now);
+                return found;
+            }
+        }
+
+        /// <summary>Everything is looked at again at its next ask.</summary>
+        public static void Forget()
+        {
+            lock (looks)
+            {
+                // kept, but as looked at long ago: a change is still counted against what was found
+                var paths = new List<string>(looks.Keys);
+                foreach (string path in paths) looks[path] = (looks[path].Found, long.MinValue / 2);
+            }
+        }
+
+        /// <summary>One path is looked at again at its next ask.</summary>
+        public static void Forget(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (looks)
+                if (looks.TryGetValue(path, out var kept)) looks[path] = (kept.Found, long.MinValue / 2);
+        }
+
+        private static Look LookAt(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) return new Look(true, false, File.GetLastWriteTimeUtc(path));
+                if (Directory.Exists(path)) return new Look(false, true, Directory.GetLastWriteTimeUtc(path));
+            }
+            catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException || failure is ArgumentException || failure is NotSupportedException)
+            {
+            }
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// What is read of a file, kept while the file stays as it is: the same object given at each ask, until the file is
+    /// written again (its date or its length moves), comes or goes, or <see cref="Forget"/> is called (a save from here, whose
+    /// date may fall within the clock tick of the one before). The file is looked at again after <c>seconds</c> at most, not at
+    /// each ask. What is given is shared: to be read, never changed.
+    /// </summary>
+    public sealed class KeptRead<T> where T : class
+    {
+        private readonly Func<string> pathOf;
+        private readonly Func<string, T> read;
+        private readonly long ticks;
+        private readonly object guard = new object();
+        private T kept;
+        private string keptPath;
+        private bool keptThere;
+        private DateTime keptAt;
+        private long keptLength;
+        private long lookedAt;
+
+        /// <summary>
+        /// Reads with <paramref name="read"/> the file at <paramref name="pathOf"/> (asked at each look), given the path; the
+        /// file looked at again after <paramref name="seconds"/> (0: at each ask).
+        /// </summary>
+        public KeptRead(Func<string> pathOf, Func<string, T> read, double seconds)
+        {
+            this.pathOf = pathOf ?? throw new ArgumentNullException(nameof(pathOf));
+            this.read = read ?? throw new ArgumentNullException(nameof(read));
+            ticks = (long)(Math.Max(0, seconds) * Stopwatch.Frequency);
+        }
+
+        /// <summary>How many times the file was read (each a new object given).</summary>
+        public int Reads { get; private set; }
+
+        /// <summary>What was read of the file as it stands.</summary>
+        public T Value
+        {
+            get
+            {
+                lock (guard)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if (kept != null && ticks > 0 && now - lookedAt < ticks) return kept;
+                    lookedAt = now;
+                    string path = pathOf();
+                    bool there = false;
+                    DateTime at = default;
+                    long length = 0;
+                    try
+                    {
+                        var info = new FileInfo(path);
+                        there = info.Exists;
+                        if (there)
+                        {
+                            at = info.LastWriteTimeUtc;
+                            length = info.Length;
+                        }
+                    }
+                    catch (Exception failure) when (failure is IOException || failure is UnauthorizedAccessException || failure is ArgumentException || failure is NotSupportedException)
+                    {
+                    }
+                    if (kept != null && path == keptPath && there == keptThere && at == keptAt && length == keptLength) return kept;
+                    kept = read(path);
+                    Reads++;
+                    keptPath = path;
+                    keptThere = there;
+                    keptAt = at;
+                    keptLength = length;
+                    return kept;
+                }
+            }
+        }
+
+        /// <summary>Read again at the next ask, whatever the file's date.</summary>
+        public void Forget()
+        {
+            lock (guard) kept = null;
         }
     }
 }

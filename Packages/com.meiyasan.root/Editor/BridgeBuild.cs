@@ -28,6 +28,9 @@ namespace RootView.EditorTools
         /// <summary>What is being built ("the bridge to ROOT"), while one is.</summary>
         public static string What { get; private set; }
 
+        /// <summary>How many builds in the background have ended (this session of scripts): what is drawn of the bridges then changes.</summary>
+        public static int Ended { get; private set; }
+
         static BridgeBuild()
         {
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
@@ -120,6 +123,8 @@ namespace RootView.EditorTools
             done = null;
             if (progress >= 0 && Progress.Exists(progress)) Progress.Finish(progress, ok ? Progress.Status.Succeeded : Progress.Status.Failed);
             progress = -1;
+            Ended++;
+            FileLooks.Forget(); // the bridge's file as the build left it, not as it was seen before
             then?.Invoke(ok, log);
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }

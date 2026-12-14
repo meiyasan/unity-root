@@ -647,11 +647,33 @@ namespace RootView.Rendering
         // ---- the experiment's pipeline -------------------------------------------------------------
 
         /// <summary>
-        /// The experiment's pipeline, in order, made anew from its settings: each step's program and line, the files it
-        /// reads and writes, when it is on and where it runs (<see cref="PipelineStep"/>). Null: one step, Reconstruct,
-        /// whose line is <see cref="Command"/> (a display of before).
+        /// The experiment's pipeline, in order, made from its settings: each step's program and line, the files it reads and
+        /// writes, when it is on and where it runs (<see cref="PipelineStep"/>). Null: one step, Reconstruct, whose line is
+        /// <see cref="Command"/> (a display of before). Asked for many times each time a window is drawn: a display may give the
+        /// same steps again while the settings they are made of stay as they are (<see cref="KeptSteps{TFrom}"/>), so what is
+        /// given is read, never changed.
         /// </summary>
         public virtual IReadOnlyList<PipelineStep> Steps => null;
+
+        // The steps KeptSteps made last, and what they were made of.
+        [NonSerialized] private IReadOnlyList<PipelineStep> keptSteps;
+        [NonSerialized] private object keptStepsFrom;
+
+        /// <summary>
+        /// The steps <paramref name="make"/> makes of <paramref name="from"/>, made once and given again while
+        /// <paramref name="from"/> stays equal: what a display's <see cref="Steps"/> returns, so that drawing a window, which
+        /// asks for them many times a pass, does not make them anew each time. <paramref name="from"/> holds everything the steps
+        /// are made of (the settings they read: a tuple of them, say), compared at each call; the steps given are the same
+        /// objects each time, to be read, never changed. A <paramref name="make"/> that takes nothing from outside its argument
+        /// (a static method's lambda) is made once by the compiler: nothing is allocated while the steps are kept.
+        /// </summary>
+        protected IReadOnlyList<PipelineStep> KeptSteps<TFrom>(TFrom from, Func<TFrom, IReadOnlyList<PipelineStep>> make) where TFrom : IEquatable<TFrom>
+        {
+            if (keptSteps != null && keptStepsFrom is TFrom kept && kept.Equals(from)) return keptSteps;
+            keptSteps = make(from);
+            keptStepsFrom = from;
+            return keptSteps;
+        }
 
         /// <summary>Lines the experiment suggests to run its steps in; offered in Run in's menu, never put in unless picked.</summary>
         public virtual IEnumerable<RunnerSuggestion> SuggestedRunners => Array.Empty<RunnerSuggestion>();
@@ -889,14 +911,31 @@ namespace RootView.Rendering
 
         [NonSerialized] private Pipeline plan;
         [NonSerialized] private string planKey;
-        [NonSerialized] private long plannedAt;
+        [NonSerialized] private long plannedAt, plannedStamp;
         [NonSerialized] private bool planning;
 
         /// <summary>
-        /// The pipeline of a run (null: the event file's), worked out by <see cref="Pipeline.Plan"/>. The event file's is kept a
-        /// second while the display's settings stay as they are; a step kept or reset, OnValidate and <see cref="ForgetPlan"/>
-        /// forget it. Records are read when a step's state is asked for, never here. What the plan reads of the display (its
-        /// steps, files, settings and command) must not ask for the plan itself: that is said, not followed round.
+        /// What moves the event file's plan kept by <see cref="PlanFor"/> to be worked out again, beside the display's own
+        /// settings: a number the editor moves as a run of steps starts, goes on to its next step or ends, each of which writes a
+        /// step's record (which a plan reads once), and as a file its windows look at is found otherwise than before (which
+        /// the plan reads too: a file there or not). Null: the settings, <see cref="ForgetPlan"/>, OnValidate and the plan's
+        /// age (<see cref="PlanKeptSeconds"/>) alone. Asked at each <see cref="PlanFor"/>: a few fields read, nothing more.
+        /// </summary>
+        public static Func<long> PlansStamp;
+
+        /// <summary>
+        /// How long the event file's plan is kept at most while nothing else has it worked out again, seconds: a file put in
+        /// place outside any run (copied there by hand, written by a script elsewhere) that no window looks at is seen within
+        /// that. (Worked out again every second, a plan cost some 1.2 ms and 0.5 MB a second for each display drawn.)
+        /// </summary>
+        public const double PlanKeptSeconds = 10;
+
+        /// <summary>
+        /// The pipeline of a run (null: the event file's), worked out by <see cref="Pipeline.Plan"/>. The event file's is kept
+        /// while the display's settings stay as they are and no run of steps moves on (<see cref="PlansStamp"/>), for
+        /// <see cref="PlanKeptSeconds"/> at most; a step kept or reset, OnValidate and <see cref="ForgetPlan"/> forget it.
+        /// Records are read when a step's state is asked for, never here. What the plan reads of the display (its steps, files,
+        /// settings and command) must not ask for the plan itself: that is said, not followed round.
         /// </summary>
         public Pipeline PlanFor(PipelineRun run = null)
         {
@@ -908,10 +947,12 @@ namespace RootView.Rendering
             {
                 if (run != null) return Pipeline.Plan(Declaration(), run);
                 string key = JsonUtility.ToJson(this) + "\n" + Events.ToString(CultureInfo.InvariantCulture);
+                long stamp = PlansStamp?.Invoke() ?? 0;
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
-                if (plan != null && key == planKey && now - plannedAt < System.Diagnostics.Stopwatch.Frequency) return plan;
+                if (plan != null && key == planKey && stamp == plannedStamp && now - plannedAt < PlanKeptSeconds * System.Diagnostics.Stopwatch.Frequency) return plan;
                 plan = Pipeline.Plan(Declaration());
                 planKey = key;
+                plannedStamp = stamp;
                 plannedAt = now;
                 return plan;
             }
@@ -1328,14 +1369,30 @@ namespace RootView.Rendering
         /// <summary>The files this display declares, in the order of its fields.</summary>
         public List<InputFile> Inputs()
         {
-            var found = new List<InputFile>();
-            foreach (FieldInfo field in GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-            {
-                if (field.FieldType != typeof(string)) continue;
-                var attribute = field.GetCustomAttribute<EventInputAttribute>();
-                if (attribute != null) found.Add(new InputFile(field, attribute, field.GetValue(this) as string));
-            }
+            (FieldInfo Field, EventInputAttribute Is)[] declared = InputFieldsOf(GetType());
+            var found = new List<InputFile>(declared.Length);
+            foreach ((FieldInfo field, EventInputAttribute attribute) in declared) found.Add(new InputFile(field, attribute, field.GetValue(this) as string));
             return found;
+        }
+
+        // The fields a display's type declares files with, and what each says: found once a type (Inputs is asked for several
+        // times each time a window is drawn, and looking through the fields and their attributes each time made garbage).
+        private static readonly Dictionary<Type, (FieldInfo Field, EventInputAttribute Is)[]> inputFields = new Dictionary<Type, (FieldInfo, EventInputAttribute)[]>();
+
+        private static (FieldInfo Field, EventInputAttribute Is)[] InputFieldsOf(Type type)
+        {
+            lock (inputFields)
+            {
+                if (inputFields.TryGetValue(type, out var found)) return found;
+                var all = new List<(FieldInfo, EventInputAttribute)>();
+                foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                {
+                    if (field.FieldType != typeof(string)) continue;
+                    var attribute = field.GetCustomAttribute<EventInputAttribute>();
+                    if (attribute != null) all.Add((field, attribute));
+                }
+                return inputFields[type] = all.ToArray();
+            }
         }
 
         /// <summary>

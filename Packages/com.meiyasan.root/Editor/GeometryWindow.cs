@@ -110,7 +110,8 @@ namespace RootView.EditorTools
             string current = shown != null ? shown.Bundle.Source : null;
             if (shown != null && visLevel < 0) visLevel = shown.VisLevel;
             if (pickProblem != null && pickProblemShown != current) pickProblem = null;
-            ToolchainSettings settings = ToolchainSettings.Load();
+            // read, not changed: the settings as kept (parsing the file at each pass of the window cost 0.15 to 0.3 ms)
+            ToolchainSettings settings = ToolchainSettings.Shared;
             var paths = new List<string>();
             if (!string.IsNullOrEmpty(current)) paths.Add(current);
             foreach (string recent in settings.RecentGeometry)

@@ -34,6 +34,33 @@ namespace RootView.EditorTools
 
         // ---- the plans ---------------------------------------------------------------------------------
 
+        // The event file's plan is kept while the display's settings stay as they are (EventDisplay.PlanFor), and worked out
+        // again as soon as a run of steps starts, goes on to its next step or ends (each writes a step's record, which the
+        // plan reads), a reconstruction is asked for, or a file the windows look at is found otherwise than before (come,
+        // gone, written again: FileLooks) — not every second, which cost a plan (1.2 ms, 0.5 MB) a second for each display.
+        [InitializeOnLoadMethod]
+        private static void PlanWithTheRuns()
+        {
+            if (AssetDatabase.IsAssetImportWorkerProcess()) return;
+            EventDisplay.PlansStamp = PlansStamp;
+        }
+
+        /// <summary>What has the event file's plan worked out again besides the display's settings (<see cref="EventDisplay.PlansStamp"/>).</summary>
+        internal static long PlansStamp()
+        {
+            PipelineRunner.Chain running = PipelineRunner.Current;
+            unchecked
+            {
+                long stamp = 17;
+                stamp = stamp * 31 + (running == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(running));
+                stamp = stamp * 31 + (running?.At ?? -1);
+                stamp = stamp * 31 + (PipelineRunner.Last == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(PipelineRunner.Last));
+                stamp = stamp * 31 + EventDisplayRun.Runs;
+                stamp = stamp * 31 + FileLooks.Changes;
+                return stamp;
+            }
+        }
+
         // The event file's plan of a display with steps; null for a display without (or, with why, when it cannot be made).
         private static Pipeline PlanOf(EventDisplay display, out string problem)
         {
@@ -879,7 +906,8 @@ namespace RootView.EditorTools
                     // how its last run went, and its log
                     StepRecord record = RecordOf(step);
                     string ran = state == StepState.Done && record?.Exit != null ? (said ?? string.Empty).TrimEnd('.') + " · exit " + record.Exit.Value : said;
-                    bool hasLog = !string.IsNullOrEmpty(step.LogFile) && File.Exists(step.LogFile);
+                    // looked at every second and a half at most (FileLooks): asked at each pass of the window
+                    bool hasLog = FileLooks.Of(step.LogFile).IsFile;
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         PanelStyle.StepMarkCell(MarkOf(step, state), ran, notRun);
@@ -935,13 +963,15 @@ namespace RootView.EditorTools
                     string name = "{" + file.Key + "}";
                     GUILayout.Label(new GUIContent(PanelStyle.Elided(name, PanelStyle.CodeName, 106f), name), PanelStyle.CodeName, GUILayout.Width(110f));
                     string path = file.Value ?? string.Empty;
-                    bool there = path.Length > 0 && (File.Exists(path) || Directory.Exists(path));
+                    // looked at every second and a half at most (FileLooks): each row asked at each pass of the window
+                    FileLooks.Look look = FileLooks.Of(path);
+                    bool there = look.There;
                     Color was = GUI.contentColor;
                     GUI.contentColor = PanelStyle.Grey;
                     PanelStyle.ElidedValue(new GUIContent(path.Length > 0 ? FromProject(plan, path) : "none", path), true);
                     GUI.contentColor = was;
-                    string at = !there ? (written ? "not yet" : path.Length > 0 ? "not there" : "not set") : written ? When(File.GetLastWriteTime(path)) : "there";
-                    PanelStyle.Status(at, there || written ? PanelStyle.Grey : PanelStyle.Amber, there && written ? "Written " + File.GetLastWriteTime(path).ToString("d MMM yyyy HH:mm") : at, GUILayout.Width(64f));
+                    string at = !there ? (written ? "not yet" : path.Length > 0 ? "not there" : "not set") : written ? When(look.Written) : "there";
+                    PanelStyle.Status(at, there || written ? PanelStyle.Grey : PanelStyle.Amber, there && written ? "Written " + look.Written.ToString("d MMM yyyy HH:mm") : at, GUILayout.Width(64f));
                 }
             }
         }

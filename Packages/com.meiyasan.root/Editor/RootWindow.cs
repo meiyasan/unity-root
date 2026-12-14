@@ -49,6 +49,7 @@ namespace RootView.EditorTools
         [SerializeField] private int table;          // Particles & hits: the particles (0) or the hits (1)
         [SerializeField] private bool playingOpen;   // how events play, under the play row's ▾
         private SerializedObject serialized;         // the experiment's display, whose rows the Experiment section draws
+        private SerializedObject sceneSerialized;    // the experiment's scene (its events to read), kept as the display's is
 
         protected override string Title => "ROOT Viewer";
         protected override string Purpose => "The event shown and how it is drawn, the detector, and where events come from: read from a file, or fired and simulated here.";
@@ -742,14 +743,18 @@ namespace RootView.EditorTools
                 }
                 serialized.Update();
                 EventDisplayEditor.DrawFiles(display, serialized);
-                using (var so = new SerializedObject(scene))
+                // the scene's own row: one SerializedObject kept for it, not one made at each pass
+                if (sceneSerialized == null || sceneSerialized.targetObject != scene)
                 {
-                    SerializedProperty toRead = so.FindProperty(nameof(ExperimentScene.EventsToRead));
-                    if (toRead != null)
-                    {
-                        EditorGUILayout.PropertyField(toRead, new GUIContent("Events to read", "How many of the event file's entries Read file and Read result take."));
-                        so.ApplyModifiedProperties();
-                    }
+                    sceneSerialized?.Dispose();
+                    sceneSerialized = new SerializedObject(scene);
+                }
+                sceneSerialized.Update();
+                SerializedProperty toRead = sceneSerialized.FindProperty(nameof(ExperimentScene.EventsToRead));
+                if (toRead != null)
+                {
+                    EditorGUILayout.PropertyField(toRead, new GUIContent("Events to read", "How many of the event file's entries Read file and Read result take."));
+                    sceneSerialized.ApplyModifiedProperties();
                 }
                 serialized.ApplyModifiedProperties();
                 EventDisplayEditor.DrawMoves(display);

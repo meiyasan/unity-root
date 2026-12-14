@@ -72,7 +72,9 @@ namespace RootView.EditorTools
         private static string askedOf;
         private static bool hasGdml;
         private static JObject capabilities;
+        // the bridge asked (null: none, or to ask again), and when its file had been written then
         private static string capabilitiesFor;
+        private static long capabilitiesWritten;
 
         public static Tool Geant4 => Toolchain.Get("geant4");
 
@@ -97,11 +99,23 @@ namespace RootView.EditorTools
             {
                 Tool tool = Geant4;
                 if (tool == null || !tool.Found || string.IsNullOrEmpty(tool.Version)) return null;
-                return Path.Combine(Toolchain.VarDirectory, "install", "geant4-" + tool.Version, "bin", "g4-bridge");
+                // made once for the Geant4 found and its version: asked at each pass of a window
+                Tuple<Tool, string, string> kept = bridgePathKept;
+                if (kept != null && ReferenceEquals(tool, kept.Item1) && tool.Version == kept.Item2) return kept.Item3;
+                string path = Path.Combine(Toolchain.VarDirectory, "install", "geant4-" + tool.Version, "bin", "g4-bridge");
+                bridgePathKept = Tuple.Create(tool, tool.Version, path);
+                return path;
             }
         }
 
-        public static bool BridgeIsBuilt => BridgePath != null && File.Exists(BridgePath);
+        // the Geant4 the path was made for, its version, and the path: given as one, whichever thread asks
+        private static Tuple<Tool, string, string> bridgePathKept;
+
+        /// <summary>
+        /// Whether the bridge for the discovered Geant4 is built: its file looked at again every two seconds at most
+        /// (<see cref="Toolchain.BridgeLookSeconds"/>; the windows ask at each of their passes), and at once after a build.
+        /// </summary>
+        public static bool BridgeIsBuilt => BridgePath is string path && FileLooks.Of(path, Toolchain.BridgeLookSeconds).IsFile;
 
         /// <summary>What the built bridge says of itself (its Geant4, the physics lists it offers), or null.</summary>
         public static JObject Capabilities
@@ -109,13 +123,17 @@ namespace RootView.EditorTools
             get
             {
                 string path = BridgePath;
-                if (path == null || !File.Exists(path)) return null;
+                if (path == null) return null;
+                // the file as last seen (two seconds at most): asked several times at each pass of a window
+                FileLooks.Look file = FileLooks.Of(path, Toolchain.BridgeLookSeconds);
+                if (!file.IsFile) return null;
                 // Asked once of each build of the bridge, and the answer kept — also when it is none: a bridge
                 // that does not run was started again at every drawing of the window, each a wait.
-                string asked = path + "@" + File.GetLastWriteTimeUtc(path).Ticks;
-                if (capabilitiesFor == asked) return capabilities;
+                long written = file.WrittenUtc.Ticks;
+                if (capabilitiesFor == path && capabilitiesWritten == written) return capabilities;
                 BridgeResult result = BridgeClient.Run(path, new[] { "capabilities" }, 20_000);
-                capabilitiesFor = asked;
+                capabilitiesFor = path;
+                capabilitiesWritten = written;
                 capabilities = result.Ok ? result.Json : null;
                 return capabilities;
             }
@@ -178,6 +196,7 @@ namespace RootView.EditorTools
             (bool ok, string log) = BridgeBuild.Run(start);
             succeeded = ok;
             capabilitiesFor = null;
+            FileLooks.Forget(BridgePath); // the bridge's file as the build left it
             return log;
         }
 

@@ -110,10 +110,22 @@ namespace EIC
         /// <summary>
         /// The EIC's chain, as the settings make it (<see cref="StepsOf"/>): Simulate (npsim), Merge (timeframe_builder),
         /// Reconstruct (EICrecon), then Segment (EICrecon's GNN event builder, with the GNN model chosen). Merge and
-        /// Reconstruct joined are the EIC's command of before, word for word.
+        /// Reconstruct joined are the EIC's command of before, word for word. Made once and given again while what they are
+        /// made of stays as it is (<see cref="StepsMadeOf"/>): a window drawn asks for them a dozen times a pass, and each
+        /// making was some 100 KB of garbage.
         /// </summary>
         public override IReadOnlyList<PipelineStep> Steps =>
-            StepsOf(DetectorConfig, !string.IsNullOrWhiteSpace(SimulationOptions), !string.IsNullOrWhiteSpace(Parameters));
+            KeptSteps(StepsMadeOf, from => StepsOf(from.DetectorConfig, from.SimulationOptions, from.Parameters));
+
+        /// <summary>
+        /// What <see cref="StepsOf"/> makes the steps of, as the settings stand: the detector configuration as written, whether
+        /// npsim's options and EICrecon's parameters of the user's are there. Everything else StepsOf reads is the EIC's own
+        /// and never changes (the calorimeters kept, the collections Segment writes, the model's guard), and the values of the
+        /// files and settings go into the lines as {placeholders}, filled in by the plan: the steps stay the same while this
+        /// does.
+        /// </summary>
+        public (string DetectorConfig, bool SimulationOptions, bool Parameters) StepsMadeOf =>
+            (DetectorConfig, !string.IsNullOrWhiteSpace(SimulationOptions), !string.IsNullOrWhiteSpace(Parameters));
 
         /// <summary>
         /// The EIC's chain as the settings make it, made anew at each call: with a detector configuration (empty: the one

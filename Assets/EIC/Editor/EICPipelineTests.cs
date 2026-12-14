@@ -435,6 +435,79 @@ namespace EIC.Tests
         }
 
         [Test]
+        public void TheStepsAreMadeOnceWhileWhatTheyAreMadeOfStays()
+        {
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                IReadOnlyList<PipelineStep> made = display.Steps;
+                Assert.That(display.Steps, Is.SameAs(made), "asked again: the same steps, not made anew");
+                Assert.That(made.Select(Said), Is.EqualTo(EICEventDisplay.StepsOf(string.Empty, false, false).Select(Said)), "the steps StepsOf makes of the settings");
+
+                // what the steps are not made of goes into their lines as placeholders: the same steps
+                display.NoiseFile = Noise;
+                display.NoiseEvents = 7;
+                display.Frame = 1000;
+                display.Seed = 3;
+                display.GNNModelFile = "model.onnx";
+                Assert.That(display.Steps, Is.SameAs(made));
+
+                // each thing they are made of: made again, as StepsOf makes them, and kept again
+                display.DetectorConfig = "epic_craterlake";
+                IReadOnlyList<PipelineStep> configured = display.Steps;
+                Assert.That(configured, Is.Not.SameAs(made));
+                Assert.That(configured.Select(Said), Is.EqualTo(EICEventDisplay.StepsOf("epic_craterlake", false, false).Select(Said)));
+                Assert.That(display.Steps, Is.SameAs(configured));
+                display.DetectorConfig = "epic_craterlake_10x100";
+                IReadOnlyList<PipelineStep> another = display.Steps;
+                Assert.That(another, Is.Not.SameAs(configured), "another configuration, as written");
+
+                display.SimulationOptions = "--random.seed 3";
+                IReadOnlyList<PipelineStep> withOptions = display.Steps;
+                Assert.That(withOptions, Is.Not.SameAs(another));
+                Assert.That(withOptions[0].Line, Does.Contain("{simulation_options}"));
+                display.SimulationOptions = "--random.seed 4";
+                Assert.That(display.Steps, Is.SameAs(withOptions), "other options of the user's: npsim's line is the same, {simulation_options}");
+
+                display.Parameters = "-Pdd4hep:print_level=1";
+                IReadOnlyList<PipelineStep> withParameters = display.Steps;
+                Assert.That(withParameters, Is.Not.SameAs(withOptions));
+                Assert.That(withParameters[2].Line, Does.Contain("{parameters}"));
+                display.Parameters = "  ";
+                Assert.That(display.Steps, Is.Not.SameAs(withParameters));
+                Assert.That(display.Steps[2].Line, Does.Not.Contain("{parameters}"), "blank: no parameters of the user's");
+                Assert.That(display.Steps.Select(Said), Is.EqualTo(EICEventDisplay.StepsOf("epic_craterlake_10x100", true, false).Select(Said)));
+
+                // what reads them leaves them as they were: the steps kept are shared by every reader
+                IReadOnlyList<PipelineStep> kept = display.Steps;
+                string[] before = kept.Select(Said).ToArray();
+                display.ForgetPlan();
+                Pipeline plan = display.PlanFor();
+                string output = display.ReconstructionOutput;
+                display.Missing();
+                display.Variables(output);
+                display.Reconstruction(output);
+                Assert.That(display.DefaultCommand, Is.Not.Empty);
+                Assert.That(display.FormerDefaultCommands.ToList(), Is.Not.Empty);
+                Assert.That(display.Simulator, Is.SameAs(kept[0]), "Simulate is the step that simulates");
+                display.ForgetStepsIfDefault();
+                Assert.That(display.Steps, Is.SameAs(kept));
+                Assert.That(kept.Select(Said), Is.EqualTo(before), "nothing that reads them changed them");
+                Assert.That(plan["reconstruct"].Step, Is.SameAs(kept[2]), "the plan reads the display's own steps");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
+        }
+
+        // Everything a step says of itself, in a line: what is compared to see that two are made alike, or that nothing changed one.
+        private static string Said(PipelineStep step) => string.Join(" | ", step.Id, step.Title, step.Program, step.Does, step.Line, step.LineHint,
+            string.Join(",", step.Reads), string.Join(",", step.Writes.Select(written => written.Key + "=" + written.Value + ":" + step.Writes.WhatOf(written.Key))),
+            string.Join(",", step.OnlyWith), step.OffWhy, string.Join(",", step.OffGives.Select(given => given.Key + "=" + given.Value)), step.CanSwitch, step.Place,
+            step.Elsewhere, step.InCommand, string.Join(",", step.FormerLines), step.TimeoutSeconds, step.Takes, step.Makes, step.Check?.Method.Name);
+
+        [Test]
         public void WhatTheDisplayGivesPlanIsWhatTheseTestsPlan()
         {
             EICEventDisplay display = Make(out GameObject holder);

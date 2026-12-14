@@ -802,7 +802,7 @@ namespace RootView.EditorTools
                 }
                 EditorGUILayout.EndVertical();
             }
-            if (FireRun.Running) RootViewWindow.RepaintAll();
+            // (While a Fire runs the windows are repainted ten times a second by RootViewRepaints: not from each pass.)
         }
 
         // The gun's Fire: as many events as asked, each of its particles spread about where it is aimed.

@@ -128,7 +128,7 @@ namespace RootView.EditorTools
             for (bool first = true; property.NextVisible(first); first = false)
             {
                 if (property.name == "m_Script" || property.name == EventDisplay.CommandField || property.name == EventDisplay.VariablesField || isInput.Contains(property.name)) continue;
-                EventSettingAttribute setting = FieldOf(display.GetType(), property.name)?.GetCustomAttribute<EventSettingAttribute>();
+                EventSettingAttribute setting = SettingOf(display.GetType(), property.name);
                 if (!string.IsNullOrEmpty(setting?.Placeholder)) continue;
                 string tip = property.tooltip;
                 bool used = true;
@@ -142,6 +142,18 @@ namespace RootView.EditorTools
                 using (new EditorGUI.DisabledScope(!used))
                     PanelStyle.FieldRow(new GUIContent(setting?.Label ?? property.displayName, tip), property);
             }
+        }
+
+        // What each field of a display's type says it is (null: nothing), found once a type and a field: the settings are
+        // drawn at each pass of the window, and looking through the type's fields and attributes each time made garbage.
+        private static readonly Dictionary<(System.Type, string), EventSettingAttribute> settingOf = new Dictionary<(System.Type, string), EventSettingAttribute>();
+
+        private static EventSettingAttribute SettingOf(System.Type type, string name)
+        {
+            if (settingOf.TryGetValue((type, name), out EventSettingAttribute known)) return known;
+            EventSettingAttribute found = FieldOf(type, name)?.GetCustomAttribute<EventSettingAttribute>();
+            settingOf[(type, name)] = found;
+            return found;
         }
 
         private static FieldInfo FieldOf(System.Type type, string name)
@@ -340,8 +352,9 @@ namespace RootView.EditorTools
             bool reconstructs = steps ? plan != null && plan.Cannot == null && plan.Running.Count > 0 : asked?.Line != null;
             // what Read file reads: for a display with steps, the file they read first, which a step may make
             string show = steps ? plan?.Value("input") ?? string.Empty : display.EventFile ?? string.Empty;
-            bool showThere = !steps || (show.Length > 0 && File.Exists(ExperimentScene.Absolute(show)));
-            bool made = File.Exists(output);
+            // looked at every second and a half at most (FileLooks): the moves are drawn at each pass of the window
+            bool showThere = !steps || (show.Length > 0 && FileLooks.Of(ExperimentScene.Absolute(show)).IsFile);
+            bool made = FileLooks.Of(output).IsFile;
             EditorGUILayout.Space(4);
             using (new EditorGUILayout.HorizontalScope())
             {
