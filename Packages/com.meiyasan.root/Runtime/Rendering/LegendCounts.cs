@@ -6,12 +6,13 @@ namespace RootView.Rendering
 {
     /// <summary>
     /// What the legend's colours of the reconstruction's judgement count (<see cref="RecoQuality"/>), hits and tracks
-    /// apart: the reconstructed hits and tracks of each judgement, the simulated hits and the particles missed. Only what
-    /// is drawn, as the layers ask the filter (<see cref="EventFilter.PassesHit"/>, <see cref="EventFilter.PassesTrack"/>,
-    /// <see cref="EventFilter.PassesParticle"/>): an item of a collection switched off, or of a step or a repeat left off at
-    /// first (<see cref="EventFilter.PassesCollection"/>), is not counted, nor one the rest of the filter leaves out (outside
-    /// its time window, of another collision than the one chosen, of a stage switched off, cut by what it asks of the
-    /// particles), which is counted apart (<see cref="LeftOut"/>). Hits as the judgement counts them, where the
+    /// apart: the reconstructed hits and tracks of each judgement, the simulated hits and the particles missed. As the
+    /// layers ask the filter (<see cref="EventFilter.PassesHit"/>, <see cref="EventFilter.PassesTrack"/>,
+    /// <see cref="EventFilter.PassesParticle"/>), without its switches of what is shown (<see cref="EventFilter.Counting"/>):
+    /// a category Off or Grey, or the segmentation's rejected hits hidden, leaves the counts as they are. An item of a
+    /// collection switched off, or of a step or a repeat left off at first (<see cref="EventFilter.PassesCollection"/>), is
+    /// not counted, nor one the rest of the filter leaves out (outside its time window, of another collision than the one
+    /// chosen, cut by what it asks of the particles), which is counted apart (<see cref="LeftOut"/>). Hits as the judgement counts them, where the
     /// reconstructed hits are held against simulated ones (<see cref="RecoQuality.HitsCompared"/>); tracks where the file
     /// links some to particles (<see cref="RecoQuality.TracksLinked"/>): a track a line is drawn for (two points of its own
     /// or more), counted once where several collections draw it (made of the same hits: a track's segments, its projections
@@ -47,7 +48,7 @@ namespace RootView.Rendering
         /// <summary>
         /// The reconstructed hits and tracks judged this well (<see cref="Reconstructed.Unknown"/>: not judged), of the
         /// collections drawn, that the rest of the filter leaves out of the drawing: outside its time window, of another
-        /// collision than the one chosen, of a stage switched off, or cut by what it asks of their particles. What a tooltip
+        /// collision than the one chosen, or cut by what it asks of their particles. What a tooltip
         /// says apart from the collections left out.
         /// </summary>
         public int LeftOut(Reconstructed quality) => (int)quality < leftOut.Length ? leftOut[(int)quality] : 0;
@@ -80,14 +81,15 @@ namespace RootView.Rendering
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Event, Kept>.CreateValueCallback NewKept = e => new Kept();
 
         /// <summary>
-        /// The counts of an event under a filter (null: the one in use): worked out again only when the event, its judgement,
-        /// its segmentation, the collections the filter lets through or the rest of what it asks are others (its stages,
-        /// charges and kinds, its cuts, the collision chosen, its time window).
+        /// The counts of an event under a filter (null: the one in use): worked out again only when the event's judgement,
+        /// its segmentation, the collections the filter lets through or the rest of what it asks are others (its charges
+        /// and kinds, its cuts, the collision chosen, its time window); not when a category or a colour is switched off
+        /// (<see cref="EventFilter.Counting"/>). Kept for each event.
         /// </summary>
         public static LegendCounts Of(Event e, EventFilter filter = null)
         {
             if (e == null) e = Event.Empty;
-            if (filter == null) filter = EventFilter.Current;
+            filter = (filter ?? EventFilter.Current).Counting();
             RecoQuality quality = RecoQuality.Of(e);
             Verdict verdict = Verdict.Of(e);
             if (verdict != null && !verdict.HasSegmentation) verdict = null;
@@ -112,7 +114,7 @@ namespace RootView.Rendering
         {
             var counts = new LegendCounts();
             if (e == null || quality == null) return counts;
-            if (filter == null) filter = EventFilter.Current;
+            filter = (filter ?? EventFilter.Current).Counting();
             // as the layers ask: while the filter leaves nothing of the event out, everything is drawn
             bool filtering = !filter.IsOpenFor(e);
             HitTable hitTable = e.Hits;
@@ -207,9 +209,10 @@ namespace RootView.Rendering
         }
 
         // What else of a filter the counts of an event depend on, beside the collections on (the layers' PassesHit,
-        // PassesTrack, PassesParticle): nothing while it leaves nothing of the event out; else its stages, charges and kinds,
-        // its cuts, the collision chosen for the event and its time window for it; the Filtering's switches, and the frame
-        // overlay's cursors (which copy of a hit its candidates share is drawn).
+        // PassesTrack, PassesParticle): nothing while it leaves nothing of the event out; else its charges and kinds, its
+        // cuts, the collision chosen for the event and its time window for it, and the frame overlay's cursors (which copy
+        // of a hit its candidates share is drawn). Asked of the filter as it counts (Counting): its stages all on, the
+        // segmentation's rejected hits shown.
         private static string Rest(Event e, EventFilter filter)
         {
             if (filter.IsOpenFor(e)) return string.Empty;

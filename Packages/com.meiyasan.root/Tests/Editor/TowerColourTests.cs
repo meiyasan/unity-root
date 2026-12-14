@@ -847,13 +847,19 @@ namespace RootView.Tests
                 Assert.AreEqual(0, past.MissedHits + past.MissedParticles);
                 Assert.AreEqual(q.Missed, past.MissedLeftOut);
 
-                // a stage switched off leaves its items out as the window does
+                // a category switched off hides what it holds, and leaves the counts as they are: the same as with every one on
                 filter.TimeWindow = false;
-                filter.Simulation = false;
-                LegendCounts reconstructedOnly = LegendCounts.Of(e, filter);
-                Assert.AreEqual(6, reconstructedOnly.Hits(Reconstructed.Good), "the reconstruction's hits all drawn");
-                Assert.AreEqual(0, reconstructedOnly.MissedHits + reconstructedOnly.MissedParticles, "nothing simulated drawn");
-                Assert.AreEqual(q.Missed, reconstructedOnly.MissedLeftOut);
+                foreach (Stage off in new[] { Stage.Simulation, Stage.Reconstruction, Stage.Generator })
+                {
+                    filter.Generator = off != Stage.Generator;
+                    filter.Simulation = off != Stage.Simulation;
+                    filter.Reconstruction = off != Stage.Reconstruction;
+                    LegendCounts without = LegendCounts.Of(e, filter);
+                    Assert.AreEqual(all.Hits(Reconstructed.Good), without.Hits(Reconstructed.Good), off + " off: the reconstruction's hits");
+                    Assert.AreEqual(all.Tracks(Reconstructed.Ambiguous), without.Tracks(Reconstructed.Ambiguous), off + " off: its tracks");
+                    Assert.AreEqual((all.MissedHits, all.MissedParticles, 0), (without.MissedHits, without.MissedParticles, without.MissedLeftOut), off + " off: what was missed");
+                    Assert.AreEqual(0, without.LeftOut(Reconstructed.Good), off + " off: nothing counted as left out");
+                }
             }
             finally
             {

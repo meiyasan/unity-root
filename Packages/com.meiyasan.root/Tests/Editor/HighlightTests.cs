@@ -727,7 +727,7 @@ namespace RootView.Tests
         }
 
         [Test]
-        public void TheCaptionsKeyAndTheLegendNameOnlyTheColoursDrawn()
+        public void TheCaptionsKeyNamesOnlyTheColoursDrawnTheLegendWhatTheEventHolds()
         {
             using (var shown = new Shown())
             {
@@ -753,7 +753,8 @@ namespace RootView.Tests
                 Assert.AreEqual(Said, OutreachDisplay.SegmentationLine(frame));
                 Assert.Contains(Said, OutreachDisplay.CaptionLines(display.Look, frame, EventQueue.Clock), "said in the caption");
 
-                // the legend's colours: the same, and the hits and towers not scored, grey (two hits and a tower)
+                // the legend's colours: each the event holds hits of, drawn or not (the third collision's too: what the legend
+                // counts stays whatever is drawn), and the hits not scored, grey (two tracker hits and a calorimeter's)
                 Type chip = typeof(EventsWindow).GetNestedType("Chip", BindingFlags.NonPublic);
                 List<string> Chips()
                 {
@@ -763,7 +764,7 @@ namespace RootView.Tests
                     foreach (object one in chips) texts.Add((string)chip.GetField("Text").GetValue(one));
                     return texts;
                 }
-                CollectionAssert.AreEqual(new[] { "collision 1 3", "collision 2 2", "rejected 2", "not scored 3" }, Chips());
+                CollectionAssert.AreEqual(new[] { "collision 1 3", "collision 2 2", "collision 3 1", "rejected 2", "not scored 3" }, Chips());
 
                 // right or wrong: what is drawn of the judgement; kept and dropped: the filtering
                 StageColours.Segmentation = SegmentationColouring.RightOrWrong;
@@ -775,10 +776,11 @@ namespace RootView.Tests
                 StringAssert.StartsWith("kept ", filtering[0]);
                 StringAssert.StartsWith("dropped ", filtering[1]);
 
-                // nothing said where the reconstruction is grey or its colours are off
+                // the caption says nothing where the reconstruction is grey or its colours are off; the legend says the same,
+                // grey: a category greyed or off leaves its counts as they are
                 StageColours.Highlight = Stage.Generator;
                 Assert.IsEmpty(OutreachDisplay.SegmentationKey(frame));
-                Assert.IsEmpty(Chips());
+                CollectionAssert.AreEqual(filtering, Chips(), "the reconstruction grey");
                 Assert.IsFalse(OutreachDisplay.CaptionLines(display.Look, frame, EventQueue.Clock).Exists(line => line.Contains("filtering:")));
                 StageColours.Highlight = Stage.Reconstruction;
                 StageColours.SegmentationOn = false;
@@ -786,6 +788,7 @@ namespace RootView.Tests
                 StageColours.SegmentationOn = true;
                 EventFilter.Current.Reconstruction = false;
                 Assert.AreEqual(string.Empty, OutreachDisplay.SegmentationLine(frame), "the reconstruction not shown");
+                CollectionAssert.AreEqual(filtering, Chips(), "the reconstruction off");
             }
         }
 
@@ -1254,10 +1257,8 @@ namespace RootView.Tests
                 for (int i = 0; i < simulated.Hits.Count; i++) Assert.IsTrue(f.PassesHit(simulated, i), "a simulated hit, of no segmentation");
                 CollectionAssert.AreEquivalent(new[] { -1, 1, 2, 3 }, TowersBySlot(towers).Keys, "the rejected hit's tower gone");
 
-                // the legend counted again: the rejected hits left out of what it counts
-                LegendCounts after = LegendCounts.Of(compared, f);
-                Assert.AreNotSame(before, after, "counted again");
-                Assert.AreEqual((counted - rejected, leftOut + rejected), ReconstructedCounted(after), "the rejected hits left out");
+                // the legend's counts as they were: a colour switched off hides what it holds, still counted
+                Assert.AreEqual((counted, leftOut), ReconstructedCounted(LegendCounts.Of(compared, f)), "the rejected hits hidden, counted still");
 
                 // kept with the filter
                 var again = JsonUtility.FromJson<EventFilter>(JsonUtility.ToJson(f));

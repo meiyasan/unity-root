@@ -706,45 +706,56 @@ namespace RootView.Rendering
         /// that something is drawn in (<see cref="StageColours.Drawn"/>), in order, with how many hits each holds: the
         /// collisions' (the first, the second, the third and later, what was rejected); right, shared, wrong (and not
         /// judged, where it is not drawn grey); or kept and dropped. Empty when none is drawn so: no segmentation, its
-        /// colours off, another stage highlighted, or nothing of it drawn.
+        /// colours off, another stage highlighted, or nothing of it drawn. <paramref name="whateverIsDrawn"/>: the legend's,
+        /// which counts the same whatever is switched off: the colours as every category On would draw them
+        /// (<see cref="StageColours.SegmentationCounted"/>), each where the event holds hits of it.
         /// </summary>
-        public static List<KeyColour> SegmentationKey(Physics.Event shown)
+        public static List<KeyColour> SegmentationKey(Physics.Event shown, bool whateverIsDrawn = false)
         {
             var key = new List<KeyColour>();
             if (shown == null || shown.IsEmpty) return key;
             EventFilter filter = EventFilter.Current;
-            if (!filter.Reconstruction) return key;
-            SegmentationColouring? colouring = StageColours.SegmentationOf(shown, StageColours.LitIn(shown, filter));
+            if (!whateverIsDrawn && !filter.Reconstruction) return key;
+            SegmentationColouring? colouring = whateverIsDrawn ? StageColours.SegmentationCounted(shown) : StageColours.SegmentationOf(shown, StageColours.LitIn(shown, filter));
             int[] held = SlotCounts(shown);
             if (colouring == null || held == null) return key;
             ColoursDrawn drawn = StageColours.Drawn(shown);
+            // named where something is drawn in it; for the legend, where the event holds hits of it
+            bool Named(int drawnIn, int holds) => whateverIsDrawn ? holds > 0 : drawnIn > 0;
             switch (colouring.Value)
             {
                 case SegmentationColouring.RightOrWrong:
                 {
                     SegmentationQuality s = SegmentationQuality.Of(shown);
                     if (s == null) break;
-                    if (drawn.Judged[(int)Segmented.Right] > 0) key.Add(new KeyColour("right", -1, StageColours.Good, s.Right));
-                    if (drawn.Judged[(int)Segmented.Shared] > 0) key.Add(new KeyColour("shared", -1, StageColours.Ambiguous, s.Shared));
-                    if (drawn.Judged[(int)Segmented.Wrong] > 0) key.Add(new KeyColour("wrong", -1, StageColours.Wrong, s.Wrong));
-                    if (drawn.Judged[(int)Segmented.Unknown] > 0) key.Add(new KeyColour("not judged", -1, StageColours.NotJudged, s.NotJudged + (s.NotScoredNotJudged ? s.NotScored : 0)));
+                    int notJudged = s.NotJudged + (s.NotScoredNotJudged ? s.NotScored : 0);
+                    if (Named(drawn.Judged[(int)Segmented.Right], s.Right)) key.Add(new KeyColour("right", -1, StageColours.Good, s.Right));
+                    if (Named(drawn.Judged[(int)Segmented.Shared], s.Shared)) key.Add(new KeyColour("shared", -1, StageColours.Ambiguous, s.Shared));
+                    if (Named(drawn.Judged[(int)Segmented.Wrong], s.Wrong)) key.Add(new KeyColour("wrong", -1, StageColours.Wrong, s.Wrong));
+                    if (Named(drawn.Judged[(int)Segmented.Unknown], notJudged)) key.Add(new KeyColour("not judged", -1, StageColours.NotJudged, notJudged));
                     break;
                 }
                 case SegmentationColouring.KeptOrDropped:
-                    if (drawn.Kept > 0) key.Add(new KeyColour("kept", -1, StageColours.Kept, held[1] + held[2] + held[3] + held[4]));
-                    if (drawn.Dropped > 0) key.Add(new KeyColour("dropped", -1, StageColours.Dropped, held[0]));
+                {
+                    int kept = held[1] + held[2] + held[3] + held[4];
+                    if (Named(drawn.Kept, kept)) key.Add(new KeyColour("kept", -1, StageColours.Kept, kept));
+                    if (Named(drawn.Dropped, held[0])) key.Add(new KeyColour("dropped", -1, StageColours.Dropped, held[0]));
                     break;
+                }
                 default:
                     for (int slot = 1; slot <= 3; slot++)
                     {
                         int hits = slot < 3 ? held[slot] : held[3] + held[4];
-                        if (hits > 0 && drawn.Collisions[slot] > 0) key.Add(new KeyColour(slot < 3 || held[4] == 0 ? slot.ToString() : "3+", slot, HitLayer.SlotColour(slot), hits));
+                        if (hits > 0 && Named(drawn.Collisions[slot], hits)) key.Add(new KeyColour(slot < 3 || held[4] == 0 ? slot.ToString() : "3+", slot, HitLayer.SlotColour(slot), hits));
                     }
-                    if (held[0] > 0 && drawn.Collisions[0] > 0) key.Add(new KeyColour("rejected", 0, HitLayer.SlotColour(0), held[0]));
+                    if (held[0] > 0 && Named(drawn.Collisions[0], held[0])) key.Add(new KeyColour("rejected", 0, HitLayer.SlotColour(0), held[0]));
                     break;
             }
             return key;
         }
+
+        /// <summary>How many of an event's reconstructed hits its segmentation did not score (in none of its collisions, nor rejected); 0 without a segmentation.</summary>
+        public static int NotScored(Physics.Event e) => SlotCounts(e)?[5] ?? 0;
 
         /// <summary>
         /// "The GNN's collisions: 1 · 2 · rejected": the colours of <see cref="SegmentationKey"/> in words, after what made
@@ -776,8 +787,8 @@ namespace RootView.Rendering
                 : whose + " collisions:";
         }
 
-        // How many of an event's reconstructed hits its segmentation rejected (0) and put in the first, second, third and
-        // a later collision (1 to 4); null without a segmentation. Kept for the event and the layout last asked about:
+        // How many of an event's reconstructed hits its segmentation rejected (0), put in the first, second, third and a
+        // later collision (1 to 4), and did not score (5); null without a segmentation. Kept for the event and the layout last asked about:
         // the caption asks on every frame.
         private static Physics.Event countedOf;
         private static VerdictLayout countedWith;
@@ -791,13 +802,13 @@ namespace RootView.Rendering
             counted = null;
             Verdict verdict = Verdict.Of(e);
             if (verdict == null || !verdict.HasSegmentation) return null;
-            var held = new int[5];
+            var held = new int[6];
             HitTable hits = e.Hits;
             for (int i = 0; i < hits.Count; i++)
             {
                 if (hits.Stage[i] != Stage.Reconstruction) continue;
                 int slot = verdict.SlotOf(e, i);
-                if (slot >= 0) held[Math.Min(slot, 4)]++;
+                held[slot >= 0 ? Math.Min(slot, 4) : 5]++;
             }
             return counted = held;
         }

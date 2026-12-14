@@ -1604,11 +1604,13 @@ namespace RootView.EditorTools
             string recoGreyed = greyReconstruction ? greyed : "";
             // While the segmented hits are drawn by whether each was put in the right collision, they are counted and
             // switched by those colours (SegmentationChips): the colours of how the reconstruction stands against the
-            // simulation count, and switch, what is left.
-            SegmentationQuality judged = HitLayer.JudgesSegmentation(current) ? SegmentationQuality.Of(current) : null;
+            // simulation count, and switch, what is left. As every category On draws them: a category's Off or Grey, or the
+            // background's look, leave the counts as they are (StageColours.SegmentationCounted, LegendCounts).
+            SegmentationQuality judged = StageColours.SegmentationCounted(current) == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
             int Left(Reconstructed quality, int count) => judged != null ? count - judged.Holds(quality) : count;
             // Each colour counts its hits and its tracks apart, of the collections drawn (LegendCounts): one switched off, or a
-            // step or a repeat of the reconstruction left off at first, is not counted.
+            // step or a repeat of the reconstruction left off at first, is not counted. A category Off or Grey is: its
+            // colours count what it holds whether it is drawn or not.
             LegendCounts drawn = LegendCounts.Of(current, filter);
             int Hits(Reconstructed quality) => drawn.Hits(quality) - (judged != null ? drawn.Segmented(quality) : 0);
             // what the rest of the filter leaves out of the collections drawn (its time window, the collision chosen…)
@@ -1786,16 +1788,19 @@ namespace RootView.EditorTools
 
         private static void SegmentationChips(Physics.Event current, List<Chip> chips, LitStages lit)
         {
-            SegmentationColouring? colouring = StageColours.SegmentationOf(current, lit);
+            // named and counted as every category On draws them, whatever is switched off or greyed (the counts stay); grey
+            // and faint while the reconstruction is, left open while it is off
+            SegmentationColouring? colouring = StageColours.SegmentationCounted(current);
             if (colouring == null) return;
-            ColoursDrawn drawn = StageColours.Drawn(current);
+            bool r = EventFilter.Current.Reconstruction;
+            bool grey = StageColours.BackgroundHighlightedIn(current) || lit.Greys(Stage.Reconstruction);
             string by = Verdict.Of(current)?.By;
             string maker = !string.IsNullOrEmpty(by) ? "the " + by : "the reconstruction";
             const string Chosen = "Click: what these colours show is chosen in the Reconstructed row above (colours).";
             bool noiseNamed = false;
-            if (colouring == SegmentationColouring.RightOrWrong) JudgementChips(current, chips, drawn, lit);
+            if (colouring == SegmentationColouring.RightOrWrong) JudgementChips(current, chips, lit, grey);
             else
-                foreach (OutreachDisplay.KeyColour c in OutreachDisplay.SegmentationKey(current))
+                foreach (OutreachDisplay.KeyColour c in OutreachDisplay.SegmentationKey(current, whateverIsDrawn: true))
                 {
                     string which = c.Slot == 1 ? "first" : c.Slot == 2 ? "second" : c.Name == "3+" ? "third or a later" : "third";
                     string text = c.Name == "kept" || c.Name == "dropped" || c.Slot == 0 ? c.Name : "collision " + c.Name;
@@ -1807,72 +1812,75 @@ namespace RootView.EditorTools
                     {
                         // what it rejected: the switch of Hide GNN noise (Filtering)
                         noiseNamed = true;
-                        chips.Add(NoiseChip(c.Colour, text + $" {c.Hits:N0}", tooltip));
+                        chips.Add(NoiseChip(grey ? StageColours.Faint : c.Colour, text + $" {c.Hits:N0}", tooltip));
                     }
-                    else chips.Add(new Chip { Colour = c.Colour, Text = text + $" {c.Hits:N0}", Tooltip = tooltip, Shown = true, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction });
+                    else chips.Add(new Chip { Colour = grey ? StageColours.Faint : c.Colour, Text = text + $" {c.Hits:N0}", Tooltip = tooltip, Shown = r, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction });
                 }
             // hidden, what it rejected draws nothing to name: named still, to be shown again
             if (!noiseNamed && EventFilter.Current.HideGnnRejected && colouring != SegmentationColouring.RightOrWrong)
             {
                 bool dropped = colouring == SegmentationColouring.KeptOrDropped;
-                chips.Add(NoiseChip(dropped ? StageColours.Dropped : HitLayer.SlotColour(0), dropped ? "dropped" : "rejected",
+                chips.Add(NoiseChip(grey ? StageColours.Faint : dropped ? StageColours.Dropped : HitLayer.SlotColour(0), dropped ? "dropped" : "rejected",
                     $"Reconstructed hits {maker} rejected, in none of its collisions, and their towers."));
             }
             // (with nothing simulated, what was not scored is not judged either: the judgement's chip counts it)
             bool counted = colouring == SegmentationColouring.RightOrWrong && SegmentationQuality.Of(current)?.NotScoredNotJudged == true;
-            if (drawn.NotScored > 0 && !counted)
+            int notScored = OutreachDisplay.NotScored(current);
+            if (notScored > 0 && !counted)
                 chips.Add(new Chip
                 {
-                    Colour = StageColours.Faint, Text = $"not scored {drawn.NotScored:N0}",
+                    Colour = StageColours.Faint, Text = $"not scored {notScored:N0}",
                     Tooltip = $"Reconstructed hits (and towers) {maker} did not score: in none of its collisions, nor rejected. Drawn grey and faint, under the rest.",
-                    Shown = true, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction,
+                    Shown = r, ClickSays = Chosen, Click = () => { }, Under = Stage.Reconstruction,
                 });
         }
 
         // The hits the segmentation rejected, as a colour of the legend: shown, or left out (Hide GNN noise, Filtering).
         private static Chip NoiseChip(Color colour, string text, string tooltip) => new Chip
         {
-            Colour = colour, Text = text, Tooltip = tooltip + " Left out with Hide GNN noise (Filtering, below): a click on this colour does the same.",
-            Shown = !EventFilter.Current.HideGnnRejected, Click = () => SetHideGnnRejected(!EventFilter.Current.HideGnnRejected),
+            Colour = colour, Text = text, Tooltip = tooltip + " Left out with Hide GNN noise (Filtering, below): a click on this colour does the same. Counted still.",
+            Shown = EventFilter.Current.Reconstruction && !EventFilter.Current.HideGnnRejected, Click = () => SetHideGnnRejected(!EventFilter.Current.HideGnnRejected),
             Set = on => EventFilter.Current.HideGnnRejected = !on, Under = Stage.Reconstruction,
         };
 
-        // The segmented hits by whether they were put in the right collision, each colour a switch: named where something is
-        // drawn in it, or where it is switched off (to be switched on again).
-        private static void JudgementChips(Physics.Event current, List<Chip> chips, ColoursDrawn drawn, LitStages lit)
+        // The segmented hits by whether they were put in the right collision, each colour a switch: named where the event
+        // holds hits of it, drawn or not (the counts stay whatever is switched off), or where it is switched off (to be
+        // switched on again); grey and faint while the reconstruction is.
+        private static void JudgementChips(Physics.Event current, List<Chip> chips, LitStages lit, bool grey)
         {
             SegmentationQuality s = SegmentationQuality.Of(current);
             if (s == null) return;
             bool file = s.FromTrueSlots; // held against the true collision the reconstruction's file gives each hit
             string mapping = SlotsFound(s);
             bool r = EventFilter.Current.Reconstruction;
-            bool Named(Segmented judged) => drawn.Judged[(int)judged] > 0 || !StageColours.Shows(judged);
+            Color Coloured(Color colour) => grey ? StageColours.Faint : colour;
+            bool Named(Segmented judged, int holds) => holds > 0 || !StageColours.Shows(judged);
             const string quiet = " What was rejected is drawn smaller and fainter, under what was kept in a collision.";
             string ofNone = file ? "the file says they are of no collision of the event" : "they stand for no collision (nothing simulated, or only background)";
             string rejectedRightly = s.RejectedRightly == 0 ? "" : $" {s.RejectedRightly:N0} of them were rejected, rightly: {ofNone}. Rejected rightly: grey, as noise, not green.";
             string wrongly = (s.RejectedWrongly == 0 ? "" : $" {s.RejectedWrongly:N0} of them are a collision's and were rejected.")
                              + (s.KeptWrongly == 0 ? "" : $" {s.KeptWrongly:N0} of them were kept in a collision, while {ofNone}.");
-            if (Named(Segmented.Right))
+            if (Named(Segmented.Right, s.Right))
                 chips.Add(new Chip
                 {
-                    Colour = StageColours.Good, Text = $"right collision {s.Right:N0}",
+                    Colour = Coloured(StageColours.Good), Text = $"right collision {s.Right:N0}",
                     Tooltip = (file
                                   ? "Segmented hits put in their true collision, as the reconstruction's file gives it for each hit: the reconstruction's collision matched to the file's by the hits in common. Also a hit rejected that the file says is of no collision of the event."
                                   : "Segmented hits put in the collision they stand for: the reconstruction's collision matched to the ground truth's of the simulated hits they stand for. Also a hit rejected that stands for no collision.")
                               + rejectedRightly + quiet + mapping,
                     Shown = r && StageColours.Shows(Segmented.Right), Click = () => FlipSegmented(Segmented.Right), Set = on => SetSegmented(Segmented.Right, on), Under = Stage.Reconstruction,
                 });
-            if (s.Shared > 0 && Named(Segmented.Shared))
+            if (s.Shared > 0)
                 chips.Add(new Chip
                 {
-                    Colour = StageColours.Ambiguous, Text = $"shared {s.Shared:N0}",
+                    Colour = Coloured(StageColours.Ambiguous), Text = $"shared {s.Shared:N0}",
                     Tooltip = "Segmented hits that stand for several collisions at once (or a collision and the background): no one collision is right for them, wherever they were put.",
                     Shown = r && StageColours.Shows(Segmented.Shared), Click = () => FlipSegmented(Segmented.Shared), Set = on => SetSegmented(Segmented.Shared, on), Under = Stage.Reconstruction,
                 });
-            if (Named(Segmented.Wrong))
+            if (Named(Segmented.Wrong, s.Wrong))
                 chips.Add(new Chip
                 {
-                    Colour = StageColours.Wrong, Text = $"wrong collision {s.Wrong:N0}",
+                    Colour = Coloured(StageColours.Wrong), Text = $"wrong collision {s.Wrong:N0}",
                     Tooltip = (file
                                   ? "Segmented hits put in another collision than their true one (or in a collision matched to none of the file's), rejected while they are a collision's, or put in a collision while the file says they are of none of the event's."
                                   : "Segmented hits put in another collision than the one they stand for (or in a collision matched to none of the truth's), rejected while they are a collision's, or put in a collision while they stand for none.")
@@ -1882,7 +1890,7 @@ namespace RootView.EditorTools
             // with nothing simulated to hold them against, the hits the segmentation did not score go with these (HitLayer);
             // grey under the highlight, whatever it is on
             int notScored = s.NotScoredNotJudged ? s.NotScored : 0, notJudged = s.NotJudged + notScored;
-            if (notJudged > 0 && (Named(Segmented.Unknown) || (lit.Any && drawn.Faint > 0)))
+            if (notJudged > 0)
             {
                 // what the chip holds, said of each part it has: segmented hits not judged, hits not scored
                 const string unscored = "reconstructed hits the segmentation did not score: with nothing simulated to hold them against, nothing judges them. Drawn smaller and fainter, under the rest.";
@@ -1891,7 +1899,7 @@ namespace RootView.EditorTools
                     : "Segmented hits with nothing to judge their collision by: their collection holds nothing to hold them against, or they stand for a particle whose collision the truth does not say (it could be any collision's).";
                 chips.Add(new Chip
                 {
-                    Colour = lit.Any ? StageColours.Faint : StageColours.NotJudged, Text = $"collision not judged {notJudged:N0}",
+                    Colour = lit.Any || grey ? StageColours.Faint : StageColours.NotJudged, Text = $"collision not judged {notJudged:N0}",
                     Tooltip = (s.NotJudged == 0 ? "The " + unscored : segmentedOnes + (notScored == 0 ? "" : $" Also the {notScored:N0} " + unscored) + quiet)
                               + (lit.Any ? "\n\nGrey and faint while a highlight is on." : ""),
                     Shown = r && StageColours.Shows(Segmented.Unknown), Click = () => FlipSegmented(Segmented.Unknown), Set = on => SetSegmented(Segmented.Unknown, on), Under = Stage.Reconstruction,

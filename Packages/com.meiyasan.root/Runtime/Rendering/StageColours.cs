@@ -543,6 +543,14 @@ namespace RootView.Rendering
             return chosen;
         }
 
+        /// <summary>
+        /// What an event's segmented hits are drawn by with every category On and the background not highlighted (nothing
+        /// lit): what the legend counts and names them by, so that a category's Off or Grey, or the background's look, which
+        /// only change what is drawn, leave its colours and counts as they are. Null: the segmentation's colours off, or none.
+        /// </summary>
+        public static SegmentationColouring? SegmentationCounted(Physics.Event e) =>
+            SegmentationOf(e, default(LitStages), segmentationOn ? segmentation : (SegmentationColouring?)null);
+
         /// <summary>A segmented hit the segmentation kept in a collision, while its filtering is shown (<see cref="SegmentationColouring.KeptOrDropped"/>).</summary>
         public static Color Kept = new Color(1.00f, 0.88f, 0.30f, 1f);
 

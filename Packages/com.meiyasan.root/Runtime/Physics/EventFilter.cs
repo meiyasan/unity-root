@@ -51,7 +51,7 @@ namespace RootView.Physics
         public bool GeneratorOnlyWhereNotSimulated = true;
         /// <summary>Filtering: the event builder's candidates its classifier rejected (<see cref="VerdictLayout.AcceptedField"/> 0) left out of a frame overlay, its cursor, the list and the player's stepping.</summary>
         public bool HideRejectedCandidates;
-        /// <summary>Filtering: the reconstructed hits the segmentation rejected (slot 0) left out: hits, towers, counts. Hits it did not score (-1) stay.</summary>
+        /// <summary>Filtering: the reconstructed hits the segmentation rejected (slot 0) left out: hits and towers, the legend still counting them (<see cref="Counting"/>). Hits it did not score (-1) stay.</summary>
         public bool HideGnnRejected;
 
         /// <summary>
@@ -156,6 +156,22 @@ namespace RootView.Physics
             foreach (QuantityRange range in Ranges)
                 if (range != null && range.On) return false;
             return !TakesOverIn(e);
+        }
+
+        /// <summary>
+        /// This filter without its switches of what is shown: every stage on (<see cref="Generator"/>, <see cref="Simulation"/>,
+        /// <see cref="Reconstruction"/>: a category's Off and Grey), the segmentation's rejected hits not hidden
+        /// (<see cref="HideGnnRejected"/>). What the legend counts by: switching a category, or a colour, off hides what it
+        /// holds and leaves the counts as they were. The rest is asked as it is: collections, charges and kinds, cuts, the
+        /// collision chosen, the time window. Itself where none of those switches is off, else a copy sharing its lists.
+        /// </summary>
+        public EventFilter Counting()
+        {
+            if (Generator && Simulation && Reconstruction && !HideGnnRejected) return this;
+            var copy = (EventFilter)MemberwiseClone();
+            copy.Generator = copy.Simulation = copy.Reconstruction = true;
+            copy.HideGnnRejected = false;
+            return copy;
         }
 
         /// <summary>
