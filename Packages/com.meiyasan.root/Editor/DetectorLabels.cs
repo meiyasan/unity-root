@@ -152,7 +152,22 @@ namespace RootView.EditorTools
             Selection.selectionChanged += FollowSelection;
             DetectorRenderer.PartsGoing -= Forget;
             DetectorRenderer.PartsGoing += Forget;
+#if FORGE_TOOLKIT
+            // The Forge Toolkit's Scene camera answers clicks before the Scene view does, a level of the Hierarchy at a
+            // time, and on the detector what it met was a generated mesh object (a batch of solids): the click never
+            // came here, and the detector itself could not be selected by a click. On the detector the click is this
+            // class's: the detector first, then its part, then each level of its placement down to a solid (ClickSolid).
+            GlitchArt.Studio.SceneCamera.LeaveClicksWhen(() => OwnsClick);
+#endif
         }
+
+        /// <summary>
+        /// True while a click in a Scene view is the detector's: the pointer on a part of it, or on a tower or a jet cone of
+        /// its event, with nothing of the scene nearer; or a press on it held.
+        /// </summary>
+        public static bool OwnsClick => takesClick || (clickId != 0 && GUIUtility.hotControl == clickId);
+
+        private static int clickId;
 
         // What is picked out is what is selected: when the selection moves to anything else — a view's
         // panel, an object of the scene, nothing — the part is let go.
@@ -295,6 +310,7 @@ namespace RootView.EditorTools
         {
             if (!sceneView.wantsMouseMove) sceneView.wantsMouseMove = true;
             int id = GUIUtility.GetControlID(ClickControl, FocusType.Passive);
+            clickId = id;
             // The pointer exactly as the event gives it. This runs in the Scene view's own drawing
             // callback, where an event's position is in the very coordinates the names are drawn in
             // and Unity's picking expects — nothing to convert. (It was once "converted" through
