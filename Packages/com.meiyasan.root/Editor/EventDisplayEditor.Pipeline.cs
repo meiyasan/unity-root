@@ -17,7 +17,7 @@ namespace RootView.EditorTools
         // the Pipeline block shows the steps of a fired event, not the event file's
         private static bool firedView;
         private static bool stepLogOpen;
-        private static Vector2 stepLineScroll, stepRunsScroll, stepLogScroll;
+        private static Vector2 stepLineScroll, stepRunsScroll;
         // the last run looked at: one that failed opens its step on its log, once
         private static PipelineRunner.Chain seenLast;
         // Set up as it is being typed: kept for the user once the field is left
@@ -233,7 +233,7 @@ namespace RootView.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     PanelStyle.StepMarkCell(MarkOf(step, state), tip, notRun);
-                    if (PanelStyle.StepRow(step.Number, step.Step.Title, open, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), string.IsNullOrEmpty(tip) ? press : tip + "\n\n" + press))
+                    if (StepRow(step.Number, step.Step.Title, open, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), string.IsNullOrEmpty(tip) ? press : tip + "\n\n" + press))
                         OpenFromList(step.Step.Id, open, blockShown);
                     StepButtons(display, step, false);
                 }
@@ -254,6 +254,33 @@ namespace RootView.EditorTools
                     GUI.contentColor = was;
                 }
             NotFoundNotes(plan);
+        }
+
+        private static GUIStyle stepTitle;
+
+        // A step's row after its mark or its switch, in the columns of PanelStyle.StepRow (its number and title, "▾" before it
+        // while open; its program in grey), how it stands cut at its end with "…" and whole in the tooltip: a note says what
+        // it is first ("No Generation file chosen…"), and cut in its middle it said neither what nor why. True when the title
+        // is pressed.
+        private static bool StepRow(int number, string title, bool open, string program, string said, Color colour, string tooltip)
+        {
+            if (stepTitle == null) stepTitle = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip, fixedHeight = 18f, padding = new RectOffset(2, 2, 1, 1) };
+            string head = (open ? "▾ " : string.Empty) + number + " " + title;
+            bool pressed = GUILayout.Button(new GUIContent(PanelStyle.Elided(head, stepTitle, PanelStyle.StepTitleWidth - 4f), tooltip ?? string.Empty), stepTitle, GUILayout.Width(PanelStyle.StepTitleWidth));
+            EditorGUIUtility.AddCursorRect(GUILayoutUtility.GetLastRect(), MouseCursor.Link);
+            Color was = GUI.contentColor;
+            GUI.contentColor = PanelStyle.Grey;
+            program = program ?? string.Empty;
+            GUILayout.Label(new GUIContent(PanelStyle.Elided(program, PanelStyle.Value, PanelStyle.StepProgramWidth - 4f), program), PanelStyle.Value, GUILayout.Width(PanelStyle.StepProgramWidth));
+            GUI.contentColor = colour;
+            Rect at = GUILayoutUtility.GetRect(GUIContent.none, PanelStyle.Value, GUILayout.MinWidth(0), GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Layout)
+            {
+                string text = said ?? string.Empty;
+                GUI.Label(at, new GUIContent(PanelStyle.CutAtEnd(text, PanelStyle.Value, at.width), string.IsNullOrEmpty(tooltip) ? text : tooltip), PanelStyle.Value);
+            }
+            GUI.contentColor = was;
+            return pressed;
         }
 
         // With no Run in, one note for the programs of the steps that run here that your login shell did not find (as the tools
@@ -638,7 +665,7 @@ namespace RootView.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 StepSwitch(display, serialized, step, state, tip);
-                if (PanelStyle.StepRow(step.Number, step.Step.Title, open, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), tip))
+                if (StepRow(step.Number, step.Step.Title, open, ProgramSaid(step), said, notRun ? PanelStyle.Grey : PanelStyle.StepColour(state), tip))
                     Open(id);
                 if (!fired) StepButtons(display, step, true);
                 if (id == Pipeline.CommandId && PanelStyle.RowButton("Reset", $"Back to the {display.Experiment}'s steps: your command goes to the clipboard first."))
@@ -865,7 +892,7 @@ namespace RootView.EditorTools
                                 GUIUtility.ExitGUI();
                             }
                     }
-                    if (stepLogOpen && hasLog) DrawStepLog(step.LogFile, state == StepState.Running);
+                    if (stepLogOpen && hasLog) DrawStepLog(display, step, state == StepState.Running);
                     if (!string.IsNullOrEmpty(step.Warning)) PanelStyle.Warning(step.Warning);
                     if (step.Here && !string.IsNullOrEmpty(step.Cannot)) PanelStyle.Warning(step.Cannot);
                     string changed = ChangedSinceOf(step);
@@ -929,55 +956,22 @@ namespace RootView.EditorTools
         // When a file was written: "14:02" today, else "12 Dec 14:02".
         private static string When(DateTime local) => local.Date == DateTime.Today ? local.ToString("HH:mm") : local.ToString("d MMM HH:mm");
 
-        private static string logPath, logText = string.Empty;
-        private static long logReadAt, logLength;
-        private static DateTime logWritten;
-
-        // The end of a step's log, read again at most twice a second while it grows; followed to its end while the step runs.
-        private static void DrawStepLog(string path, bool running)
+        // The open step's last lines (RunLogView): as they come while it runs, as the last run kept them, else the end of its log
+        // file (a run from before the scripts were last loaded, or the cluster's), each in the colour of what it is.
+        private static void DrawStepLog(EventDisplay display, PlannedStep step, bool running)
         {
-            string text = LogTail(path);
-            float height = Mathf.Max(32f, EditorStyles.wordWrappedMiniLabel.CalcHeight(new GUIContent(text), Mathf.Max(120f, PanelStyle.LineWidth - 60f)));
-            if (running) stepLogScroll.y = float.MaxValue;
-            using (var view = new EditorGUILayout.ScrollViewScope(stepLogScroll, GUILayout.Height(Mathf.Min(220f, height + 8f))))
-            {
-                stepLogScroll = view.scrollPosition;
-                EditorGUILayout.SelectableLabel(text, EditorStyles.wordWrappedMiniLabel, GUILayout.Height(height));
-            }
+            // the run going on first (the step running, or one it has run already: the last run's lines of it are older than
+            // its log file), then the last run
+            RunLog lines = LinesOf(PipelineRunner.Current, step, true) ?? LinesOf(PipelineRunner.Last, step, false);
+            RunLogView.OpenStep.DrawLines(lines, step.LogFile, step, display != null ? display.KindOfLogLine : (Func<PlannedStep, string, LogLineKind?>)null, running);
         }
 
-        private static string LogTail(string path)
+        // A step's lines as a chain keeps them, when the chain has run it (or runs it now); null: not run there.
+        private static RunLog LinesOf(PipelineRunner.Chain chain, PlannedStep step, bool goingOn)
         {
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (path == logPath && now - logReadAt < System.Diagnostics.Stopwatch.Frequency / 2) return logText;
-            logReadAt = now;
-            try
-            {
-                var info = new FileInfo(path);
-                if (!info.Exists)
-                {
-                    logPath = path;
-                    logText = string.Empty;
-                    return logText;
-                }
-                if (path == logPath && info.Length == logLength && info.LastWriteTimeUtc == logWritten) return logText;
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                {
-                    long from = Math.Max(0, stream.Length - 8000);
-                    stream.Seek(from, SeekOrigin.Begin);
-                    using (var reader = new StreamReader(stream))
-                        logText = (from > 0 ? "…" : string.Empty) + reader.ReadToEnd().TrimEnd();
-                }
-                logPath = path;
-                logLength = info.Length;
-                logWritten = info.LastWriteTimeUtc;
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-            {
-                logPath = path;
-                logText = "The log could not be read: " + e.Message;
-            }
-            return logText;
+            int at = chain != null ? chain.PlaceOf(step) : -1;
+            if (at < 0) return null;
+            return chain.StateAt(at) != null || (goingOn && at == chain.At) ? chain.LogAt(at) : null;
         }
 
         // A fired event's Read back: once what its steps write is there, newer than its generation (the lines run elsewhere).

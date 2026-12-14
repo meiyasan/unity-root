@@ -304,6 +304,22 @@ namespace RootView.Rendering
         public bool HereOnly;
     }
 
+    /// <summary>
+    /// What a line a step wrote is, as its log shows it: RootView reads the usual marks of errors and warnings, and an
+    /// experiment knows its own programs' lines better (<see cref="EventDisplay.KindOfLogLine"/>).
+    /// </summary>
+    public enum LogLineKind
+    {
+        /// <summary>What the step says: shown as it is.</summary>
+        Plain,
+        /// <summary>Known to be harmless (an error every run that ends well writes, say): shown grey, not counted as an error or a warning.</summary>
+        Quiet,
+        /// <summary>Something to look at: shown amber, counted as a warning.</summary>
+        Warning,
+        /// <summary>Something that went wrong: shown red, counted as an error.</summary>
+        Error,
+    }
+
     /// <summary>A step as it stands in a plan.</summary>
     public sealed class PlannedStep
     {

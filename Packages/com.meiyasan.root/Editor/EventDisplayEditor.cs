@@ -18,10 +18,31 @@ namespace RootView.EditorTools
     [CustomEditor(typeof(EventDisplay), true)]
     internal sealed partial class EventDisplayEditor : Editor
     {
-        private static bool logOpen;
-        private static Vector2 logScroll, lineScroll, commandScroll;
+        private static Vector2 lineScroll, commandScroll;
 
-        public override bool RequiresConstantRepaint() => EventDisplayRun.Running || FireRun.Running || PodioTools.Reading;
+        // The Inspectors of a display shown now: the runner has them drawn again as the steps' lines come (RepaintShown).
+        private static readonly List<EventDisplayEditor> shown = new List<EventDisplayEditor>();
+
+        // Not at every frame while the experiment's steps run: the runner has the Inspector drawn again as their lines come
+        // (at most four times a second) and once a second for the clock.
+        public override bool RequiresConstantRepaint() => FireRun.Running || PodioTools.Reading;
+
+        private void OnEnable()
+        {
+            if (!shown.Contains(this)) shown.Add(this);
+        }
+
+        private void OnDisable() => shown.Remove(this);
+
+        /// <summary>Has every Inspector of a display shown now drawn again: what the runner asks as the steps' lines come.</summary>
+        internal static void RepaintShown()
+        {
+            for (int i = shown.Count - 1; i >= 0; i--)
+            {
+                if (shown[i] == null) shown.RemoveAt(i);
+                else shown[i].Repaint();
+            }
+        }
 
         public override void OnInspectorGUI()
         {
@@ -57,7 +78,7 @@ namespace RootView.EditorTools
             DrawPipeline(display, serialized, output);
             serialized.ApplyModifiedProperties();
             DrawMoves(display);
-            DrawLog();
+            DrawLog(display);
         }
 
         /// <summary>
@@ -410,23 +431,20 @@ namespace RootView.EditorTools
             return said;
         }
 
-        /// <summary>What the last command wrote, folded.</summary>
-        internal static void DrawLog(bool folded = true)
+        /// <summary>
+        /// The log of the steps running, or of the last run, folded at first (<see cref="RunLogView"/>): a button for each step,
+        /// its last lines in the code's look, each in the colour of what it is (<paramref name="display"/>'s word on them, with
+        /// RootView's). Once the scripts were reloaded since the last run, the end of each of its steps' log files.
+        /// </summary>
+        internal static void DrawLog(EventDisplay display)
         {
-            if (string.IsNullOrEmpty(EventDisplayRun.LastLog))
+            PipelineRunner.Chain chain = PipelineRunner.Current ?? PipelineRunner.Last;
+            if (chain != null)
             {
+                if (RunLogView.Ran(chain)) RunLogView.Reconstruction.Draw(chain, PipelineRunner.Running ? "Log" : "Log of the last run");
                 return;
             }
-            if (folded)
-            {
-                logOpen = EditorGUILayout.Foldout(logOpen, "Log of the last run", true, PanelStyle.SubFoldout);
-                if (!logOpen) return;
-            }
-            using (var view = new EditorGUILayout.ScrollViewScope(logScroll, GUILayout.MaxHeight(folded ? 180 : 420)))
-            {
-                logScroll = view.scrollPosition;
-                EditorGUILayout.SelectableLabel(EventDisplayRun.LastLog, EditorStyles.wordWrappedMiniLabel, GUILayout.ExpandHeight(true), GUILayout.MinHeight(folded ? 160 : 400));
-            }
+            RunLogView.Reconstruction.DrawKept("Log of the last run", display != null ? display.KindOfLogLine : (System.Func<PlannedStep, string, LogLineKind?>)null);
         }
     }
 }

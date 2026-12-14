@@ -134,9 +134,14 @@ namespace RootView.EditorTools
             return true;
         }
 
-        protected override void Compacted() => playingOpen = false;
+        protected override void Compacted()
+        {
+            playingOpen = false;
+            RunLogView.Running.Open = false;
+            RunLogView.LastRun.Open = false;
+        }
 
-        protected override bool MoreToCompact => playingOpen;
+        protected override bool MoreToCompact => playingOpen || logShownOpen;
 
         // Nothing to show and nothing on its way: not the moment after a reload or a scene's opening, when the
         // scene's detector is there but has not come back yet (asking for a geometry then was wrong, and flickered).
@@ -196,37 +201,78 @@ namespace RootView.EditorTools
             if (PanelStyle.Callout(said, does, tip)) EditorApplication.delayCall += () => step();
         }
 
-        // What Read and Fire take from, in a grey line; what runs, as a bar with Stop; or how the last run
-        // failed, in amber, with the way to its log. One row, always.
+        // What Read and Fire take from, in a grey line; what runs, as a bar with Stop and the log of the steps running
+        // under it; or how the last run failed, in amber, with the way to its log. Once a run of steps is over, its log
+        // folded under the line (open on its failed step, once) until the next starts or it is put away.
         private static void SourceLine()
         {
+            logShownOpen = false;
             if (!Toolchain.BridgeIsBuilt)
             {
                 EventsWindow.StatusLine("Read and Fire need the bridge to ROOT (above).", false, "The bridge reads events and the particle table through ROOT (" + Where.BuildBridge + ").");
                 return;
             }
             if (RunningLine()) return;
+            LookAtTheLastRun();
             if (TopLine.Problem != null)
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EventsWindow.StatusLine(TopLine.Problem, true, TopLine.Problem + (string.IsNullOrEmpty(TopLine.More) ? "" : "\n\n" + TopLine.More) + "\n\nSaid until the next Read, Fire, Simulate or Reconstruct" + (TopLine.OfAWrite ? ", a write that goes well," : ",") + " or until the scripts are reloaded (after a compile, say).");
+                    // a reconstruction's log is the one under this line: unfolded there, on the step that failed
+                    bool here = !TopLine.OfAWrite && (TopLine.OfAReconstruction || TopLine.OfAStep) && RunLogView.Ran(PipelineRunner.Last);
                     string where = TopLine.OfAWrite ? "How the write went: " + Where.WriterEvents + "."
+                        : here ? (TopLine.OfAStep ? "The failed step's log, under this line." : "How the reconstruction went: its log, under this line.")
                         : TopLine.OfAStep ? "The failed step's log: " + PipelineRunner.PipelineWhere + "."
                         : TopLine.OfAReconstruction ? "How the reconstruction went, and its log: " + Where.ViewerExperiment + ", behind its Expand."
                         : "The last run's steps and their logs: " + Where.ViewerEvents + ", behind its Expand.";
                     if (PanelStyle.RowButton("Log", where))
                     {
                         if (TopLine.OfAWrite) WriterWindow.Open(WriterWindow.Section.Events);
+                        else if (here)
+                        {
+                            RunLogView.LastRun.Open = true;
+                            RunLogView.LastRun.Chosen = -1;
+                            putAway = null;
+                        }
                         else if (TopLine.OfAReconstruction) Open(Section.Experiment, expand: true); // a failed step open on its log there
                         else Open(Section.Events, expand: true);
                         GUIUtility.ExitGUI();
                     }
                 }
+                LastRunsLog();
                 return;
             }
             string idle = IdleLine;
             EventsWindow.StatusLine(idle, false, idle + "\n\nRead takes the next entries of the event file (" + Where.ViewerEventFile + "); Fire makes new events with the particle gun (" + Where.ViewerGun + ").");
+            LastRunsLog();
+        }
+
+        // The last run of steps looked at, and the one whose log was put away (×); whether a log open was drawn in the rows
+        // above the sections, for Compact.
+        private static PipelineRunner.Chain lastLookedAt, putAway;
+        private static bool logShownOpen;
+
+        // A run of steps just over: its log folded under the line, or open on the step that failed (once).
+        private static void LookAtTheLastRun()
+        {
+            PipelineRunner.Chain last = PipelineRunner.Last;
+            if (ReferenceEquals(last, lastLookedAt)) return;
+            lastLookedAt = last;
+            if (last == null) return;
+            RunLogView.LastRun.Open = last.Failed && !last.Stopped && RunLogView.Ran(last);
+            RunLogView.LastRun.Chosen = -1;
+        }
+
+        // The last run's log, folded as "Log of the last run · Segment · 574 lines", with × to put it away until the next run.
+        private static void LastRunsLog()
+        {
+            PipelineRunner.Chain last = PipelineRunner.Last;
+            if (last == null || ReferenceEquals(last, putAway) || !RunLogView.Ran(last)) return;
+            logShownOpen |= RunLogView.LastRun.Open;
+            if (!RunLogView.LastRun.Draw(last, "Log of the last run", true)) return;
+            putAway = last;
+            GUIUtility.ExitGUI();
         }
 
         // "Read: pions.edm4hep.root, entry 3 of 120 · Fire: 10 × pi+ at 1 GeV/c, Geant4"
@@ -245,11 +291,13 @@ namespace RootView.EditorTools
             }
         }
 
-        // What runs now, as a bar that moves, and Stop where it can be stopped. True when something runs.
+        // What runs now, as a bar that moves, and Stop where it can be stopped; under the bar of an experiment's steps, their
+        // log. True when something runs.
         private static bool RunningLine()
         {
             string text, stopTip;
             Action stop = null;
+            bool steps = false;
             double seconds = EditorApplication.timeSinceStartup;
             if (Geant4Tools.Running)
             {
@@ -269,6 +317,7 @@ namespace RootView.EditorTools
                 text = (string.IsNullOrWhiteSpace(doing) ? "Reconstructing" : doing.Trim()) + " · " + (step.Length > 0 ? step + " · " : string.Empty) + Took(seconds);
                 stop = EventDisplayRun.Stop;
                 stopTip = step.Length > 0 ? "Stop the step running: the steps after it are not run, and the events shown stay as they are." : "Stop the reconstruction: the events shown stay as they are.";
+                steps = true;
             }
             else if (FireRun.Running || PodioTools.Reading)
             {
@@ -296,7 +345,18 @@ namespace RootView.EditorTools
                         GUIUtility.ExitGUI();
                     }
             }
-            RepaintAll();
+            // The bar's clock moves as the editor's updates have the window drawn again while something runs, ten times a
+            // second at most (RootViewRepaints); nothing asks for it at every frame. The steps' lines as they come: the runner
+            // has the window drawn again as they do (at most four times a second), counted in those ten.
+            if (steps)
+            {
+                PipelineRunner.Chain running = PipelineRunner.Current;
+                if (running != null)
+                {
+                    logShownOpen |= RunLogView.Running.Open;
+                    RunLogView.Running.Draw(running, "Log");
+                }
+            }
             return true;
         }
 
@@ -702,7 +762,7 @@ namespace RootView.EditorTools
                 EventDisplayEditor.DrawVariables(display, serialized, output);
                 EventDisplayEditor.DrawPipeline(display, serialized, output);
                 serialized.ApplyModifiedProperties();
-                EventDisplayEditor.DrawLog();
+                EventDisplayEditor.DrawLog(display);
             }
         }
     }
@@ -744,9 +804,11 @@ namespace RootView.EditorTools
             EditorApplication.update += Watch;
         }
 
-        // A run that has ended failed — or failed as it was asked for, never seen running — said.
+        // A run that has ended failed — or failed as it was asked for, never seen running — said. The last run of steps kept
+        // for the session, for its log once the scripts are reloaded.
         private static void Watch()
         {
+            RunLogView.Remember(PipelineRunner.Last);
             if (!Geant4Tools.Running && Unseen(Simulations, Geant4Tools.Runs) && Geant4Tools.LastFailed)
                 Say("Geant4 failed: " + FirstLine(Geant4Tools.Status), Geant4Tools.Status, false);
             if (!FireRun.Running && Unseen(Fires, FireRun.Runs))

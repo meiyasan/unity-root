@@ -18,8 +18,10 @@ namespace RootView.EditorTools
     /// and log are kept in the run's records folder (&lt;id&gt;.state, &lt;id&gt;.log, both streams), as the script for the
     /// cluster keeps them. A step ends well when its program exits with 0 and every file it writes is there, not empty, and
     /// written since it started; the first that does not ends the chain, and the steps after it are not run. A display that
-    /// declares no steps runs its whole command the same way, as one process without a record. Nothing here asks the editor
-    /// for anything: the editor polls it (<see cref="EventDisplayRun"/>), and a test waits for it (<see cref="Wait"/>).
+    /// declares no steps runs its whole command the same way, as one process without a record. What each step writes is
+    /// also kept, its last lines said what they are, to be shown as they come (<see cref="RunLog"/>, <see cref="RunningLog"/>,
+    /// <see cref="Chain.LogAt"/>). The editor polls it (<see cref="EventDisplayRun"/>), and is asked to draw RootView's
+    /// windows again as lines come, at most four times a second; a test waits for it (<see cref="Wait"/>).
     /// </summary>
     public static class PipelineRunner
     {
@@ -52,6 +54,9 @@ namespace RootView.EditorTools
 
         // How much of what a step writes is kept to be shown (all of it goes to its log).
         private const int LogKept = 6000;
+
+        /// <summary>The line a step's log is given when the user stops it (<see cref="Stop"/>), or the editor does (<see cref="StopNow"/>).</summary>
+        public const string StoppedMark = "■ Stopped";
 
         // ---- the shell ---------------------------------------------------------------------------------
 
@@ -174,6 +179,8 @@ namespace RootView.EditorTools
             public string RecordFile, LogFile;
             public int Timeout = 3600;
             public readonly List<KeyValuePair<string, string>> Writes = new List<KeyValuePair<string, string>>();
+            // its last lines, as they come: filled from its output threads, read by what shows them
+            public readonly RunLog Lines = new RunLog();
             // how it went
             public string State;          // a StepRecord state once it ended; null: not run
             public double Seconds;
@@ -262,6 +269,13 @@ namespace RootView.EditorTools
             /// <summary>What the experiment knows of a step's failure (<see cref="EventDisplay.SaidOfFailure"/>); null: nothing.</summary>
             public Func<PlannedStep, int, string, string> SaidOfFailure;
 
+            /// <summary>
+            /// What the experiment knows a line of a step's log to be (<see cref="EventDisplay.KindOfLogLine"/>); null, or null
+            /// from it: as RootView reads it (<see cref="LogKinds"/>). Called off the main thread, once for each line a step
+            /// writes (the step null for a display's whole command).
+            /// </summary>
+            public Func<PlannedStep, string, LogLineKind?> KindOfLine;
+
             /// <summary>Told on the main thread once the chain is over, whichever way it ended (not when the scripts are reloaded).</summary>
             public Action<Chain> Ended;
 
@@ -332,6 +346,24 @@ namespace RootView.EditorTools
 
             /// <summary>A step's line as the runner runs it (Set up, the cd, within Run in), by its place.</summary>
             public string RunsAt(int i) => i >= 0 && i < Turns.Count ? Turns[i].Runs : string.Empty;
+
+            /// <summary>
+            /// The last lines a step wrote, both streams, by its place (<see cref="RunLog"/>): filled as it runs, kept once it
+            /// ended, emptied when the chain starts again; null: no such step.
+            /// </summary>
+            public RunLog LogAt(int i) => i >= 0 && i < Turns.Count ? Turns[i].Lines : null;
+
+            /// <summary>A step's log file, every line it wrote whole, by its place; null for a display's whole command, which keeps none.</summary>
+            public string LogFileAt(int i) => i >= 0 && i < Turns.Count && Turns[i].Step != null ? Turns[i].LogFile : null;
+
+            /// <summary>The place of a step of a plan in the chain (the same record); -1: not one of its steps.</summary>
+            public int PlaceOf(PlannedStep step)
+            {
+                if (step == null || string.IsNullOrEmpty(step.RecordFile)) return -1;
+                for (int i = 0; i < Turns.Count; i++)
+                    if (Turns[i].Step != null && !string.IsNullOrEmpty(Turns[i].RecordFile) && SamePath(Turns[i].RecordFile, step.RecordFile)) return i;
+                return -1;
+            }
 
             /// <summary>The lines of all its steps, joined as one command (what a terminal runs).</summary>
             public string Lines
@@ -441,6 +473,10 @@ namespace RootView.EditorTools
         // set by it: the shell had ended, but a program its line left in the background still held the output open
         private static volatile bool leftGoing;
         private static long flushedAt;
+        // what Stop asked of the step's processes, off the main thread: the process is not let go before it is done
+        private static Task killing;
+        // every line kept since the scripts were loaded; when they last made RootView's windows draw again, and how many by then
+        private static long linesAdded, repaintedAt, linesRepainted;
 
         /// <summary>Whether a chain runs.</summary>
         public static bool Running => running != null;
@@ -462,6 +498,12 @@ namespace RootView.EditorTools
 
         /// <summary>The step running now; null when none runs, or a display's whole command runs.</summary>
         public static PlannedStep Step => running != null ? turn?.Step : null;
+
+        /// <summary>The last lines of the step running, as they come (<see cref="RunLog"/>); null when nothing runs.</summary>
+        public static RunLog RunningLog => running != null ? turn?.Lines : null;
+
+        /// <summary>How many lines every step has written since the scripts were loaded: it changes as lines come, for what shows them to be drawn again.</summary>
+        public static long LinesAdded => Interlocked.Read(ref linesAdded);
 
         /// <summary>How long the chain running has run, seconds; 0 when none runs.</summary>
         public static double RunningFor => running != null ? chainClock.Elapsed.TotalSeconds : 0;
@@ -584,6 +626,7 @@ namespace RootView.EditorTools
                 one.State = null;
                 one.Seconds = 0;
                 one.Exit = null;
+                one.Lines.Clear();
             }
             chain.At = 0;
             chain.Failed = chain.Stopped = false;
@@ -607,6 +650,7 @@ namespace RootView.EditorTools
             turn = running.Turns[running.At];
             stopping = false;
             leftGoing = false;
+            killing = null;
             lock (tail) tail.Clear();
             string shell = Shell();
             if (shell == null)
@@ -650,18 +694,27 @@ namespace RootView.EditorTools
             // and the PATH a terminal of theirs has (what their rc files add, too)
             string path = Toolchain.TerminalPath;
             if (!string.IsNullOrEmpty(path)) start.EnvironmentVariables["PATH"] = path;
+            // Python writes its lines as they come, not in blocks once a pipe's buffer is full (an experiment's programs are
+            // often Python's): what the step says is seen while it runs. Not where the user set it otherwise.
+            if (!start.EnvironmentVariables.ContainsKey(PythonUnbuffered)) start.EnvironmentVariables[PythonUnbuffered] = "1";
             var run = new Process { StartInfo = start };
             // each stream says when it has ended (no more to read): what the step wrote has then all been kept
             var outEnded = new ManualResetEventSlim(false);
             var errorEnded = new ManualResetEventSlim(false);
+            // this step's own lines and the experiment's word on them, taken now: a line its program writes late is never the
+            // next step's (the step running has moved on by then)
+            RunLog lines = turn.Lines;
+            PlannedStep step = turn.Step;
+            Func<PlannedStep, string, LogLineKind?> experiments = running.KindOfLine;
+            Func<string, LogLineKind?> kindOf = experiments != null ? line => experiments(step, line) : (Func<string, LogLineKind?>)null;
             run.OutputDataReceived += (_, e) =>
             {
-                if (e.Data != null) Keep(e.Data);
+                if (e.Data != null) Keep(e.Data, lines, false, kindOf);
                 else outEnded.Set();
             };
             run.ErrorDataReceived += (_, e) =>
             {
-                if (e.Data != null) Keep(e.Data);
+                if (e.Data != null) Keep(e.Data, lines, true, kindOf);
                 else errorEnded.Set();
             };
             try
@@ -715,8 +768,12 @@ namespace RootView.EditorTools
         // How long what is left of a step's output is waited for once it is stopped or out of time, its shell ended (ms).
         private const int StreamsGrace = 2000;
 
-        // A line the step wrote: kept to be shown, and in its log.
-        private static void Keep(string line)
+        // The environment variable that has Python write each line as it comes.
+        private const string PythonUnbuffered = "PYTHONUNBUFFERED";
+
+        // A line the step wrote: kept to be shown (the end of what it wrote; its last lines, cleaned and said what they are),
+        // and in its log, whole.
+        private static void Keep(string line, RunLog lines, bool stderr, Func<string, LogLineKind?> kindOf)
         {
             lock (tail)
             {
@@ -731,6 +788,15 @@ namespace RootView.EditorTools
                     logWriter = null;
                 }
             }
+            lines?.Add(line, stderr, kindOf);
+            Interlocked.Increment(ref linesAdded);
+        }
+
+        // A line of RootView's own in the step's lines (not in its log file): "■ Stopped".
+        private static void Mark(string said)
+        {
+            turn?.Lines.Note(said);
+            Interlocked.Increment(ref linesAdded);
         }
 
         private static void CloseLog()
@@ -760,7 +826,7 @@ namespace RootView.EditorTools
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
             {
-                Keep($"(RootView could not keep the record {turn.RecordFile}: {e.Message})");
+                Keep($"(RootView could not keep the record {turn.RecordFile}: {e.Message})", turn.Lines, false, null);
             }
         }
 
@@ -771,11 +837,12 @@ namespace RootView.EditorTools
         public static void Poll()
         {
             if (running == null) return;
+            RepaintForLines();
             if (waiting != null && !waiting.IsCompleted)
             {
-                // what it wrote so far, in its log on disk now and then
+                // what it wrote so far, in its log on disk now and then (twice a second: what Open log opens is about as fresh)
                 long now = Stopwatch.GetTimestamp();
-                if (now - flushedAt > Stopwatch.Frequency)
+                if (now - flushedAt > Stopwatch.Frequency / 2)
                 {
                     flushedAt = now;
                     lock (tail)
@@ -792,6 +859,9 @@ namespace RootView.EditorTools
                 }
                 return;
             }
+            // what Stop asked of the step's processes, still at it: the step is judged once it is done, its process not let go under it
+            if (killing != null && !killing.IsCompleted) return;
+            killing = null;
             int code = waiting != null && waiting.Status == TaskStatus.RanToCompletion ? waiting.Result : -1;
             waiting = null;
             process?.Dispose();
@@ -918,12 +988,32 @@ namespace RootView.EditorTools
             chain.Ended?.Invoke(chain);
         }
 
-        /// <summary>Stops the step that runs: what its shell started first, then the shell. The chain then ends, said stopped (<see cref="Poll"/>).</summary>
+        /// <summary>
+        /// Stops the step that runs: what its shell started first, then the shell, off the main thread (finding them and
+        /// waiting for them to end can take seconds). Its lines end with <see cref="StoppedMark"/>. The chain then ends, said
+        /// stopped (<see cref="Poll"/>).
+        /// </summary>
         public static void Stop()
         {
             if (running == null || process == null) return;
+            if (killing != null && !killing.IsCompleted) return; // asked already: what the step started is being stopped
+            if (!stopping) Mark(StoppedMark);
             stopping = true;
-            Kill(process);
+            Process shell = process;
+            killing = Task.Run(() => Kill(shell));
+        }
+
+        // RootView's windows, and an Inspector of a display, drawn again as lines come: at most four times a second, and once
+        // a second all the same for an Inspector's clock, which nothing else moves (RootView's windows draw themselves ten
+        // times a second at most, their clock with them).
+        private static void RepaintForLines()
+        {
+            long now = Stopwatch.GetTimestamp(), added = LinesAdded, since = now - repaintedAt;
+            if (since < Stopwatch.Frequency / 4 || (added == linesRepainted && since < Stopwatch.Frequency)) return;
+            repaintedAt = now;
+            linesRepainted = added;
+            RootViewWindow.RepaintAll();
+            EventDisplayEditor.RepaintShown();
         }
 
         /// <summary>
@@ -936,7 +1026,17 @@ namespace RootView.EditorTools
             if (running == null) return;
             if (process != null)
             {
+                if (!stopping) Mark(StoppedMark);
                 stopping = true;
+                // what a Stop asked, if it is still at it, waited for a moment; then the processes are asked here, at once:
+                // nothing waits for them after this
+                try
+                {
+                    killing?.Wait(3000);
+                }
+                catch (AggregateException)
+                {
+                }
                 Kill(process);
                 try
                 {
@@ -964,6 +1064,7 @@ namespace RootView.EditorTools
             process?.Dispose();
             process = null;
             waiting = null;
+            killing = null;
         }
 
         /// <summary>

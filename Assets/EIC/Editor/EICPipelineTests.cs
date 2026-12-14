@@ -554,6 +554,7 @@ namespace EIC.Tests
             RunnerSuggestion local = EICEventDisplay.LocalImage;
             Assert.That(local.RunIn, Does.StartWith("docker run --rm --init --pull never ").And.EndWith(" bash -lc {line}"));
             Assert.That(local.RunIn, Does.Contain("-v \"{project}:{project}\""), "the project's folder, where it is on this computer");
+            Assert.That(local.RunIn, Does.Contain(" -e PYTHONUNBUFFERED=1 "), "npsim's lines as they come: the runner's own setting does not reach into the container");
             Assert.That(local.RunIn, Does.Not.Contain(" -w ").And.Not.Contain("docker pull"), "each step goes to its own folder itself");
             Assert.That(local.SetUp, Is.EqualTo("export PYTHONPATH=/opt/local/lib/root${PYTHONPATH:+:$PYTHONPATH}"));
             Assert.That(local.Name, Does.Contain("never pulled"));
@@ -575,7 +576,7 @@ namespace EIC.Tests
             string wrapped = Pipeline.Wrap("npsim --help", records, local.SetUp, local.RunIn, new Dictionary<string, string> { ["project"] = Project }, out string problem);
             Assert.That(problem, Is.Null);
             const string Docker = "docker() { for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }\n";
-            string expected = "[run]\n[--rm]\n[--init]\n[--pull]\n[never]\n[--platform]\n[linux/amd64]\n[-v]\n[" + Project + ":" + Project + "]\n"
+            string expected = "[run]\n[--rm]\n[--init]\n[--pull]\n[never]\n[--platform]\n[linux/amd64]\n[-e]\n[PYTHONUNBUFFERED=1]\n[-v]\n[" + Project + ":" + Project + "]\n"
                 + "[eic-shell-container:latest]\n[bash]\n[-lc]\n"
                 + "[set -e\nexport PYTHONPATH=/opt/local/lib/root${PYTHONPATH:+:$PYTHONPATH}\nset +e\ncd '" + records + "' && npsim --help]\n";
             foreach (string shell in new[] { "/bin/sh", "/bin/bash", "/bin/zsh" })
@@ -663,6 +664,71 @@ namespace EIC.Tests
             Assert.That(EICEventDisplay.FailureSaid(reconstruct, 1, "reading geometry from epic.xml\n[ERROR] a collection was not found"), Is.Null,
                 "a line that does not name the description: nothing more to say");
             Assert.That(EICEventDisplay.FailureSaid(null, 2, null), Is.Null);
+        }
+
+        // Lines of a reconstruction that ended well (fired-6: Simulate, Merge, Reconstruct, Segment), as its logs hold them: every
+        // kind of line that bears an error's mark, and others about them.
+        private static readonly string[] RunThatEndedWell =
+        {
+            "Info in <TGeoManager::TGeoManager>: Geometry default, Detector Geometry created",
+            "Geant4Kernel     WARN  +++ Multi-threaded mode requested, but not supported by this compilation of Geant4.",
+            "Abort gap: 100 crossings",
+            "Error in <TChain::SetBranchAddress>: unknown branch -> SubEventHeaders",
+            "Error in <TChain::SetBranchAddress>: unknown branch -> DIRCBarHits",
+            "Error in <TChain::SetBranchAddress>: unknown branch -> _DIRCBarHits_particle",
+            "16:10:11.005  [warn] Setting signal handler USR1. Use to write status info to the named pipe.",
+            "16:10:11.005  [info]   Install prefix:  /Users/someone/.conda/envs/eic" + new string('\0', 222),
+            "VolumeManager    ERROR lookupContext: Failed to search Volume context 000B00510608B11F [Unknown identifier]",
+            "[e:0] [BVTX:SiBarrelVertexRecHits] [error] Failed to get position and dimension for cell ID b00510608b11f: VolumeManager: lookupContext: Failed to search Volume context 000B00510608B11F [Unknown identifier]",
+            "[e:0] [MPGD:MPGDBarrelRecHits] [error] Failed to get position and dimension for cell ID ff9bff4d0002603d: VolumeManager: lookupContext: Failed to search Volume context FF9BFF4D0002603D [Unknown identifier]",
+            "[e:0] [LOWQ2:TaggerTrackerTransportationPreML] [error] No beam electrons found",
+            "[e:0] [FOFFMTRK:ForwardOffMRecParticles] [error] No beam protons found",
+            "[e:0] [RPOTS:ForwardRomanPotStaticRecParticles] [error] No beam protons found",
+            "[e:0] [JEventProcessorPODIO] [error] Omitting PODIO collection 'ForwardOffMRecLabFrameParticles' due to exception: JOmniFactory: Failed to get collection ForwardOffMRecParticles: No beam protons found.",
+            "[e:0] [JEventProcessorPODIO] [error] Omitting PODIO collection 'ForwardOffMRecParticles' due to exception: No beam protons found.",
+            "16:10:34.374  [info]    description: Time error (ns) assumed for calorimeter hits that carry none, per hit collection prefix: prefix=a,b;... gives hypot(a/sqrt(E[GeV]), b).",
+            "[e:0] [BVTX:SiBarrelVertexRecHitFrame] [error] Failed to get position and dimension for cell ID b00510608b11f: VolumeManager: lookupContext: Failed to search Volume context 000B00510608B11F [Unknown identifier]",
+        };
+
+        [Test]
+        public void ALogOfARunThatEndedWellHoldsNoError()
+        {
+            // as the log shows them while the steps run: RootView's own reading, then the EIC's word on its lines
+            var generic = new RunLog();
+            var eic = new RunLog();
+            foreach (string line in RunThatEndedWell)
+            {
+                generic.Add(line);
+                eic.Add(line, false, EICEventDisplay.LineKindOf);
+            }
+            Assert.That(generic.Errors, Is.EqualTo(12), "what bears an error's mark, read without the EIC");
+            Assert.That(eic.Errors, Is.Zero, "every one of them known harmless");
+            Assert.That(eic.Warnings, Is.EqualTo(2), "the warnings stay warnings");
+            var lines = new RunLog.Line[RunThatEndedWell.Length];
+            eic.CopyLast(lines, out _);
+            Assert.That(lines.Count(one => one.Kind == LogLineKind.Quiet), Is.EqualTo(12), "shown grey");
+            Assert.That(lines.First(one => one.Text.Contains("Install prefix")).Text, Does.EndWith("/envs/eic"), "the NULs of JANA2's banner taken out");
+            Assert.That(EICEventDisplay.LineKindOf("Abort gap: 100 crossings"), Is.Null, "what the EIC does not know is RootView's to read");
+            Assert.That(EICEventDisplay.LineKindOf(null), Is.Null);
+
+            // what says a step cannot end well, whatever its marks
+            Assert.That(EICEventDisplay.LineKindOf("  Message:  The candidate GNN /Users/someone/Software/eic-shell/share/models/candidate-gnn-20261209-prod12.onnx was trained with other reconstruction settings (/Users/someone/Software/eic-shell/share/models/candidate-gnn-20261209-prod12.settings.json):"),
+                Is.EqualTo(LogLineKind.Error));
+            Assert.That(EICEventDisplay.LineKindOf("ModuleNotFoundError: No module named 'ROOT'"), Is.EqualTo(LogLineKind.Error));
+            Assert.That(EICEventDisplay.LineKindOf("docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"), Is.EqualTo(LogLineKind.Error));
+            Assert.That(EICEventDisplay.LineKindOf("Unable to find image 'eic-shell-container:latest' locally"), Is.EqualTo(LogLineKind.Error));
+
+            // the display's word is the same, whichever step
+            EICEventDisplay display = Make(out GameObject holder);
+            try
+            {
+                foreach (string line in RunThatEndedWell)
+                    Assert.That(display.KindOfLogLine(null, line), Is.EqualTo(EICEventDisplay.LineKindOf(line)), line);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holder);
+            }
         }
 
         [Test]

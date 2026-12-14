@@ -11,8 +11,9 @@ namespace RootView.Tests
     /// <summary>
     /// The runner of an experiment's steps (<see cref="PipelineRunner"/>), on stand-in programs each test writes into a folder
     /// of its own: each step a process of its own through the login shell, in order, the first that fails ending the run;
-    /// judged by the files it writes; its record and log kept beside them; Run in and Set up as the user sets them
-    /// (<see cref="PipelineRunner.RunnerOf"/>). The plans are made from declarations written here (<see cref="Pipeline.Plan"/>).
+    /// judged by the files it writes; its record and log kept beside them, and its last lines as they come; Run in and Set up
+    /// as the user sets them (<see cref="PipelineRunner.RunnerOf"/>). The plans are made from declarations written here
+    /// (<see cref="Pipeline.Plan"/>).
     /// </summary>
     public sealed class PipelineRunnerTests
     {
@@ -365,9 +366,12 @@ echo ""$name ran in $PWD""
             Assert.That(PipelineRunner.NowSaid, Does.StartWith("Merge (1 of 2) · 0:0"), "its program named only when it is not the step's own name");
             var clock = Stopwatch.StartNew();
             PipelineRunner.Stop();
+            Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(0.5), "what the step started is stopped off the main thread: Stop returns at once");
             Assert.That(PipelineRunner.Wait(20), Is.True);
             ours = false;
             Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(10), "stopped, not waited for");
+            Assert.That(chain.LogAt(0).Text(), Does.Contain(PipelineRunner.StoppedMark), "its lines say it was stopped");
+            Assert.That(File.ReadAllText(plan["merge"].LogFile), Does.Not.Contain(PipelineRunner.StoppedMark), "its log file holds only what it wrote");
             Assert.That(chain.Stopped, Is.True);
             Assert.That(chain.Failed, Is.True);
             Assert.That(chain.Said, Does.StartWith("Stopped at Merge after ").And.EndWith(": the events shown stay as they are."));
@@ -439,6 +443,109 @@ echo ""$name ran in $PWD""
             {
                 foreach (string left in new[] { Left, LeftLonger }) Ended(left);
             }
+        }
+
+        /// <summary>
+        /// A step's lines kept as they come, both streams, its last 500 in its own view and every one in its log file; each
+        /// step's in its own, said what they are with the experiment's word; Python's written as they come.
+        /// </summary>
+        [Test]
+        public void AStepsLinesAreKeptAsTheyCome()
+        {
+            Runner(string.Empty);
+            // 1000 lines on each stream, after a first one and a pause (the step running, its line already in its view)
+            string loud = "echo first; sleep 0.5; for i in $(seq 1 1000); do echo \"out $i\"; echo \"err $i\" >&2; done; "
+                          + Program("merge") + " -n {events} -o {merged} {input} > /dev/null";
+            string unbuffered = "echo \"python unbuffered: ${PYTHONUNBUFFERED:-no}\"; " + Program("reconstruct") + " --out={output} {merged}";
+            Pipeline plan = Pipeline.Plan(Declared(Merge(loud), Reconstruct(unbuffered)));
+            var asked = new List<string>();
+            var chain = new PipelineRunner.Chain(plan, plan.Running)
+            {
+                KindOfLine = (step, line) =>
+                {
+                    lock (asked) asked.Add(step?.Step.Id);
+                    return line == "err 1000" ? LogLineKind.Error : line == "out 1000" ? LogLineKind.Quiet : (LogLineKind?)null;
+                },
+            };
+            long before = PipelineRunner.LinesAdded;
+            Assert.That(PipelineRunner.Start(chain, out string problem), Is.True, problem);
+            ours = true;
+            // its first line is there while it runs
+            bool seen = false;
+            var clock = Stopwatch.StartNew();
+            while (PipelineRunner.Running && !seen && clock.Elapsed.TotalSeconds < 10)
+            {
+                PipelineRunner.Poll();
+                seen = PipelineRunner.Step?.Step.Id == "merge" && PipelineRunner.RunningLog?.Added > 0;
+                System.Threading.Thread.Sleep(10);
+            }
+            Assert.That(seen, Is.True, "a line of the step running, while it runs");
+            Assert.That(PipelineRunner.RunningLog, Is.SameAs(chain.LogAt(0)));
+            Assert.That(PipelineRunner.Wait(60), Is.True);
+            ours = false;
+            Assert.That(chain.Failed, Is.False, chain.Said + "\n" + chain.Log);
+            Assert.That(PipelineRunner.RunningLog, Is.Null, "nothing runs");
+
+            // every line in its log file: "first", then 1000 on each stream (and whatever the user's login shell says first)
+            string[] file = File.ReadAllLines(chain.LogFileAt(0));
+            Assert.That(chain.LogFileAt(0), Is.EqualTo(plan["merge"].LogFile));
+            Assert.That(Array.FindAll(file, line => line.StartsWith("out ", StringComparison.Ordinal) || line.StartsWith("err ", StringComparison.Ordinal)), Has.Length.EqualTo(2000));
+            Assert.That(file, Has.Member("first").And.Member("out 1").And.Member("err 1").And.Member("out 1000").And.Member("err 1000"));
+            RunLog merge = chain.LogAt(0);
+            Assert.That(merge.Added, Is.EqualTo(file.Length), "as many as its log file has");
+            Assert.That(merge.Written, Is.EqualTo(file.Length));
+            Assert.That(merge.Count, Is.EqualTo(RunLog.Kept), "its last 500");
+            var lines = new RunLog.Line[RunLog.Kept];
+            Assert.That(merge.CopyLast(lines, out _), Is.EqualTo(RunLog.Kept));
+            // each stream's in the order it wrote them, its error stream's said so
+            var last = new Dictionary<string, int>();
+            for (int i = 0; i < RunLog.Kept; i++)
+            {
+                string[] parts = lines[i].Text.Split(' ');
+                Assert.That(parts, Has.Length.EqualTo(2), lines[i].Text);
+                int at = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                if (last.TryGetValue(parts[0], out int was)) Assert.That(at, Is.EqualTo(was + 1), lines[i].Text);
+                last[parts[0]] = at;
+                Assert.That(lines[i].Stderr, Is.EqualTo(parts[0] == "err"), lines[i].Text);
+            }
+            Assert.That(lines[RunLog.Kept - 1].Text, Is.EqualTo("out 1000").Or.EqualTo("err 1000"));
+            Assert.That((merge.Errors, merge.Warnings), Is.EqualTo((1, 0)), "the experiment's word: err 1000 an error, out 1000 harmless");
+
+            // each step its own lines; the experiment asked of each line, with its step
+            RunLog reconstruct = chain.LogAt(1);
+            string python = Environment.GetEnvironmentVariable("PYTHONUNBUFFERED");
+            Assert.That(reconstruct.Text(), Does.Contain("python unbuffered: " + (string.IsNullOrEmpty(python) ? "1" : python)), "Python writes its lines as they come");
+            Assert.That(reconstruct.Text(), Does.Contain("reconstruct ran in ").And.Not.Contain("out "));
+            Assert.That(merge.Text(), Does.Not.Contain("reconstruct ran in "));
+            lock (asked)
+            {
+                Assert.That(asked.FindAll(id => id == "merge"), Has.Count.EqualTo(file.Length));
+                Assert.That(asked.FindAll(id => id == "reconstruct"), Has.Count.EqualTo(reconstruct.Written));
+            }
+            Assert.That(PipelineRunner.LinesAdded - before, Is.GreaterThanOrEqualTo(merge.Written + reconstruct.Written));
+            Assert.That(chain.PlaceOf(plan["reconstruct"]), Is.EqualTo(1));
+            Assert.That(chain.PlaceOf(Pipeline.Plan(Declared(Merge(loud), Reconstruct(unbuffered)))["merge"]), Is.EqualTo(0), "a step of another plan of the same run");
+            Assert.That(chain.LogAt(2), Is.Null);
+            Assert.That(chain.LogFileAt(-1), Is.Null);
+
+            // started again: emptied, its lines those of the new run (stopped there)
+            Assert.That(PipelineRunner.Start(chain, out problem), Is.True, problem);
+            ours = true;
+            Assert.That(chain.LogAt(1).Added, Is.Zero, "emptied as it starts");
+            Assert.That(chain.LogAt(0).Added, Is.LessThan(2000));
+            clock.Restart();
+            while (PipelineRunner.Running && !chain.LogAt(0).Text().Contains("first\n") && clock.Elapsed.TotalSeconds < 10)
+            {
+                PipelineRunner.Poll();
+                System.Threading.Thread.Sleep(10);
+            }
+            PipelineRunner.Stop();
+            Assert.That(PipelineRunner.Wait(20), Is.True);
+            ours = false;
+            Assert.That(chain.Stopped, Is.True);
+            string again = chain.LogAt(0).Text();
+            Assert.That(again, Does.Contain("first\n" + PipelineRunner.StoppedMark), "the mark after what it wrote, in its place");
+            Assert.That(chain.LogAt(1).Added, Is.Zero, "not run");
         }
 
         [Test]

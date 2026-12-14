@@ -659,6 +659,16 @@ namespace RootView.Rendering
         /// <summary>What the experiment knows of a step's failure from its exit code and the end of its log; null: nothing more.</summary>
         public virtual string SaidOfFailure(PlannedStep step, int exit, string logEnd) => null;
 
+        /// <summary>
+        /// What the experiment knows a line of a step's log to be (<paramref name="step"/>: null when not known, for a display's
+        /// whole command or a run from before the scripts were last loaded):
+        /// <see cref="LogLineKind.Quiet"/> for one every run that ends well writes though it says error,
+        /// <see cref="LogLineKind.Error"/> for one that says the run cannot end well; null: as RootView reads it (the usual
+        /// marks of errors and warnings). Called off the main thread while the step runs, once for each line it writes: plain
+        /// work on the string only, nothing of Unity's and nothing of the display's state.
+        /// </summary>
+        public virtual LogLineKind? KindOfLogLine(PlannedStep step, string line) => null;
+
         /// <summary>What a file's name loses to name a run, longest first (<see cref="Pipeline.NameOf"/>).</summary>
         public virtual IReadOnlyList<string> FileEndings => DefaultEndings;
 

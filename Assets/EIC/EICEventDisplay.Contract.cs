@@ -348,15 +348,16 @@ namespace EIC
 
         /// <summary>
         /// The eic-shell image already on this computer, as Run in's menu offers it: each step's line in a container of
-        /// it (Docker), never pulled, the project's folder seen at its own place; Set up gives npsim ROOT's Python.
-        /// Offered only: it runs only once the user picks it.
+        /// it (Docker), never pulled, the project's folder seen at its own place, Python's lines written as they come
+        /// (PYTHONUNBUFFERED, which the runner sets for the steps it starts but which does not reach into a container by
+        /// itself); Set up gives npsim ROOT's Python. Offered only: it runs only once the user picks it.
         /// </summary>
         public static RunnerSuggestion LocalImage => new RunnerSuggestion
         {
             Name = "The local eic-shell image (Docker, never pulled)",
-            RunIn = "docker run --rm --init --pull never --platform linux/amd64 -v \"{project}:{project}\" eic-shell-container:latest bash -lc {line}",
+            RunIn = "docker run --rm --init --pull never --platform linux/amd64 -e PYTHONUNBUFFERED=1 -v \"{project}:{project}\" eic-shell-container:latest bash -lc {line}",
             SetUp = RootPython,
-            Note = "The eic-shell image already on this computer: it is never pulled. Only the project's folder is seen inside it, at the same place. Set up gives npsim ROOT's Python, which a login shell of this image leaves out; --init lets Stop reach the program.",
+            Note = "The eic-shell image already on this computer: it is never pulled. Only the project's folder is seen inside it, at the same place. Set up gives npsim ROOT's Python, which a login shell of this image leaves out; --init lets Stop reach the program; PYTHONUNBUFFERED=1 has npsim's lines shown as they come.",
         };
 
         // The conda setup's script: its folder from EIC_SHELL, else where it is cloned on this computer.
@@ -381,6 +382,40 @@ namespace EIC
             "npsim, timeframe_builder and eicrecon must be found: in the login shell, or through Run in (" + PipelineWhere + ").";
 
         public override string SaidOfFailure(PlannedStep step, int exit, string logEnd) => FailureSaid(step?.Step, exit, logEnd);
+
+        public override LogLineKind? KindOfLogLine(PlannedStep step, string line) => LineKindOf(line);
+
+        // What every run that ends well writes, though it says error: EICrecon's far-forward and low-Q² factories finding no
+        // beam proton or electron in a collision that has none (and the collections made from them, left out), cell IDs of
+        // the vertex and MPGD layers that the geometry has no volume for (DD4hep's VolumeManager, and the hits' factories
+        // after it), and the branches timeframe_builder asks of a simulation that npsim does not write.
+        private static readonly string[] HarmlessLines =
+        {
+            "No beam protons found", "No beam electrons found", "Omitting PODIO collection", "Failed to search Volume context",
+            "Failed to get position and dimension for cell ID", "TChain::SetBranchAddress>: unknown branch",
+        };
+
+        // What says a step cannot end well, whatever marks it bears: the GNN model's guard, a Python module missing (npsim
+        // without ROOT's Python), Docker not running, the image not on this computer (FailureSaid says what to do).
+        private static readonly string[] FatalLines =
+        {
+            "was trained with other reconstruction settings", "No module named", "Cannot connect to the Docker daemon", "Unable to find image",
+        };
+
+        /// <summary>
+        /// What a line of the EIC's steps' logs is, as the EIC knows it: <see cref="LogLineKind.Error"/> for one that says the
+        /// step cannot end well, <see cref="LogLineKind.Quiet"/> for one every run that ends well writes though it says error;
+        /// null: as RootView reads it. Plain work on the string: it is called off the main thread, for each line.
+        /// </summary>
+        public static LogLineKind? LineKindOf(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return null;
+            foreach (string fatal in FatalLines)
+                if (Holds(line, fatal)) return LogLineKind.Error;
+            foreach (string harmless in HarmlessLines)
+                if (Holds(line, harmless)) return LogLineKind.Quiet;
+            return null;
+        }
 
         /// <summary>
         /// What the EIC knows of a step's failure from its exit code and the end of its log; null: nothing more. npsim

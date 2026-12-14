@@ -424,6 +424,8 @@ namespace RootView.EditorTools
         {
             chain.Note = display.CommandNote;
             if (!chain.OfACommand) chain.SaidOfFailure = display.SaidOfFailure;
+            // the experiment's own reading of its programs' lines (what is a warning, an error), for the live log too
+            chain.KindOfLine = display.KindOfLogLine;
             chain.Ended = ended => Ended(display, ended, then);
             if (!PipelineRunner.Start(chain, out string problem)) return Fail(problem ?? "It could not start.", chain.OfACommand ? null : chain.Line);
             LastFailed = false;
