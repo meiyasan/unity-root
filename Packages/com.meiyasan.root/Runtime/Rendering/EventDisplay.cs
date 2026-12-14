@@ -965,20 +965,45 @@ namespace RootView.Rendering
         /// <summary>Forgets the event file's plan kept by <see cref="PlanFor"/>: worked out again at its next use (after a run, after Run in or Set up changed).</summary>
         public void ForgetPlan() => plan = null;
 
-        /// <summary>The first step in use that simulates (takes the generation, makes the simulation), with a line and not switched off; null: none.</summary>
-        public PipelineStep Simulator
+        /// <summary>
+        /// What this experiment's events are simulated with (<see cref="EventSimulator"/>). By default RootView's own Geant4
+        /// (<see cref="Geant4Simulator.Default"/>), run here in the editor; a display whose steps hold one that simulates
+        /// (it takes the generation, makes the simulation) and that names no simulator of its own: that step
+        /// (<see cref="StepSimulator"/>). An experiment with a simulator of its own gives it here, its step the first of
+        /// <see cref="Steps"/>.
+        /// </summary>
+        public virtual EventSimulator SimulatedWith
         {
             get
             {
                 IReadOnlyList<PipelineStep> declared = Steps;
-                if (declared == null) return null;
-                foreach (PipelineStep step in declared)
-                {
-                    if (step == null || !step.Simulates || IsOff(step.Id)) continue;
-                    StepKept kept = KeptOf(step.Id);
-                    if (!string.IsNullOrWhiteSpace(step.Line) || (kept != null && !string.IsNullOrWhiteSpace(kept.Line))) return step;
-                }
-                return null;
+                if (declared != null)
+                    foreach (PipelineStep step in declared)
+                        if (step != null && step.Simulates)
+                        {
+                            // one made for the step as long as the step is the same: the steps are asked for many times a pass
+                            if (stepSimulator == null || !ReferenceEquals(stepSimulatedBy, step)) { stepSimulator = new StepSimulator(step); stepSimulatedBy = step; }
+                            return stepSimulator;
+                        }
+                return Geant4Simulator.Default;
+            }
+        }
+
+        [NonSerialized] private StepSimulator stepSimulator;
+        [NonSerialized] private PipelineStep stepSimulatedBy;
+
+        /// <summary>
+        /// The step that runs the simulator (<see cref="SimulatedWith"/>), when it is one of the chain's, in use: with a line
+        /// and not switched off; null when the simulation is made here (RootView's Geant4), or that step is off.
+        /// </summary>
+        public PipelineStep Simulator
+        {
+            get
+            {
+                PipelineStep step = SimulatedWith?.StepIn(this);
+                if (step == null || !step.Simulates || IsOff(step.Id)) return null;
+                StepKept kept = KeptOf(step.Id);
+                return !string.IsNullOrWhiteSpace(step.Line) || (kept != null && !string.IsNullOrWhiteSpace(kept.Line)) ? step : null;
             }
         }
 

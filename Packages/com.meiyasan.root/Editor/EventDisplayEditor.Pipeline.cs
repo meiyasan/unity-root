@@ -444,7 +444,13 @@ namespace RootView.EditorTools
             }
             if (firedView)
             {
-                if (display.Simulator == null) PanelStyle.Note($"No step simulates (none with a line, or it is switched off): {EventDisplayRun.EventReconstructWhere} then reconstructs an event from the simulation made here.");
+                // what the experiment's events are simulated with (EventDisplay.SimulatedWith): RootView's Geant4 here by default
+                EventSimulator with = display.SimulatedWith;
+                if (display.Simulator == null)
+                    PanelStyle.Note(with == null || with.RunsHere
+                        ? $"Simulated with {(with ?? Geant4Simulator.Default).Name}, here: {EventDisplayRun.EventReconstructWhere} then reconstructs an event from the simulation made here."
+                        : $"{with.Name}'s step is switched off or has no line: {EventDisplayRun.EventReconstructWhere} then reconstructs an event from the simulation made here ({Geant4Simulator.Default.Name}).",
+                        (with ?? Geant4Simulator.Default).Does);
                 else if (fired != null) PanelStyle.Note($"The steps of {EventDisplayRun.Named(fired)}: an event's steps run from {EventDisplayRun.EventReconstructWhere}.");
                 else PanelStyle.Note($"An example ({EventDisplayRun.ExampleName}): the event shown was not fired. An event's steps run from {EventDisplayRun.EventReconstructWhere}.");
             }

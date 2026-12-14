@@ -114,6 +114,9 @@ namespace EIC
         /// made of stays as it is (<see cref="StepsMadeOf"/>): a window drawn asks for them a dozen times a pass, and each
         /// making was some 100 KB of garbage.
         /// </summary>
+        /// <summary>The EIC's events are simulated with npsim (<see cref="NpsimSimulator"/>), the first step of its chain, not with RootView's own Geant4.</summary>
+        public override EventSimulator SimulatedWith => NpsimSimulator.Instance;
+
         public override IReadOnlyList<PipelineStep> Steps =>
             KeptSteps(StepsMadeOf, from => StepsOf(from.DetectorConfig, from.SimulationOptions, from.Parameters));
 
@@ -148,27 +151,8 @@ namespace EIC
         public static IReadOnlyList<PipelineStep> StepsOf(string detectorConfig, bool simulationOptions, bool parameters)
         {
             bool configured = !string.IsNullOrWhiteSpace(detectorConfig);
-            var simulation = new List<string>
-            {
-                "--compactFile \"${DETECTOR_PATH}/" + (configured ? "{detector_config}" : "${DETECTOR_CONFIG}") + ".xml\"",
-                "--inputFiles {generation}",
-                "--outputFile {input}",
-                "--numberOfEvents {events}",
-            };
-            // the user's own options, as written, on npsim's line
-            if (simulationOptions) simulation.Add("{simulation_options}");
-            var simulate = new PipelineStep("simulate", "Simulate", "npsim")
-            {
-                Does = "Simulates the generated events in ePIC (npsim: DD4hep's Geant4), into what the detector scored (EDM4hep).",
-                Line = CommandTemplate.Continued("npsim", simulation),
-                Reads = { "generation" },
-                Writes = { { "input", ".simulated.edm4hep.root", "the generated events simulated in ePIC" } },
-                Takes = Stage.Generator,
-                Makes = Stage.Simulation,
-                OnlyWith = { "generation" },
-                OffWhy = "No Generation file: the Simulation chosen above is used as it is (npsim runs for a fired event).",
-                TimeoutSeconds = 6 * 3600,
-            };
+            // npsim, the EIC's simulator (Simulation/NpsimSimulator.cs), the chain's first step
+            PipelineStep simulate = NpsimSimulator.StepOf(detectorConfig, simulationOptions);
             var merge = new PipelineStep("merge", "Merge", "timeframe_builder")
             {
                 Does = "Lays the noise over each event of the simulation at random times within the frame (timeframe_builder), its particles marked as background.",

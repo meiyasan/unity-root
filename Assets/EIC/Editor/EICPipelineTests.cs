@@ -490,6 +490,10 @@ namespace EIC.Tests
                 Assert.That(display.DefaultCommand, Is.Not.Empty);
                 Assert.That(display.FormerDefaultCommands.ToList(), Is.Not.Empty);
                 Assert.That(display.Simulator, Is.SameAs(kept[0]), "Simulate is the step that simulates");
+                Assert.That(display.SimulatedWith, Is.SameAs(NpsimSimulator.Instance), "the EIC's events are simulated with npsim, not RootView's Geant4");
+                Assert.That((display.SimulatedWith.Name, display.SimulatedWith.RunsHere), Is.EqualTo(("npsim", false)));
+                Assert.That(NpsimSimulator.Instance.StepIn(display), Is.SameAs(kept[0]), "npsim's step is the chain's first");
+                Assert.That(Said(kept[0]), Is.EqualTo(Said(NpsimSimulator.StepOf("epic_craterlake_10x100", true))), "the chain's Simulate is npsim's step as its simulator makes it");
                 display.ForgetStepsIfDefault();
                 Assert.That(display.Steps, Is.SameAs(kept));
                 Assert.That(kept.Select(Said), Is.EqualTo(before), "nothing that reads them changed them");
