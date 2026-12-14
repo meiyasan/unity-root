@@ -227,6 +227,10 @@ namespace RootView.EditorTools
                     if (restored != null && restored.HasHitLayer)
                     {
                         layer.Size = restored.HitSize;
+                        layer.WorldSize = restored.HitWorldSize;
+                        layer.ScaleWithZoom = restored.HitScaleWithZoom;
+                        layer.LeastPixels = restored.HitLeastPixels;
+                        layer.MostPixels = restored.HitMostPixels;
                         layer.ColourBy = (HitColour)restored.HitColourBy;
                         layer.AllHits = false; // as tracks: the player shows the hits; the whole event is its end (EventPlayer.End)
                     }
@@ -344,6 +348,10 @@ namespace RootView.EditorTools
             public FireSetup Fire = new FireSetup();
             public bool HasHitLayer, AllHits;
             public float HitSize = 7f;
+            // the marks' size in the detector as the view is zoomed (a session kept before it: the defaults)
+            public float HitWorldSize = HitLayer.DefaultWorldSize;
+            public bool HitScaleWithZoom = true;
+            public float HitLeastPixels = 2f, HitMostPixels = 24f;
             public int HitColourBy;
         }
 
@@ -380,6 +388,10 @@ namespace RootView.EditorTools
                     if (hits == null) continue;
                     session.HasHitLayer = true;
                     session.HitSize = hits.Size;
+                    session.HitWorldSize = hits.WorldSize;
+                    session.HitScaleWithZoom = hits.ScaleWithZoom;
+                    session.HitLeastPixels = hits.LeastPixels;
+                    session.HitMostPixels = hits.MostPixels;
                     session.HitColourBy = (int)hits.ColourBy;
                     session.AllHits = hits.AllHits;
                     break;

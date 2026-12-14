@@ -181,7 +181,7 @@ namespace RootView.Rendering
             if (markerMaterial != null)
             {
                 markerMaterial.SetFloat(MarkerTimeId, wholeTracks ? 1e30f : (float)clock);
-                markerMaterial.SetFloat(MarkerFlareId, 1e-6f);
+                markerMaterial.SetFloat(MarkerFlareId, 0f); // no flare: the hit shader flares nothing at 0 (a marker exactly at the clock too)
                 markerMaterial.SetFloat(HiddenOpacityId, Glow ? 1f : hiddenOpacity);
                 markerMaterial.SetFloat(HitLayer.DecodeId, plainColours ? 1f : 0f);
             }

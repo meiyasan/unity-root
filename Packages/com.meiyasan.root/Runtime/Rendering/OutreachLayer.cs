@@ -211,14 +211,13 @@ namespace RootView.Rendering
 
         // The flash's fading in nanoseconds of the event: the seconds asked for at the pace the event is
         // played (a nanosecond is a tenth of a second at the slow-down set first), within a quarter of it.
+        // (The hits' flare is timed the same way: EventPlayer.NsPerSecondOf.)
         private float FadeNs
         {
             get
             {
                 double span = current.TimeMax - current.TimeMin;
-                double perSecond = EventPlayer.SecondsPerMicrosecond > 0 ? System.Math.Abs(EventPlayer.Speed) * 1000.0 / EventPlayer.SecondsPerMicrosecond
-                    : span > 0 ? span / System.Math.Max(EventPlayer.Duration, 0.05) : 10.0;
-                double fade = FlashSeconds / 2.0 * perSecond; // settled by about twice its fade
+                double fade = FlashSeconds / 2.0 * EventPlayer.NsPerSecondOf(current); // settled by about twice its fade
                 if (span > 0) fade = System.Math.Min(fade, 0.25 * span);
                 return (float)System.Math.Max(0.05, fade);
             }

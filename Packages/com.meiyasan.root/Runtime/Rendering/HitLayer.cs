@@ -43,11 +43,41 @@ namespace RootView.Rendering
         public static Color UnsegmentedGrey = new Color(0.5f, 0.5f, 0.5f, 0.6f);
 
         /// <summary>
-        /// The detector's own noise among the reconstructed hits, in the plain look: its marks this much of the
-        /// size of the others, and this much of their opacity, and drawn under them. Thousands of them, as
-        /// large and as solid as the hits that are judged, were one blob over those.
+        /// The detector's own noise among the reconstructed hits, a step of the reconstruction switched on, and what a
+        /// segmentation rejected while it is judged, in both looks: their marks this much of the size of the others, and
+        /// this much of their opacity, and drawn under them. Thousands of them, as large and as solid as the hits that are
+        /// judged, were one blob over those.
         /// </summary>
         public static float NoiseSize = 0.6f, NoiseOpacity = 0.4f;
+
+        /// <summary>
+        /// About how long a hit's flare lasts as the event plays, in seconds of play at the pace set
+        /// (<see cref="EventPlayer.NsPerSecondOf"/>), as the vertex's light is timed: a shower is seen arriving at any
+        /// pace, and settles in a moment. Within a fiftieth of the event; none while it does not play (<see cref="FlareNs"/>).
+        /// </summary>
+        public static float FlareSeconds = 0.3f;
+
+        /// <summary>How much larger a mark is as its hit arrives, at most: 0.6, 1.6 times its size, settling to its own.</summary>
+        public static float FlareGrow = 0.6f;
+
+        /// <summary>How much larger the mark of a hit of the particle picked out is (<see cref="EventSelection.Particle"/>).</summary>
+        public const float PickedSize = 1.7f;
+
+        /// <summary>
+        /// How long a hit's flare lasts on an event's clock, ns: <see cref="FlareSeconds"/> of play at the pace set, within a
+        /// fiftieth of the event (a 29 ns gun event flares over half a nanosecond; a 7 µs time frame over 3 ns at the first
+        /// slow-down, not 140: that was 14 s of play, and a frame paused after its collision kept every hit of it flared);
+        /// 0, no flare, while the event does not play — paused, stepped, scrubbed, at its end: what stands still is drawn
+        /// as it is.
+        /// </summary>
+        public static float FlareNs(Physics.Event e, bool playing)
+        {
+            if (!playing || e == null) return 0f;
+            double flare = FlareSeconds * EventPlayer.NsPerSecondOf(e);
+            double span = e.TimeMax - e.TimeMin;
+            if (span > 0) flare = System.Math.Min(flare, span / 50.0);
+            return (float)System.Math.Max(0.0, flare);
+        }
 
         /// <summary>A hit's colour by its collision: 1, 2, 3 and later in their colours; 0 (rejected) grey (-1, not segmented, is not drawn by it).</summary>
         public static Color SlotColour(int slot) => slot >= 1 ? SlotColours[Mathf.Min(slot, SlotColours.Length) - 1] : UnsegmentedGrey;
@@ -80,6 +110,9 @@ namespace RootView.Rendering
         /// </summary>
         public static string[] SkipCollections = new string[0];
         private static readonly int TimeId = Shader.PropertyToID("_RVHitTime"), FlareId = Shader.PropertyToID("_RVHitFlare");
+        private static readonly int FlareGrowId = Shader.PropertyToID("_RVHitFlareGrow");
+        private static readonly int WorldId = Shader.PropertyToID("_RVHitWorld"), AskedId = Shader.PropertyToID("_RVHitAsked");
+        private static readonly int LeastId = Shader.PropertyToID("_RVHitLeast"), MostId = Shader.PropertyToID("_RVHitMost");
         private static readonly int HiddenOpacityId = Shader.PropertyToID("_RVHiddenOpacity");
         internal static readonly int DecodeId = Shader.PropertyToID("_RVDecodeSRGB");
         // Whether the marks last built carry the plain look's colours — the style's, the stages', the palette's:
@@ -118,15 +151,62 @@ namespace RootView.Rendering
             }
         }
 
-        [Tooltip("Diameter of a hit's mark, in pixels.")]
+        [Tooltip("Diameter of a hit's mark, in pixels, where it keeps one size on screen (Scale with zoom off, or no world size).")]
         [SerializeField, Range(2f, 24f)] private float size = 7f;
+        [Tooltip("Diameter of a hit's mark in the detector, cm, where it scales with the zoom: larger as the view comes closer, smaller as it draws back, within Least and Most pixels. 0: Size pixels whatever the zoom.")]
+        [SerializeField, Range(0f, MostWorldSize)] private float worldSize = DefaultWorldSize;
+        [Tooltip("A hit's mark grows and shrinks with the zoom, World size in the detector within Least and Most pixels, the same rule for every hit. Off: Size pixels whatever the zoom (a picture whose marks keep one size).")]
+        [SerializeField] private bool scaleWithZoom = true;
+        [Tooltip("The least a mark's diameter is on screen as it scales with the zoom, pixels: seen however far the view draws back.")]
+        [SerializeField, Range(0.5f, 24f)] private float leastPixels = 2f;
+        [Tooltip("The most a mark's diameter is on screen as it scales with the zoom, pixels: never a blot however near the view comes.")]
+        [SerializeField, Range(2f, 64f)] private float mostPixels = 24f;
         [SerializeField] private HitColour colourBy = HitColour.Particle;
         [Tooltip("How strongly a hit shows where the detector is in front of it. 0: not at all.")]
         [SerializeField, Range(0f, 1f)] private float hiddenOpacity = 0.5f;
         [Tooltip("Show every hit, whatever the clock says.")]
         [SerializeField, HideInInspector] private bool allHits; // off while the player shows the hits as its clock reaches them (the whole event is its end, EventPlayer.End)
 
+        /// <summary>
+        /// The diameter of a hit's mark, pixels, where marks keep one size on screen; where they scale with the zoom
+        /// (<see cref="ScalesWithZoom"/>), what the smaller and larger marks are measured against (a quiet hit 0.6 of it, one
+        /// picked out 1.7: the same shares of the mark at any zoom).
+        /// </summary>
         public float Size { get => size; set { size = Mathf.Clamp(value, 2f, 24f); Rebuild(); } }
+
+        /// <summary>A world size unless one is chosen, cm: about the 7 pixels of old at the outreach camera's framing of a whole detector.</summary>
+        public const float DefaultWorldSize = 7f;
+        /// <summary>The largest world size offered, cm.</summary>
+        public const float MostWorldSize = 50f;
+
+        /// <summary>
+        /// The diameter of a hit's mark in the detector, cm, where marks scale with the zoom (<see cref="ScaleWithZoom"/>),
+        /// within <see cref="LeastPixels"/> and <see cref="MostPixels"/> on screen; 0: <see cref="Size"/> pixels whatever the zoom.
+        /// </summary>
+        public float WorldSize { get => worldSize; set { worldSize = Mathf.Clamp(value, 0f, MostWorldSize); Refit(); } }
+
+        /// <summary>
+        /// Whether a hit's mark grows and shrinks with the zoom (<see cref="WorldSize"/> in the detector, within
+        /// <see cref="LeastPixels"/> and <see cref="MostPixels"/>), the same rule for every hit; off, <see cref="Size"/>
+        /// pixels whatever the zoom, as a picture whose marks keep one size wants.
+        /// </summary>
+        public bool ScaleWithZoom { get => scaleWithZoom; set { scaleWithZoom = value; Refit(); } }
+
+        /// <summary>The least a mark's diameter is on screen as it scales with the zoom, the view's pixels: seen however far the view draws back.</summary>
+        public float LeastPixels { get => leastPixels; set { leastPixels = Mathf.Clamp(value, 0.5f, 24f); ApplyClock(); } }
+
+        /// <summary>The most a mark's diameter is on screen as it scales with the zoom, the view's pixels (never below <see cref="LeastPixels"/>): never a blot however near.</summary>
+        public float MostPixels { get => mostPixels; set { mostPixels = Mathf.Clamp(value, 2f, 64f); ApplyClock(); } }
+
+        /// <summary>Whether the marks scale with the zoom now: asked (<see cref="ScaleWithZoom"/>) and given a world size.</summary>
+        public bool ScalesWithZoom => scaleWithZoom && worldSize > 0f;
+
+        /// <summary>
+        /// The diameter of a mark in the scene, metres, that the shader is given: <see cref="WorldSize"/> with the detector's
+        /// own scale (the hits are placed in its frame, in metres); 0 while the marks keep one size on screen.
+        /// </summary>
+        public float WorldDiameter => ScalesWithZoom ? worldSize * (float)DetectorFrame.MetresPerCentimetre * Mathf.Abs(transform.lossyScale.x) : 0f;
+
         public HitColour ColourBy { get => colourBy; set { colourBy = value; Rebuild(); } }
         public float HiddenOpacity { get => hiddenOpacity; set { hiddenOpacity = Mathf.Clamp01(value); ApplyClock(); } }
         public bool AllHits { get => allHits; set { allHits = value; ApplyClock(); } }
@@ -143,12 +223,34 @@ namespace RootView.Rendering
         private Mesh mesh;
         private Material material;
         private readonly List<double> times = new List<double>();
+        // The marks' places as built, before the room left round them for their size (FitBounds); and the detector's
+        // scale the shader was last given the marks' world size with.
+        private Bounds placed;
+        private float appliedScale = float.NaN;
+        // The size the marks last built were measured against (Size then): what the shader is told their sizes are shares
+        // of. The size field changed without a rebuild (in the Inspector) would else shrink every mark as it grew.
+        private float builtSize = 7f;
+
+        // Changed in the Inspector: the shader told, and the room round the marks left for their size. (A new Size reaches
+        // the marks at their next build: they keep the shares they were built with until then.)
+        private void OnValidate()
+        {
+            if (material != null) Refit();
+        }
 
         private void OnEnable()
         {
             if (!active.Contains(this)) active.Add(this);
             EventQueue.Register(this);
             DetectorRenderer.AnyRebuilt += OnDetectorRebuilt;
+            EventPlayer.PlayingChanged += OnPlayingChanged;
+        }
+
+        // Played, paused, stepped: the flare is drawn only while the event plays, and pausing does not move the clock that
+        // would otherwise tell this layer. A paused view settles at once.
+        private void OnPlayingChanged()
+        {
+            if (this != null) ApplyClock();
         }
 
         // The detector's geometry has (again) been read and drawn — after a script reload it is read
@@ -163,6 +265,7 @@ namespace RootView.Rendering
         {
             active.Remove(this);
             DetectorRenderer.AnyRebuilt -= OnDetectorRebuilt;
+            EventPlayer.PlayingChanged -= OnPlayingChanged;
             EventQueue.Unregister(this);
             EventPlayer.Forget(this);
             Discard();
@@ -199,6 +302,8 @@ namespace RootView.Rendering
             }
             if (Hits == 0 && Filtered == 0) return;
             if (ExplodedPlaces.Version(detector) != placedFor) Rebuild();
+            // the detector scaled: its marks' size in the world with it
+            else if (material != null && Mathf.Abs(transform.lossyScale.x) != appliedScale) ApplyClock();
         }
 
         private void ApplyClock()
@@ -222,8 +327,33 @@ namespace RootView.Rendering
             material.SetFloat(TimeId, allHits ? 1e30f : (float)clock);
             material.SetFloat(HiddenOpacityId, hiddenOpacity);
             material.SetFloat(DecodeId, plainColours ? 1f : 0f);
-            // The flare lasts a fiftieth of the event: seen at any playing speed.
-            material.SetFloat(FlareId, allHits ? 1e-6f : Mathf.Max(1e-6f, (float)(current.TimeMax - current.TimeMin) / 50f));
+            // The flare lasts a moment of play at the pace set, and only while the event plays (FlareNs).
+            material.SetFloat(FlareId, allHits ? 0f : FlareNs(current, EventPlayer.Playing));
+            material.SetFloat(FlareGrowId, Mathf.Max(0f, FlareGrow));
+            // The marks' size: in the detector, within bounds on screen, as the view is zoomed; or pixels whatever the zoom.
+            // The world size, quiet and picked marks keep their share of it: their size over the Size they were built with.
+            appliedScale = Mathf.Abs(transform.lossyScale.x);
+            material.SetFloat(WorldId, WorldDiameter);
+            material.SetFloat(AskedId, builtSize);
+            material.SetFloat(LeastId, leastPixels);
+            material.SetFloat(MostId, Mathf.Max(leastPixels, mostPixels));
+        }
+
+        // The world size changed, or whether it is used: the room left round the marks for it, and the shader told.
+        private void Refit()
+        {
+            FitBounds();
+            ApplyClock();
+        }
+
+        // A mark has no size until the shader gives it one: room round the marks' places for the largest one at the edge of
+        // the view — half a metre, or a mark of the world size picked out and at the height of its flare.
+        private void FitBounds()
+        {
+            if (mesh == null) return;
+            Bounds local = placed;
+            local.Expand(Mathf.Max(0.5f, (ScalesWithZoom ? worldSize * (float)DetectorFrame.MetresPerCentimetre : 0f) * PickedSize * (1f + Mathf.Max(0f, FlareGrow))));
+            mesh.bounds = local;
         }
 
         private void Discard()
@@ -464,12 +594,13 @@ namespace RootView.Rendering
                 Color own = default;
                 bool painted = !faint && !ownColour && light.Active && light.Paints(ItemKind.Hit, i, stage, out own);
                 if (painted) colour = new Color(own.r, own.g, own.b, colour.a);
-                // the detector's own noise, and what the segmentation rejected (or did not score, where it is judged) while
-                // its judgement or its filtering is drawn: there, and out of the way of what it kept (by collision, what it
-                // rejected is plain grey)
-                bool quiet = !faint && !painted && reconstructed
-                             && (bySegmentation ? slot <= 0 && colouring != SegmentationColouring.Collisions
-                                 : !lookOn && quality != null && slot < 0 && made == Reconstructed.Noise);
+                // the detector's own noise, a step of the reconstruction switched on, and what the segmentation rejected (or
+                // did not score, where it is judged) while its judgement or its filtering is drawn: there, and out of the way of
+                // what it kept (by collision, what it rejected is plain grey). In both looks: one size rule for every hit.
+                bool quiet = !faint && !painted
+                             && (step || (reconstructed
+                                 && (bySegmentation ? slot <= 0 && colouring != SegmentationColouring.Collisions
+                                     : quality != null && slot < 0 && made == Reconstructed.Noise)));
                 if (faint) colour = StageColours.Faded(colour);
                 // the background highlighted, what is of it in its colour (a colour chosen for the hits stays theirs)
                 else if (litBackground && !ownColour) colour = StageColours.AsBackground(colour);
@@ -506,7 +637,7 @@ namespace RootView.Rendering
                 else if (faint) mark *= NoiseSize; // (its opacity is the faint grey's already)
                 if (picked >= 0)
                 {
-                    if (particle == picked) mark = size * 1.7f;
+                    if (particle == picked) mark = size * PickedSize;
                     else colour.a *= 0.3f;
                 }
                 // With the part it lies in, if the detector is taken apart (ExplodedPlaces).
@@ -529,6 +660,7 @@ namespace RootView.Rendering
             EventPlayer.Drawn(this, current, times); // what is drawn paces the skipping of quiet time
 
             mesh.Clear();
+            builtSize = size; // the size the marks' sizes (uv1.y) are multiples of
             mesh.SetVertices(positions);
             mesh.SetUVs(0, corners);
             mesh.SetUVs(1, when);
@@ -541,10 +673,9 @@ namespace RootView.Rendering
                 indices = faintIndices;
             }
             mesh.SetTriangles(indices, 0, true);
-            // A mark has no size until the shader gives it one: room for one at the edge of the view.
-            Bounds local = mesh.bounds;
-            local.Expand(0.5f);
-            mesh.bounds = local;
+            // A mark has no size until the shader gives it one: room for one at the edge of the view (FitBounds).
+            placed = mesh.bounds;
+            FitBounds();
             ApplyClock();
         }
     }

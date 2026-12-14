@@ -291,13 +291,15 @@ namespace RootView.Tests
                 Assert.GreaterOrEqual(order[0], 8, "the noise's mark is drawn first: under the others");
                 Assert.Less(order[17], 8);
 
-                // the outreach look draws its picture as it did
+                // the outreach look draws it the same: one size rule for every hit, whatever the look (its noise drawn full
+                // size and solid was 4,010 marks over a frame's judged hits)
                 TrackLayer.StyleOverride = OutreachDisplay.Style(new OutreachLook());
                 ParticleStyleTable.NotifyChanged();
                 hits = Hits(host);
-                Assert.AreEqual(layer.Size, hits[2].Size, 1e-4f);
-                Assert.AreEqual(TrackLayer.StyleOverride.Default.Colour.a, hits[2].Colour.a, 1e-4f);
-                Assert.AreEqual(0, HitMesh(host).triangles[0], "in the event's order");
+                Assert.AreEqual(layer.Size * HitLayer.NoiseSize, hits[2].Size, 1e-4f, "smaller in the outreach look too");
+                Assert.AreEqual(TrackLayer.StyleOverride.Default.Colour.a * HitLayer.NoiseOpacity, hits[2].Colour.a, 1e-4f, "and fainter");
+                Assert.AreEqual(layer.Size, hits[1].Size, 1e-4f, "what is judged: its full mark");
+                Assert.GreaterOrEqual(HitMesh(host).triangles[0], 8, "and under the others");
             }
         }
 

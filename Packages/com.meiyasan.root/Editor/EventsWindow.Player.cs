@@ -11,29 +11,58 @@ namespace RootView.EditorTools
     // Playing the event shown: the play and speed rows, the events kept as a table, and how the event is drawn (stages, tracks, hits).
     public sealed partial class EventsWindow
     {
-        // How hits are drawn: what colours them, and their size on screen. Always there, so that it is found:
-        // greyed, with the reason in its tooltip, while there are no hits to draw.
+        /// <summary>What Scale with zoom does, on: a hit's mark sized in the detector, held within a few pixels on screen.</summary>
+        internal const string ScaleWithZoomTip = "A hit's mark grows and shrinks with the zoom: its size in the detector (cm), within 2 and 24 pixels on screen, the same rule for every hit. Quiet hits (noise, steps, rejected) are 0.6 of it, a picked particle's 1.7.";
+        /// <summary>What Scale with zoom does, off: one size on screen.</summary>
+        internal const string OneSizeOnScreenTip = "Every hit's mark one size on screen, in pixels, whatever the zoom: as a picture whose marks keep one size wants. On: its size in the detector, growing and shrinking with the zoom.";
+
+        // How hits are drawn: what colours them, and how large their marks are: a size in the detector that grows and
+        // shrinks with the zoom (Scale with zoom), or one size on screen. Always there, so that it is found: greyed, with
+        // the reason in its tooltip, while there are no hits to draw.
         private static void HitsSection(Physics.Event current)
         {
             HitLayer hits = EventTools.HitsOnDetector();
             string cannot = hits == null ? "No detector is shown: hits are drawn in one." : current.Hits.Count == 0 ? "The event shown has no hits." : null;
+            bool zoom = hits != null && hits.ScaleWithZoom;
             using (new EditorGUI.DisabledScope(cannot != null))
-            using (new EditorGUILayout.HorizontalScope())
             {
-                // the size in pixels is said in the tooltip: a "px" after the slider ran the row off a narrow window
-                EditorGUILayout.PrefixLabel(new GUIContent("Hits", cannot ?? "A mark at each hit, appearing when the clock reaches its time: what colours it, and how large it is on screen, in pixels."));
-                if (hits == null)
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    // no layer to read its colour and size from
-                    PanelStyle.InlineNote(new GUIContent("no detector shown", cannot), GUILayout.MinWidth(0));
-                    return;
+                    // the unit is said in the tooltip: a "px" or "cm" after the slider ran the row off a narrow window
+                    EditorGUILayout.PrefixLabel(new GUIContent("Hits", cannot ?? (zoom
+                        ? $"A mark at each hit, appearing when the clock reaches its time: what colours it, and how large it is in the detector, in centimetres ({HitLayer.DefaultWorldSize:0} at first), growing and shrinking with the zoom within 2 and 24 pixels on screen (Scale with zoom). At 0, one size on screen, in pixels."
+                        : "A mark at each hit, appearing when the clock reaches its time: what colours it, and how large it is on screen, in pixels, whatever the zoom (Scale with zoom off).")));
+                    if (hits == null)
+                    {
+                        // no layer to read its colour and size from
+                        PanelStyle.InlineNote(new GUIContent("no detector shown", cannot), GUILayout.MinWidth(0));
+                        return;
+                    }
+                    EditorGUI.BeginChangeCheck();
+                    var by = (HitColour)EditorGUILayout.EnumPopup(hits.ColourBy, GUILayout.Width(84));
+                    // the size the marks are given: in the detector while they scale with the zoom, else on screen
+                    if (zoom)
+                    {
+                        float centimetres = EditorGUILayout.Slider(hits.WorldSize, 0f, HitLayer.MostWorldSize, GUILayout.MinWidth(40));
+                        if (!Mathf.Approximately(centimetres, hits.WorldSize)) hits.WorldSize = centimetres;
+                    }
+                    else
+                    {
+                        float size = EditorGUILayout.Slider(hits.Size, 2f, 24f, GUILayout.MinWidth(40));
+                        if (!Mathf.Approximately(size, hits.Size)) hits.Size = size;
+                    }
+                    if (by != hits.ColourBy) hits.ColourBy = by;
+                    if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
                 }
-                EditorGUI.BeginChangeCheck();
-                var by = (HitColour)EditorGUILayout.EnumPopup(hits.ColourBy, GUILayout.Width(84));
-                float size = EditorGUILayout.Slider(hits.Size, 2f, 24f, GUILayout.MinWidth(40));
-                if (by != hits.ColourBy) hits.ColourBy = by;
-                if (!Mathf.Approximately(size, hits.Size)) hits.Size = size;
-                if (EditorGUI.EndChangeCheck()) SceneView.RepaintAll();
+                if (hits != null)
+                {
+                    bool scale = EditorGUILayout.Toggle(new GUIContent("Scale with zoom", zoom ? ScaleWithZoomTip : OneSizeOnScreenTip), zoom);
+                    if (scale != zoom)
+                    {
+                        hits.ScaleWithZoom = scale;
+                        SceneView.RepaintAll();
+                    }
+                }
             }
             if (cannot != null || hits.ColourBy == HitColour.Particle || TrackLayer.StyleOverride != null) return;
             // the hits' own colours, not the particles': what they run over, and what the legend's then say

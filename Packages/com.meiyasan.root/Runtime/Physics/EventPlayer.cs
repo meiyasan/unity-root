@@ -31,7 +31,29 @@ namespace RootView.Physics
         /// <summary>Changes whenever the list does. A cheap way for a panel or a save to notice.</summary>
         public static long Version { get; private set; }
 
-        public static bool Playing { get; private set; }
+        /// <summary>
+        /// Whether the clock moves on as real time passes (<see cref="Advance"/>). Paused, stepped, scrubbed, at the end:
+        /// not. Each change is said by <see cref="PlayingChanged"/>.
+        /// </summary>
+        public static bool Playing
+        {
+            get => playing;
+            private set
+            {
+                if (playing == value) return;
+                playing = value;
+                PlayingChanged?.Invoke();
+            }
+        }
+
+        private static bool playing;
+
+        /// <summary>
+        /// Raised whenever <see cref="Playing"/> changes, however it changed (Play, Pause, a step, End, the next event
+        /// begun, an event's end reached). Pausing does not move the clock, so what is drawn by whether the event plays
+        /// (the hits' flare) is told here, not by the clock.
+        /// </summary>
+        public static event Action PlayingChanged;
 
         /// <summary>
         /// At the end of the event shown, play it again from its beginning. Wins over
@@ -225,6 +247,20 @@ namespace RootView.Physics
             double span = e != null ? e.TimeMax - e.TimeMin : 0;
             if (SecondsPerMicrosecond > 0 && span > 0) return Math.Max(0.05, span / 1000.0 * SecondsPerMicrosecond);
             return Math.Max(0.05, Duration);
+        }
+
+        /// <summary>
+        /// How many nanoseconds of an event's clock pass in a second of play, at the pace set (the slow-down and the speed,
+        /// either way); with every event played in <see cref="Duration"/>, its span over that. A flash meant to last a moment
+        /// of play (the vertex's light, a hit's flare) lasts that many nanoseconds for each second: the same moment at any
+        /// pace. (Paced by activity, <see cref="Pace"/>, the clock goes faster or slower than this where little or much
+        /// happens: near enough for a flash.)
+        /// </summary>
+        public static double NsPerSecondOf(Event e)
+        {
+            double span = e != null ? e.TimeMax - e.TimeMin : 0;
+            return SecondsPerMicrosecond > 0 ? Math.Abs(Speed) * 1000.0 / SecondsPerMicrosecond
+                : span > 0 ? Math.Abs(Speed) * span / Math.Max(Duration, 0.05) : 10.0;
         }
 
         /// <summary>Multiplies the rate; below zero the event runs backwards.</summary>
