@@ -235,7 +235,8 @@ namespace RootView.Tests
                 StageColours.On = true;
                 Assert.AreEqual(2, towers.Of(RecHits).Count);
                 OutreachLayer.TowerRecord simulated = towers.One(SimHits);
-                Painted(OnATower(StageColours.Simulated, own), simulated.Colour, "the simulation's colour, darker");
+                // (the reconstruction held against the simulation: what was simulated in the quiet grey of its hits and its chip)
+                Painted(OnATower(StageColours.SimulatedJudged, own), simulated.Colour, "the simulation's colour, darker: its grey beside the judgement");
                 Assert.AreEqual("simulated", simulated.Says);
             }
         }
@@ -252,7 +253,7 @@ namespace RootView.Tests
                 StageColours.Highlight = Stage.Simulation;
                 OutreachLayer.TowerRecord simulated = towers.One(SimHits);
                 Assert.IsFalse(simulated.Faint);
-                Painted(OnATower(StageColours.Simulated, own), simulated.Colour, "the simulation highlighted: in its colour, darker");
+                Painted(OnATower(StageColours.SimulatedJudged, own), simulated.Colour, "the simulation highlighted: in its colour, darker (its grey beside the judgement)");
                 OutreachLayer.TowerRecord reconstructed = towers.One(RecHits);
                 Assert.IsTrue(reconstructed.Faint, "the reconstruction under the simulation highlighted");
                 Painted(grey, reconstructed.Colour, "grey and faint");

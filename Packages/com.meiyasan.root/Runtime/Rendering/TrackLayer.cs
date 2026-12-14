@@ -359,9 +359,16 @@ namespace RootView.Rendering
                             // another source in the background's colour
                             colour = StageColours.Over(colour, table.Stage[start], owner.Kind == ItemKind.Track ? quality.OfTrack(owner.Index) : Reconstructed.Unknown, quality.HasSimulation && colourBy == null, quality.TracksLinked,
                                 owner.Kind == ItemKind.Particle && particles.IsBackground(owner.Index), keySimulation);
-                            // a particle that left hits and has no track: its path dashed (dotted where every
-                            // simulated path is the one colour, and a neutral's is the dashed one)
-                            if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index)) lineStyle = keySimulation ? StageColours.MissedKeyLineStyle : StageColours.MissedLineStyle;
+                            // a particle that left hits and has no track: its path dotted (a neutral's is the dashed one),
+                            // in the missed magenta, in either look (decoded where the look's colours are used as they are)
+                            if (owner.Kind == ItemKind.Particle && quality.ParticleMissed(owner.Index))
+                            {
+                                lineStyle = keySimulation ? StageColours.MissedKeyLineStyle : StageColours.MissedLineStyle;
+                                // dotted, a thin path was lost: half as wide again, two pixels at least
+                                width = Mathf.Max(width * 1.5f, 2f);
+                                Color magenta = plainColours ? StageColours.Missed : StageColours.FromSRGB(StageColours.Missed);
+                                colour = new Color(magenta.r, magenta.g, magenta.b, colour.a);
+                            }
                         }
                         // The incoming beams are what an event begins with: drawn heavy, so that they are
                         // seen along a beam pipe that lies exactly where they do.

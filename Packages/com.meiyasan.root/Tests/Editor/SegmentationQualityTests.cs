@@ -741,16 +741,23 @@ namespace RootView.Tests
                 StageColours.JudgeSegmentation = true;
                 Assert.That(Same(Colours(drawn.Host)[right], StageColours.Good));
 
-                // the outreach look draws what is chosen too, the same in both looks: the judgement, or the collisions
+                // the outreach look draws what is chosen too, the same in both looks: the judgement, or the collisions; beside
+                // the judgement, what was simulated in the look's quiet grey (its chip's, the look's colours not decoded), not in
+                // its collision's colour: collision 2's orange is the shared hits' too
                 TrackLayer.StyleOverride = OutreachDisplay.Style(new OutreachLook());
                 ParticleStyleTable.NotifyChanged();
                 hits = Colours(drawn.Host);
                 Assert.That(Same(hits[right], StageColours.Good), "the right collision: " + hits[right]);
                 Assert.That(Same(hits[wrong], StageColours.Wrong), "a collision's hit rejected: " + hits[wrong]);
+                Color grey = StageColours.FromSRGB(StageColours.SimulatedJudged);
+                Assert.That(Same(hits[0], grey), "a simulated hit of collision 1, in the outreach look: " + hits[0]);
+                Assert.That(Same(hits[3], grey), "a simulated hit of collision 2, not in the shared hits' orange: " + hits[3]);
                 StageColours.Segmentation = SegmentationColouring.Collisions;
                 hits = Colours(drawn.Host);
                 Assert.AreEqual(HitLayer.SlotColour(2), hits[right]);
                 Assert.AreEqual(HitLayer.SlotColour(0), hits[wrong]);
+                Assert.AreEqual(HitLayer.SlotColour(1), hits[0], "by collision, the outreach look's picture as it was: the simulated hits in the truth's collisions' colours");
+                Assert.AreEqual(HitLayer.SlotColour(2), hits[3]);
                 StageColours.Segmentation = SegmentationColouring.RightOrWrong;
                 TrackLayer.StyleOverride = null;
                 ParticleStyleTable.NotifyChanged();
@@ -759,6 +766,52 @@ namespace RootView.Tests
                 Truth.Code = null;
                 layer.Rebuild();
                 Assert.AreEqual(HitLayer.SlotColour(2), Colours(drawn.Host)[right]);
+            }
+        }
+
+        [Test]
+        public void BesideTheJudgementWhatWasSimulatedIsNeverInTheOutreachLooksGreen()
+        {
+            using (var drawn = new Drawn())
+            {
+                var layer = drawn.Host.AddComponent<HitLayer>();
+                layer.AllHits = true;
+                var f = new Frame();
+                int a = f.Particle(Alpha), g = f.Particle(Gamma);
+                int[] simulated = { f.SimHit(a, 10), f.SimHit(a, 20), f.SimHit(g, 100) };
+                int right = f.RecHit(10, 1);
+                f.RecHit(20, 1);
+                f.RecHit(100, 2);
+                Event e = f.Build();
+                // the outreach look as its display sets it: its style, and its one colour for every hit
+                var look = new OutreachLook();
+                TrackLayer.StyleOverride = OutreachDisplay.Style(look);
+                HitLayer.ColourOverride = look.HitColour;
+                EventQueue.Push(e);
+                Assert.AreEqual(e.Hits.Count, layer.Hits);
+                Assert.IsTrue(Judging(layer).Did, "the judgement drawn in the outreach look");
+                Color[] hits = Colours(drawn.Host);
+                Assert.That(Same(hits[right], StageColours.Good), "the right collision's green: " + hits[right]);
+
+                // what was simulated: not the look's green (0.35, 1, 0.4), read as the right collision's (0.15, 1, 0.3), but a
+                // quiet grey, so that only what is judged is green, orange or red; as solid as the look's hits
+                Color grey = StageColours.FromSRGB(StageColours.SimulatedJudged);
+                foreach (int i in simulated)
+                {
+                    Assert.IsFalse(Same(hits[i], look.HitColour), "simulated hit " + i + ", not in the look's green: " + hits[i]);
+                    Assert.IsFalse(Same(hits[i], StageColours.Good), "simulated hit " + i + ", not in the judgement's: " + hits[i]);
+                    Assert.That(Same(hits[i], grey), "simulated hit " + i + ", in the quiet grey: " + hits[i]);
+                    Assert.AreEqual(look.HitColour.a, hits[i].a, 1e-4f, "simulated hit " + i + ", as solid as the look's hits");
+                    Assert.AreEqual(layer.Size, Sizes(drawn.Host)[i], 1e-4f, "simulated hit " + i + ", its full mark");
+                }
+
+                // the judgement not drawn, the look's picture as it was: what was simulated in its collision's colour
+                StageColours.Segmentation = SegmentationColouring.Collisions;
+                hits = Colours(drawn.Host);
+                Assert.AreEqual((true, false), Judging(layer));
+                Assert.AreEqual(HitLayer.SlotColour(1), hits[simulated[0]]);
+                Assert.AreEqual(HitLayer.SlotColour(2), hits[simulated[2]]);
+                StageColours.Segmentation = SegmentationColouring.RightOrWrong;
             }
         }
 

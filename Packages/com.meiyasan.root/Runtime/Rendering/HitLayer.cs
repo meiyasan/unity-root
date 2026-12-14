@@ -501,13 +501,21 @@ namespace RootView.Rendering
             SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
             segmentationJudgeable = verdict != null && !ownColour && StageColours.CanJudgeSegmentation(current);
             segmentationJudged = segmented != null;
-            // What was simulated in the one colour of its stage, where the reconstruction is held against it.
-            bool keySimulation = StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle && byQuantity == null;
+            // What was simulated in the one colour of its stage: in the plain look where the reconstruction is held against
+            // it; and while the segmentation's judgement is drawn (in the outreach look a quiet grey, below). Green, orange and red are then the
+            // judgement's alone: the outreach look's own hit colour, a green, was read as the right collision's (1,827
+            // simulated hits of a frame, its barrel calorimeter's steps among them, taken for hits judged right).
+            bool keySimulation = byQuantity == null && ((StageColours.KeySimulation(quality) && plainColours && colourBy == HitColour.Particle) || segmented != null);
+            // In the outreach look, whose own hit colour is a green, what was simulated is a quiet grey wherever something is
+            // judged (the reconstruction held against the simulation, or a segmentation's judgement drawn): the look's green
+            // read as the reconstruction's good one, and only what is judged is in green, orange or red.
+            bool greySimulation = !plainColours && byQuantity == null && (segmented != null || (quality != null && quality.Compared));
             // The Filtering's cursors (FrameOverlay): another candidate's hits, or what is not of the collision lit, grey; in a
             // frame overlay with no candidate lit, each candidate's reconstructed hits in its colour.
             CandidateLight light = CandidateLight.For(current);
             // The collections the experiment says are steps of the reconstruction on its way (roles, above): neither the
-            // simulation nor what was made of it, grey and faint under any highlight, never lit as its stage.
+            // simulation nor what was made of it, grey and faint under any highlight, never lit as its stage; quiet
+            // otherwise, under the rest.
             for (int i = 0; i < table.Count; i++)
             {
                 int particle = table.Particle[i];
@@ -558,6 +566,14 @@ namespace RootView.Rendering
                     background = owned && !reconstructed && particles.IsBackground(particle);
                     if (background && !StageColours.ShowBackground) continue;
                     if (!ownColour) colour = StageColours.Over(colour, stage, made, quality.HasSimulation && byQuantity == null, quality.HitsCompared, background, keySimulation);
+                    // (the simulation's blue as its chip shows it in the outreach look too, whose marks' colours the shader
+                    // takes as they are)
+                    if (keySimulation && !plainColours && !ownColour && stage == Stage.Simulation && !background) colour = StageColours.FromSRGB(colour);
+                    if (greySimulation && !ownColour && stage == Stage.Simulation && !background)
+                    {
+                        Color grey = StageColours.FromSRGB(StageColours.SimulatedJudged);
+                        colour = new Color(grey.r, grey.g, grey.b, colour.a);
+                    }
                     missed = quality.HitMissed(i); // simulated, and nothing reconstructed stands for it: a ring
                 }
                 else
@@ -571,11 +587,19 @@ namespace RootView.Rendering
                 bool ofBackground = background || (reconstructed && known != null && known.OfHit(i) == Reconstructed.Background);
                 // The collision before how well the hit was reconstructed. Of the ground truth's, for a simulated hit: in the
                 // outreach look each; in the plain look only a hit of a collision (what is of none — the background, the
-                // unknown — keeps its sand or its stage's colour), only in an event of several, and not while the
-                // segmentation is judged.
+                // unknown — keeps its sand or its stage's colour), only in an event of several. Not while the segmentation
+                // is judged, in either look: a collision's orange is the shared hits' too.
                 if (bySegmentation) colour = SegmentedColour(colouring.Value, slot, judgement);
-                else if (!reconstructed && slot >= 0 && !ownColour && (lookOn || (slot > 0 && truthSlots && segmented == null)))
+                else if (!reconstructed && slot >= 0 && !ownColour && segmented == null && (lookOn || (slot > 0 && truthSlots)))
                     colour = SlotColour(slot);
+                // What the reconstruction missed: a ring in its own magenta, in either look (the outreach look's marks take
+                // their colour as it is given, so it is decoded there as its chip shows it), its opacity kept; the user's own
+                // colour for hits kept. Not the wrong's red: the opposite fault.
+                if (missed && !ownColour)
+                {
+                    Color magenta = plainColours ? StageColours.Missed : StageColours.FromSRGB(StageColours.Missed);
+                    colour = new Color(magenta.r, magenta.g, magenta.b, colour.a);
+                }
                 // What the segmentation rightly rejected (noise: of no collision, judged right): grey and faint, highlight or
                 // none, never in the right collision's green, which is the reconstruction's colour too.
                 bool rightlyRejected = judged && colouring == SegmentationColouring.RightOrWrong && slot == 0 && judgement == Segmented.Right;

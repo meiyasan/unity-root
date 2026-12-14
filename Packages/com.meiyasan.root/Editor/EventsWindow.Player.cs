@@ -1562,6 +1562,8 @@ namespace RootView.EditorTools
             ParticleStyleTable style = ParticleStyleTable.Current;
             bool byQuantity = !string.IsNullOrEmpty(style.ColourBy);
             bool key = StageColours.KeySimulation(q) && !byQuantity;
+            // the outreach look's simulated hits while something is judged: a quiet grey (HitLayer), not the look's green
+            bool greyInLook = TrackLayer.StyleOverride != null && !byQuantity && (HitLayer.JudgesSegmentation(current) || (q != null && q.Compared));
             bool styleDraws = plain && !key; // what was simulated in the style's own colours
             bool whiteGenerated = !plain || (q.HasSimulation && !byQuantity);
             bool anyGenerated = Holds(current, Stage.Generator), anySimulated = Holds(current, Stage.Simulation), anyReconstructed = Holds(current, Stage.Reconstruction);
@@ -1585,10 +1587,13 @@ namespace RootView.EditorTools
                 },
                 new Chip
                 {
-                    Colour = Grey(Stage.Simulation) ? StageColours.Faint : StageColours.Simulated, Colours = styleDraws && !Grey(Stage.Simulation) ? StageColours.BandsOf(style, Stage.Simulation) : null, Text = anySimulated ? "simulated" : "simulated: none",
+                    Colour = Grey(Stage.Simulation) ? StageColours.Faint : greyInLook ? StageColours.SimulatedJudged : StageColours.Simulated, Colours = styleDraws && !greyInLook && !Grey(Stage.Simulation) ? StageColours.BandsOf(style, Stage.Simulation) : null, Text = anySimulated ? "simulated" : "simulated: none",
                     Tooltip = "What the simulation made of it in the detector. " +
-                              (key ? "In this one blue while the event's reconstruction is held against it: the particle style's own colours would be taken for the reconstruction's. (An event with no reconstruction, or the stage colours off: the style's colours.)"
+                              (greyInLook ? "Its hits in a quiet grey while something is judged (the reconstruction held against the simulation, or a segmentation's judgement): green, orange and red are the judgement's alone, and the look's own green was taken for the good one."
+                                  : key ? "In this one blue while the event's reconstruction is held against it: the particle style's own colours would be taken for the reconstruction's. (An event with no reconstruction, or the stage colours off: the style's colours.)"
                                   : styleDraws ? "In the particle style's own colours (" + RuleNames(style, Stage.Simulation) + "): " + Where.ViewerStyle + "."
+                                  // the outreach look's simulated hits beside a segmentation's judgement are the simulation's blue (HitLayer)
+                                  : HitLayer.JudgesSegmentation(current) ? "Beside the segmentation's judgement, in this one blue in either look: green, orange and red are the judgement's."
                                   : "In the look's own colours.") + (anySimulated ? "" : noneOfIt) + (Grey(Stage.Simulation) ? greyed : ""),
                     Shown = filter.Simulation, None = !anySimulated, Click = () => FlipStage(Stage.Simulation), Set = on => SetStage(Stage.Simulation, on), Of = Stage.Simulation,
                 },
@@ -1639,8 +1644,8 @@ namespace RootView.EditorTools
                 // (a ring in the simulation's colour: what was missed is drawn open, in the simulation's colours)
                 chips.Add(new Chip
                 {
-                    Colour = Grey(Stage.Simulation) ? StageColours.Faint : StageColours.Simulated, Colours = styleDraws && !Grey(Stage.Simulation) ? StageColours.BandsOf(style, Stage.Simulation) : null, Text = "missed " + LegendCounts.Said(drawn.MissedHits, drawn.MissedParticles, "particles"),
-                    Tooltip = "Simulated, and nothing reconstructed stands for it: a hit drawn as a ring, a particle's path " + (key ? "dotted, in the simulation's blue." : "dashed, in the simulation's colours.")
+                    Colour = Grey(Stage.Simulation) ? StageColours.Faint : StageColours.Missed, Text = "missed " + LegendCounts.Said(drawn.MissedHits, drawn.MissedParticles, "particles"),
+                    Tooltip = "Simulated, and nothing reconstructed stands for it, in a magenta of its own: a hit drawn as a ring, a particle's path dotted (a dashed path is a neutral's). Not the wrong's red, the opposite fault. A path curling round the beam is a charged particle of too little momentum across the field to be tracked, often one of the background's. A calorimeter's cell simulated with nothing reconstructed in it is a magenta piece of its tower."
                               + " A calorimeter's simulated hit with nothing reconstructed in its cell is counted here too: mostly energy under the reconstruction's threshold, which it reads as an empty cell, rather than something it failed to find."
                               + CountedFor(drawn.MissedHits, drawn.MissedParticles, q.Missed - drawn.MissedHits - drawn.MissedParticles - drawn.MissedLeftOut, "particles", filtered: drawn.MissedLeftOut) + (Grey(Stage.Simulation) ? greyed : ""),
                     Shown = filter.Simulation && StageColours.ShowMissed, Ring = true, Click = FlipMissed, Under = Stage.Simulation,

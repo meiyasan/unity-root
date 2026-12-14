@@ -81,6 +81,8 @@ Shader "RootView/Hit"
                 float share = abs(input.when.y) / max(_RVHitAsked, 1e-3);
                 diameter = clamp(_RVHitWorld * perMetre, _RVHitLeast, max(_RVHitMost, _RVHitLeast)) * share;
             }
+            // A ring (what the reconstruction missed) is a line round nothing: under seven pixels it is not seen as one.
+            if (input.when.y < 0) diameter = max(diameter, 7.0);
             float radius = 0.5 * diameter * (1.0 + _RVHitFlareGrow * flare);
             output.open = input.when.y < 0 ? 1.0 : 0.0;
             float reach = radius + 1.0; // a pixel more, for the soft edge

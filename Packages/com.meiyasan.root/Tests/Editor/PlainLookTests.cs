@@ -203,18 +203,19 @@ namespace RootView.Tests
                 float alpha = ParticleStyleTable.Current.Resolve(e, 1).Colour.a;
                 for (int i = 0; i < 6; i++)
                 {
-                    Assert.That(Same(hits[i].Colour, StageColours.Simulated), "simulated hit " + i + " in the simulation's blue, whatever its particle's charge: " + hits[i].Colour);
+                    if (hits[i].Size < 0f) Assert.That(Same(hits[i].Colour, StageColours.Missed), "missed hit " + i + " (a ring) in the missed magenta: " + hits[i].Colour);
+                    else Assert.That(Same(hits[i].Colour, StageColours.Simulated), "simulated hit " + i + " in the simulation's blue, whatever its particle's charge: " + hits[i].Colour);
                     Assert.AreEqual(alpha, hits[i].Colour.a, 1e-6f, "as solid as its style has it");
                 }
                 Assert.Greater(hits[0].Size, 0f, "a reconstructed hit stands for it: a full mark");
-                Assert.Less(hits[1].Size, 0f, "missed: a ring, in the same blue");
+                Assert.Less(hits[1].Size, 0f, "missed: a ring");
                 Assert.That(Same(hits[6].Colour, StageColours.Good));
                 Assert.That(Same(hits[7].Colour, StageColours.Wrong));
 
                 Dictionary<int, (Color Colour, float Style)> lines = Lines(host);
                 Assert.That(Same(lines[1].Colour, StageColours.Simulated), "the positive pion's path");
                 Assert.AreEqual(1f, lines[1].Style, "found: solid");
-                Assert.That(Same(lines[2].Colour, StageColours.Simulated), "the negative pion's path, not the style's red: " + lines[2].Colour);
+                Assert.That(Same(lines[2].Colour, StageColours.Missed), "the negative pion's path, missed: the missed magenta, not the style's red: " + lines[2].Colour);
                 Assert.AreEqual((float)StageColours.MissedKeyLineStyle, lines[2].Style, "missed: dotted (dashed is a neutral's)");
                 Assert.That(Same(lines[3].Colour, StageColours.Good), "the track linked to one particle");
 
@@ -223,7 +224,7 @@ namespace RootView.Tests
                 ParticleStyleTable.NotifyChanged();
                 Assert.IsFalse(Same(Hits(host)[0].Colour, StageColours.Simulated), "by momentum: the palette's");
                 Assert.IsFalse(Same(Lines(host)[1].Colour, StageColours.Simulated));
-                Assert.AreEqual((float)StageColours.MissedLineStyle, Lines(host)[2].Style, "and what was missed dashed, as ever");
+                Assert.AreEqual((float)StageColours.MissedLineStyle, Lines(host)[2].Style, "and what was missed dotted, as ever");
                 ParticleStyleTable.Current.ColourBy = "";
                 ParticleStyleTable.NotifyChanged();
 
@@ -231,18 +232,21 @@ namespace RootView.Tests
                 StageColours.On = false;
                 Color positive = ParticleStyleTable.Current.Resolve(e, 1).Colour, negative = ParticleStyleTable.Current.Resolve(e, 2).Colour;
                 Assert.IsFalse(Same(positive, negative));
-                Assert.That(Same(Hits(host)[0].Colour, positive));
-                Assert.That(Same(Hits(host)[3].Colour, negative));
-                Assert.That(Same(Lines(host)[2].Colour, negative));
+                Assert.That(Same(Hits(host)[0].Colour, positive), "off: hit 0 in the style's: " + Hits(host)[0].Colour);
+                Assert.That(Same(Hits(host)[3].Colour, negative), "off: hit 3 in the style's: " + Hits(host)[3].Colour);
+                Assert.That(Same(Lines(host)[2].Colour, negative), "off: the negative pion's path in the style's: " + Lines(host)[2].Colour);
                 StageColours.On = true;
-                Assert.That(Same(Hits(host)[3].Colour, StageColours.Simulated));
+                (Color Colour, float Size) again = Hits(host)[3];
+                Assert.That(Same(again.Colour, again.Size < 0f ? StageColours.Missed : StageColours.Simulated), "on again: hit 3 in the simulation's blue, or the missed magenta for a ring: " + again.Colour);
 
-                // the outreach look's picture is as it was: its own colours, what was missed dashed
+                // the outreach look's picture is as it was: its own colours, what was missed dotted (dashed is a neutral's)
                 ParticleStyleTable look = OutreachDisplay.Style(new OutreachLook());
                 TrackLayer.StyleOverride = look;
                 ParticleStyleTable.NotifyChanged();
                 Assert.IsFalse(StageColours.KeySimulation(RecoQuality.Of(e)));
-                Assert.That(Same(Hits(host)[0].Colour, look.Default.Colour), "the look's: " + Hits(host)[0].Colour);
+                // (its simulated hits a quiet grey: the reconstruction is held against them, and the look's green would be read
+                // as the good one; its paths keep the look's colour)
+                Assert.That(Same(Hits(host)[0].Colour, StageColours.FromSRGB(StageColours.SimulatedJudged)), "the look's quiet grey: " + Hits(host)[0].Colour);
                 Assert.That(Same(Lines(host)[1].Colour, look.Default.Colour));
                 Assert.AreEqual((float)StageColours.MissedLineStyle, Lines(host)[2].Style);
                 TrackLayer.StyleOverride = null;

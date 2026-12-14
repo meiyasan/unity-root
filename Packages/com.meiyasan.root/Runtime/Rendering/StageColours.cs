@@ -127,7 +127,7 @@ namespace RootView.Rendering
     /// too); what was reconstructed in a colour that says how it stands against the simulation —
     /// green when it stands for one thing of it, orange when that is ambiguous, red when nothing of the
     /// simulation is there (<see cref="RecoQuality"/>), hits and tracks alike. What the reconstruction
-    /// missed stays in the simulation's colours, drawn open: a hit as a ring, a particle's path dashed.
+    /// missed is drawn open, in a magenta of its own (<see cref="Missed"/>): a hit as a ring, a particle's path dotted.
     /// What was merged into the event from other sources (background) is drawn in a colour of its own
     /// at every stage: its particles, their simulated hits, and what was reconstructed of it alone.
     ///
@@ -565,13 +565,26 @@ namespace RootView.Rendering
         public static Color Generated = new Color(0.97f, 0.97f, 0.97f, 1f);
         /// <summary>
         /// The simulation's colour where one colour must stand for the stage: a badge, the legend, and, in the
-        /// scene, an event held against its reconstruction (<see cref="KeySimulation"/>). Elsewhere in the
-        /// scene, what was simulated keeps the particle style's own colours.
+        /// scene, an event held against its reconstruction (<see cref="KeySimulation"/>), and the simulated hits
+        /// beside a segmentation's judgement, in both looks (<see cref="HitLayer"/>: green, orange and red are
+        /// the judgement's then). Elsewhere in the scene, what was simulated keeps the particle style's own colours.
         /// </summary>
         public static Color Simulated = new Color(0.35f, 0.65f, 1.00f, 1f);
-        /// <summary>No longer used: what the reconstruction missed is drawn open, in the simulation's colours.</summary>
-        [System.Obsolete("What the reconstruction missed is drawn in the simulation's colours (Simulated, or the style's).")]
-        public static Color Missed = new Color(0.80f, 0.80f, 0.80f, 1f);
+
+        /// <summary>
+        /// What was simulated, in the outreach look, wherever something is judged (the reconstruction held against the
+        /// simulation, or a segmentation's judgement drawn): a quiet mid grey, so that green, orange and red are the
+        /// judgement's alone (the look's own hit colour is a green, which was read as the good one). Not lighter: drawn as
+        /// the look draws its colours, a light grey came out nearly white, and was taken for the generated white.
+        /// </summary>
+        public static Color SimulatedJudged = new Color(0.56f, 0.57f, 0.60f, 1f);
+        /// <summary>
+        /// What the reconstruction missed (simulated, and nothing reconstructed stands for it), in a colour of its own: a
+        /// magenta, drawn open (a hit as a ring, a particle's path dotted), in both looks and whatever the particle style. Not
+        /// the wrong's red, whose fault is the opposite one (reconstructed, and nothing simulated is there): the two read
+        /// apart at a glance. Apart from the noise's violet and the segmentation's dropped pink too.
+        /// </summary>
+        public static Color Missed = new Color(1.00f, 0.30f, 1.00f, 1f);
 
         /// <summary>
         /// Whether what was simulated is drawn in the one colour that stands for the simulation
@@ -583,6 +596,14 @@ namespace RootView.Rendering
         /// are coloured by a quantity, or by the user's own choice for hits, keeps those.)
         /// </summary>
         public static bool KeySimulation(RecoQuality quality) => on && quality != null && quality.Compared && TrackLayer.StyleOverride == null;
+
+        /// <summary>
+        /// A colour given as sRGB numbers, as its chip in the windows shows it, as the light it stands for: what the shaders
+        /// make of the plain look's colours. For a mark drawn with its colour as it is given (the outreach look's) that must
+        /// still look as its chip does: the simulation's blue beside a segmentation's judgement (<see cref="HitLayer"/>).
+        /// Its opacity kept; in a project whose pictures are kept in sRGB numbers, as it is.
+        /// </summary>
+        public static Color FromSRGB(Color colour) => QualitySettings.activeColorSpace == ColorSpace.Linear ? colour.linear : colour;
 
         /// <summary>The one colour that stands for a stage wherever a stage is named: generated white, simulated blue, reconstructed green.</summary>
         public static Color Key(Stage stage) => stage == Stage.Generator ? Generated : stage == Stage.Simulation ? Simulated : Good;
@@ -640,7 +661,7 @@ namespace RootView.Rendering
             EventQueue.NotifyStyleChanged();
         }
 
-        /// <summary>Draw what the reconstruction missed (rings, dashed paths); off, those simulated hits and paths are left out.</summary>
+        /// <summary>Draw what the reconstruction missed (rings, dotted paths); off, those simulated hits and paths are left out.</summary>
         public static bool ShowMissed
         {
             get => showMissed;
@@ -688,14 +709,14 @@ namespace RootView.Rendering
             set => Show(Reconstructed.Background, value);
         }
 
-        /// <summary>The line style a missed particle's path is drawn with (ROOT's 2: dashed).</summary>
-        public const int MissedLineStyle = 2;
-
         /// <summary>
-        /// The same where every simulated path is the one colour (<see cref="KeySimulation"/>): ROOT's 3,
-        /// dotted. A neutral's path is dashed by its rule, and would be taken for a missed one.
+        /// The line style a missed particle's path is drawn with: ROOT's 3, dotted, in every look. A neutral's path is
+        /// dashed by its rule; a missed one drawn dashed too was taken for a neutral, curling in the field as no neutral can.
         /// </summary>
-        public const int MissedKeyLineStyle = 3;
+        public const int MissedLineStyle = 3;
+
+        /// <summary>The same where every simulated path is the one colour (<see cref="KeySimulation"/>): dotted as well.</summary>
+        public const int MissedKeyLineStyle = MissedLineStyle;
 
         /// <summary>The line style a generated particle's path is drawn with beside its simulated track (ROOT's 2: dashed).</summary>
         public const int BesideSimulationLineStyle = 2;

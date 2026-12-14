@@ -715,7 +715,7 @@ namespace RootView.Rendering
         // later), a judgement of the segmentation's (quiet apart), kept and dropped, a reconstructed hit's judgement (by
         // its Reconstructed), the simulation's, the background's, the generator's.
         private const int FaintPaint = 0, NotScoredPaint = 1, OwnPaint = 2, CollisionPaint = 3, JudgedPaint = 7, KeptPaint = 15, DroppedPaint = 16,
-            QualityPaint = 17, SimulatedPaint = 23, BackgroundPaint = 24, GeneratedPaint = 25;
+            QualityPaint = 17, SimulatedPaint = 23, BackgroundPaint = 24, GeneratedPaint = 25, MissedPaint = 26;
 
         // Where a piece of each paint stands in its tower, from the tower's foot: in the legend's order. A segmentation's
         // colours first (by collision 1, 2, 3, then rejected; right, shared, wrong, not judged, what it rejected after what
@@ -745,6 +745,7 @@ namespace RootView.Rendering
                     default: return 23;
                 }
             }
+            if (paint == MissedPaint) return 26; // what the reconstruction missed, on top of what it found
             return paint == BackgroundPaint ? 25 : 20; // the simulation's, the generator's, the towers' own
         }
 
@@ -769,7 +770,7 @@ namespace RootView.Rendering
                 var quality = (Reconstructed)(paint - QualityPaint);
                 return quality == Reconstructed.Unknown ? (compared ? "not judged" : "reconstructed") : quality.ToString().ToLowerInvariant();
             }
-            return paint == BackgroundPaint ? "background" : paint == GeneratedPaint ? "generated" : "simulated";
+            return paint == BackgroundPaint ? "background" : paint == GeneratedPaint ? "generated" : paint == MissedPaint ? "missed" : "simulated";
         }
 
         // Whether a paint is a judgement's colour: a reconstructed hit's (good, ambiguous, wrong, not judged, noise,
@@ -813,6 +814,9 @@ namespace RootView.Rendering
             SegmentationQuality segmented = colouring == SegmentationColouring.RightOrWrong ? SegmentationQuality.Of(current) : null;
             RecoQuality quality = StageColours.On ? RecoQuality.Of(current) : null;
             bool compared = quality != null && quality.HitsCompared;
+            // what was simulated, while something is judged (the reconstruction held against it, or a segmentation's judgement):
+            // the quiet grey of the hits and of the legend's chip, not the simulation's blue
+            bool greySimulated = segmented != null || (quality != null && quality.Compared);
             // the background highlighted (StageColours.BackgroundHighlightedIn): its towers in its colour, the rest grey and faint
             bool litBackground = StageColours.BackgroundHighlightedIn(current);
             // the reconstructed hits that stand for the background alone, known wherever it is left out or highlighted
@@ -868,7 +872,9 @@ namespace RootView.Rendering
                         : CollisionPaint + Math.Max(slot, 0))
                     : quality == null ? OwnPaint
                     : reconstructed ? QualityPaint + (int)of
-                    : background ? BackgroundPaint : stage == Stage.Generator ? GeneratedPaint : SimulatedPaint;
+                    : background ? BackgroundPaint : stage == Stage.Generator ? GeneratedPaint
+                    // a simulated cell with nothing reconstructed in it: the missed magenta, as the hits' rings
+                    : quality != null && quality.HitMissed(i) ? MissedPaint : SimulatedPaint;
                 // a simulated hit holds what the calorimeter's sensitive share took of the shower: over the sampling fraction,
                 // the shower's energy, as the reconstruction has it
                 double fraction = 1;
@@ -915,7 +921,9 @@ namespace RootView.Rendering
                     }
                     else if (quality == null) piece.Colour = TowerColour;
                     else if (reconstructed) piece.Colour = TowerShaded(StageColours.Of(of, quality.HitsCompared));
-                    else piece.Colour = TowerShaded(background ? StageColours.Background : StageColours.Key(stage));
+                    else if (paint == MissedPaint) piece.Colour = TowerShaded(StageColours.Missed);
+                    // what was simulated: in the quiet grey while something is judged, as the hits and the legend's chip have it
+                    else piece.Colour = TowerShaded(background ? StageColours.Background : greySimulated && stage == Stage.Simulation ? StageColours.SimulatedJudged : StageColours.Key(stage));
                     stack.Pieces.Add(piece);
                 }
                 piece.Hits.Add(i);
